@@ -17,7 +17,9 @@
     "build:scanner": "node scripts/build-scanner.mjs",
     "dev:phone": "next dev --experimental-https -H 0.0.0.0",
     "backfill:history": "node scripts/backfill-tcgcsv-history.mjs",
-    "rebuild:scanner": "node scripts/rebuild-scanner.mjs"
+    "rebuild:scanner": "node scripts/rebuild-scanner.mjs",
+    "verify:scanner": "node scripts/verify/run.mjs",
+    "verify:fixtures": "node scripts/verify/fixtures.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.116.0",

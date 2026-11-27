@@ -37,22 +37,31 @@ async function main(): Promise<void> {
       continue;
     }
 
-    try {
-      const metaRes = await fetch(`https://api.pokemontcg.io/v2/cards/${id}`, {
-        headers: process.env.POKEMONTCG_API_KEY
-          ? { 'X-Api-Key': process.env.POKEMONTCG_API_KEY }
-          : {},
-      });
-      if (!metaRes.ok) throw new Error(`API ${metaRes.status}`);
-
-      const { data } = (await metaRes.json()) as { data: { images: { large: string }; name: string } };
-      const imgRes = await fetch(data.images.large);
-      if (!imgRes.ok) throw new Error(`image ${imgRes.status}`);
-
-      writeFileSync(dest, Buffer.from(await imgRes.arrayBuffer()));
-      console.log(`  ok    ${id.padEnd(12)} ${data.name}`);
-    } catch (err) {
-      console.error(`  FAIL  ${id}: ${err instanceof Error ? err.message : err}`);
+    // Straight from the image CDN, at the URL the API would have returned.
+    //
+    // This used to ask api.pokemontcg.io for the card first, only to read
+    // `images.large` back out of the answer — and that API fails a large share
+    // of requests (500/502/503), so a fixture could not be fetched at all on a
+    // bad day even though its image was a predictable URL on a separate,
+    // reliable CDN the whole time.
+    const cut = id.lastIndexOf('-');
+    const url = `https://images.pokemontcg.io/${id.slice(0, cut)}/${id.slice(cut + 1)}_hires.png`;
+    let lastError: unknown = null;
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      try {
+        const imgRes = await fetch(url);
+        if (!imgRes.ok) throw new Error(`image ${imgRes.status}`);
+        writeFileSync(dest, Buffer.from(await imgRes.arrayBuffer()));
+        console.log(`  ok    ${id.padEnd(12)} ${url}`);
+        lastError = null;
+        break;
+      } catch (err) {
+        lastError = err;
+        await new Promise((r) => setTimeout(r, 1000 * attempt));
+      }
+    }
+    if (lastError) {
+      console.error(`  FAIL  ${id}: ${lastError instanceof Error ? lastError.message : lastError}`);
     }
   }
 
