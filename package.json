@@ -16,7 +16,8 @@
     "bake:catalogue": "tsx scripts/bake-tcgcsv.ts",
     "build:scanner": "node scripts/build-scanner.mjs",
     "dev:phone": "next dev --experimental-https -H 0.0.0.0",
-    "backfill:history": "node scripts/backfill-tcgcsv-history.mjs"
+    "backfill:history": "node scripts/backfill-tcgcsv-history.mjs",
+    "rebuild:scanner": "node scripts/rebuild-scanner.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.116.0",
