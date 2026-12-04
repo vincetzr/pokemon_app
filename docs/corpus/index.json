@@ -1,11 +1,10 @@
 {
- "cards": 3429,
- "setCount": 17,
+ "cards": 2883,
+ "setCount": 16,
  "sets": [
   "S10a: Dark Phantasma",
   "S11: Lost Abyss",
   "S12a: VSTAR Universe",
-  "SWSH: Crown Zenith",
   "SV1a: Triplet Beat",
   "SV02: Paldea Evolved",
   "SV3: Ruler of the Black Flame",
@@ -28,7 +27,6 @@
   "shard-004.json",
   "shard-005.json",
   "shard-006.json",
-  "shard-007.json",
-  "shard-008.json"
+  "shard-007.json"
  ]
 }

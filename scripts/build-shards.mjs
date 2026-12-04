@@ -64,14 +64,21 @@ async function describeThumb(b64) {
 
 const built = readFileSync(resolve(ROOT, 'docs/index.html'), 'utf8');
 const already = new Set();
+// The page's cards carry pokemontcg.io ids and the shards TCGplayer ones, so
+// the same PRODUCT never collides on id: 546 of them shipped twice, splitting
+// every match between two entries for one card. Checked on the product too.
+const alreadyProduct = new Set();
 {
   // Which ids the page already carries, read from the page itself rather than
   // from a bake that may no longer exist.
   const m = built.match(/<script type="application\/json" id="corpus-data">([\s\S]*?)<\/script>/);
   if (!m) throw new Error('no corpus island in docs/index.html');
   const corpus = JSON.parse(m[1].replace(/\\u003c/g, '<'));
-  for (const c of corpus.cards) already.add(c.id);
-  console.log(`page already carries ${already.size} cards`);
+  for (const c of corpus.cards) {
+    already.add(c.id);
+    if (c.conditions && c.conditions.productId != null) alreadyProduct.add(String(c.conditions.productId));
+  }
+  console.log(`page already carries ${already.size} cards (${alreadyProduct.size} TCGplayer products)`);
 }
 
 /**
@@ -90,6 +97,8 @@ const fresh = [];
 let dropped = 0;
 for (const card of extra.cards) {
   if (already.has(card.id)) continue;
+  if (card.conditions && card.conditions.productId != null &&
+      alreadyProduct.has(String(card.conditions.productId))) continue;
   if (NOT_A_CARD.test(card.name)) { dropped++; continue; }
   if (!card.language) card.language = 'English';
   const m = /^(.*?)\s+(\d{1,3})\s+(\d{1,3})$/.exec(card.name);

@@ -1140,6 +1140,14 @@ const CARDS = CORPUS.cards;
  */
 const SHARD_INDEX = 'corpus/index.json';
 
+/**
+ * The shard files' version. They are fetched with cache: 'force-cache', and
+ * with no key in the URL a browser that had them — the owner's iPad — kept its
+ * copy however the files changed. Bump this whenever docs/corpus is rewritten.
+ */
+const SHARDS_VERSION = '2026-12-04';
+const shardUrl = (name) => new URL(name + '?v=' + encodeURIComponent(SHARDS_VERSION), location.href).href;
+
 async function loadExtraCards() {
   // Only from a served origin. Opened as a local file there is nothing beside
   // the page to fetch, and asking anyway earns a CORS refusal that the browser
@@ -1149,26 +1157,54 @@ async function loadExtraCards() {
 
   let index;
   try {
-    const res = await fetch(new URL(SHARD_INDEX, location.href).href, { cache: 'force-cache' });
+    const res = await fetch(shardUrl(SHARD_INDEX), { cache: 'force-cache' });
     if (!res.ok) return;
     index = await res.json();
   } catch { return; }
   if (!index || !Array.isArray(index.shards)) return;
 
   const have = new Set(CARDS.map((c) => c.id));
+  // The same TCGplayer PRODUCT under a second id. The page's own cards carry
+  // pokemontcg.io ids (sv3pt5-6), the shards TCGplayer ones (tcg-502558), so
+  // de-duplicating on the id let 546 products — all of 151, Prismatic
+  // Evolutions and Crown Zenith — in twice. The two copies split every match
+  // between them (65.6% / 34.4% on a clean Charizard ex), nothing in those sets
+  // ever cleared the 90% bar, and the summary asked the reader to choose
+  // between two entries for one card. The page's copy is kept: it is the one
+  // with an official hi-res image to compare against.
+  const byProduct = new Map();
+  for (const c of CARDS) {
+    const pid = c.conditions && c.conditions.productId;
+    if (pid != null) byProduct.set(String(pid), c);
+  }
+  const sets = new Set();
   let added = 0;
 
   // Sequentially, and each shard merged as it lands: a scan that happens
   // mid-load matches against everything loaded so far rather than waiting.
   for (const name of index.shards) {
     try {
-      const res = await fetch(new URL('corpus/' + name, location.href).href, { cache: 'force-cache' });
+      const res = await fetch(shardUrl('corpus/' + name), { cache: 'force-cache' });
       if (!res.ok) continue;
       const chunk = await res.json();
       for (const card of chunk.cards || []) {
         if (have.has(card.id)) continue;
+        const pid = card.conditions && card.conditions.productId;
+        const twin = pid != null ? byProduct.get(String(pid)) : null;
+        if (twin) {
+          // One condition table per product; where only the shard copy has a
+          // Near Mint row for the same printing, the kept copy inherits it.
+          const nm = (c) => c.conditions && c.conditions.rows.some((r) => r.condition === 'NM');
+          if (!nm(twin) && nm(card) &&
+              printingName(card.conditions.variant) === printingName(twin.conditions.variant)) {
+            twin.conditions = card.conditions;
+          }
+          continue;
+        }
         CARDS.push(card);
         have.add(card.id);
+        if (pid != null) byProduct.set(String(pid), card);
+        if (card.setName) sets.add(card.setName);
         added++;
       }
     } catch { /* one bad shard is not a reason to abandon the rest */ }
@@ -1181,9 +1217,9 @@ async function loadExtraCards() {
     const note = document.getElementById('corpus-extra');
     if (note) {
       note.hidden = false;
-      const sets = index.setCount || 0;
+      // Counted from the cards actually added, not the shard index's own claim.
       note.textContent = 'Plus ' + added.toLocaleString() + ' more cards loaded alongside this page' +
-        (sets ? ', covering ' + sets + ' further set' + (sets === 1 ? '' : 's') : '') + '.';
+        (sets.size ? ', covering ' + sets.size + ' further set' + (sets.size === 1 ? '' : 's') : '') + '.';
     }
   }
 }
@@ -6283,6 +6319,15 @@ function conditionChart(rows) {
 /* --- real price history, fetched only when a card is opened -------------- */
 
 const HISTORY_BUCKETS = 64;
+/**
+ * The history files' version, bumped by scripts/backfill-tcgcsv-history.mjs
+ * to the last day it read. They are fetched with cache: 'force-cache', so a
+ * browser that has seen them keeps its copy until this changes — it used to be
+ * keyed on the corpus bake date, which a price refresh never touches, so a
+ * refreshed history could not reach a returning visitor at all.
+ */
+const HISTORY_VERSION = '2026-08-16';
+
 const HISTORY_CACHE = new Map();
 // The same buckets once they have RESOLVED. The summary is drawn synchronously
 // and cannot await a fetch, so it reads this and simply says less until the
@@ -6317,7 +6362,7 @@ async function loadHistory(id) {
         // buckets are built together and the bake date changes with them, so
         // it is exactly the key that should invalidate them together.
         const name = 'history/hist-' + String(n).padStart(2, '0') + '.json' +
-          '?v=' + encodeURIComponent(CORPUS.bakedAt || '1');
+          '?v=' + encodeURIComponent(HISTORY_VERSION);
         const res = await fetch(new URL(name, location.href).href, { cache: 'force-cache' });
         if (!res.ok) return null;
         const body = await res.json();

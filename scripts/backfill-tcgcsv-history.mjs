@@ -139,9 +139,18 @@ function readCorpus() {
 
 async function fetchDay(date) {
   const url = `https://tcgcsv.com/archive/tcgplayer/prices-${date}.ppmd.7z`;
-  const res = await fetch(url, { headers: { 'user-agent': UA } });
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`${date}: HTTP ${res.status}`);
+  let res = null, last = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      res = await fetch(url, { headers: { 'user-agent': UA } });
+      if (res.status === 404) return null;
+      if (res.ok) break;
+      last = new Error(`${date}: HTTP ${res.status}`);
+    } catch (err) { last = err; }
+    res = null;
+    await new Promise((r) => setTimeout(r, 1500 * attempt));
+  }
+  if (!res) throw last;
   const buf = Buffer.from(await res.arrayBuffer());
   const archive = join(WORK, `${date}.7z`);
   writeFileSync(archive, buf);
@@ -212,23 +221,28 @@ console.log(`fetching ${dates.length} days: ${dates[0]} .. ${dates[dates.length 
 mkdirSync(WORK, { recursive: true });
 // card id -> printing -> [[dateIndex, market, low, high], ...], all in cents.
 const series = new Map();
-let bytes = 0, missing = 0, matchedRows = 0;
+let bytes = 0, missing = 0, matchedRows = 0, lastWithData = null;
 
 for (let i = 0; i < dates.length; i++) {
   const date = dates[i];
-  let got;
+  // Download and extraction fail together or not at all. Extraction used to sit
+  // outside this guard, so a missing py7zr (or one corrupt archive) aborted the
+  // whole run after its first download instead of skipping one day.
+  let got, rows;
   try {
     got = await fetchDay(date);
+    if (got) rows = extractDay(got.archive, date);
   } catch (err) {
-    console.log(`  ${date}  ${err.message} — skipped`);
+    console.log(`  ${date}  ${err.message.split('\n')[0]} — skipped`);
+    if (got) rmSync(got.archive, { force: true });
     continue;
   }
   if (!got) { missing++; continue; }
   bytes += got.bytes;
+  lastWithData = date;
 
   let hits = 0;
-  for (const [productId, subTypeName, marketPrice, lowPrice, highPrice] of
-       extractDay(got.archive, date)) {
+  for (const [productId, subTypeName, marketPrice, lowPrice, highPrice] of rows) {
     const ids = wanted.get(productId);
     if (!ids) continue;
     // Cents, not currency units. The corpus median price is about a dollar, so
@@ -311,3 +325,18 @@ console.log(`wrote ${BUCKETS} buckets, ${(total / 1048576).toFixed(2)}MB total, 
   `${points} points across ${printings} printings of ` +
   `${Object.values(files).reduce((n, f) => n + Object.keys(f).length, 0)} cards`);
 console.log(`average ${Math.round(total / Math.max(1, series.size))}B per card, fetched only when a card is opened`);
+
+// The page asks for these files with cache: 'force-cache', keyed on a version
+// stamp, so a returning browser keeps whatever copy it already has until the
+// stamp changes. Bump it here, where the data changed, rather than relying on
+// someone remembering to — a refresh that never reaches the reader's iPad is
+// not a refresh.
+const TEMPLATE = join(ROOT, 'scripts', 'scanner-template.html');
+const tpl = readFileSync(TEMPLATE, 'utf8');
+const stamped = tpl.replace(/const HISTORY_VERSION = '[^']*';/, `const HISTORY_VERSION = '${lastWithData}';`);
+if (stamped === tpl && !tpl.includes(`const HISTORY_VERSION = '${lastWithData}';`)) {
+  console.log('\n! could not find HISTORY_VERSION in the template — browsers will keep the old buckets');
+} else {
+  writeFileSync(TEMPLATE, stamped);
+  console.log(`\nHISTORY_VERSION = '${lastWithData}' in scripts/scanner-template.html — now run \`npm run rebuild:scanner\``);
+}
