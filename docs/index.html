@@ -6462,8 +6462,9 @@ async function renderHistory(card) {
     ' in ' + series[0].currency + ', across ' +
     (series.length === 1 ? 'one printing' : series.length + ' printings') +
     ', from ' + span[0].date + ' to ' + span[span.length - 1].date +
-    '. The bold line is the card\'s value; the faint line behind it is the daily readings it ' +
-    'was taken from; the shaded band is the range of asking prices that day.';
+    '. The bold line is the card\'s value; the faint line behind it is the readings it was ' +
+    'taken from — monthly at first, weekly over the last year, placed by date; the shaded band ' +
+    'is the range of asking prices on each of those days.';
   panel.appendChild(intro);
   panel.appendChild(multiChart(series));
 
@@ -6606,7 +6607,6 @@ function multiChart(series) {
   // days rather than over one printing's index — otherwise two lines with
   // different start dates would be drawn on top of each other.
   const allDates = [...new Set(series.flatMap((s) => s.points.map((p) => p.date)))].sort();
-  const slot = new Map(allDates.map((d, i) => [d, i]));
 
   // The axis follows what the market PAID, not what anyone asked.
   //
@@ -6632,7 +6632,14 @@ function multiChart(series) {
   const padY = (max - min) * 0.1;
   min = Math.max(0, min - padY); max += padY;
 
-  const x = (d) => PAD_L + (slot.get(d) / Math.max(1, allDates.length - 1)) * (W - PAD_L - PAD_R);
+  // Placed by DATE, not by position in the list. The history is monthly for
+  // its older stretch and weekly for the last year, and spacing the samples
+  // evenly drew a month and a week as the same width — the time axis silently
+  // changed scale part-way along, stretching the recent year to most of the
+  // chart and squeezing two years into a corner.
+  const when = (d) => Date.parse(String(d).slice(0, 10) + 'T00:00:00Z');
+  const t0 = when(allDates[0]), t1 = when(allDates[allDates.length - 1]);
+  const x = (d) => PAD_L + (t1 > t0 ? (when(d) - t0) / (t1 - t0) : 0) * (W - PAD_L - PAD_R);
   const y = (v) => PAD_T + (1 - (v - min) / (max - min)) * (H - PAD_T - PAD_B);
 
   const ns = 'http://www.w3.org/2000/svg';
@@ -6660,6 +6667,14 @@ function multiChart(series) {
       x: PAD_L - 8, y: gy + 4, 'text-anchor': 'end',
       fill: '#6b7189', 'font-size': 10, 'font-family': 'ui-monospace, monospace',
     }, money(v, currency));
+  }
+
+  // A faint mark at each new year, so the date axis can be read between its ends.
+  for (let yr = new Date(t0).getUTCFullYear() + 1; Date.UTC(yr, 0, 1) < t1; yr++) {
+    const yx = PAD_L + ((Date.UTC(yr, 0, 1) - t0) / (t1 - t0)) * (W - PAD_L - PAD_R);
+    add('line', { x1: yx, y1: PAD_T, x2: yx, y2: H - PAD_B, stroke: '#1b1e2a', 'stroke-width': 1, 'stroke-dasharray': '2 3' });
+    add('text', { x: yx, y: H - 8, 'text-anchor': 'middle', fill: '#6b7189', 'font-size': 10,
+      'font-family': 'ui-monospace, monospace' }, String(yr));
   }
 
   // Bands first, so the lines are never buried under a later printing's shade,
@@ -6880,7 +6895,10 @@ function namePick(candidates) {
  * measured proportions are to a CARD's, with size only breaking a tie.
  */
 function photoRegion(source) {
-  const region = captureRegion(source);
+  // A photo from the library was never held inside the live guide, so where
+  // the viewfinder last saw a card says nothing about it — and a photo of the
+  // preview's shape used to be searched there.
+  let region = captureRegion(source, { live: false });
   const score = (det) => {
     if (!det || det.method !== 'contour') return -1;
     const aspectError = Math.abs(det.measuredAspect - CARD_ASPECT) / CARD_ASPECT;
@@ -6897,6 +6915,30 @@ function photoRegion(source) {
   let aimed = null, blind = null;
   try { aimed = detectCard(source, { roi: region.roi, expect: region.expect }); } catch { /* */ }
   try { blind = detectCard(source); } catch { /* */ }
+
+  // A card cut off by the edge of the region searched is a card the region was
+  // not centred on. The region is the live guide, centred in the frame; a card
+  // a quarter of the frame to one side poked out of it, the detection came back
+  // clipped (aspect 0.62 against 0.72) and the wrong card was read. Search again
+  // with the region moved onto it.
+  if (aimed && aimed.method === 'contour') {
+    const xs = aimed.corners.map((c) => c.x), ys = aimed.corners.map((c) => c.y);
+    const x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
+    const y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+    const r = region.roi, m = 8, W = source.width, H = source.height;
+    const cut = (x0 <= r.x + m && r.x > m) || (x1 >= r.x + r.w - m && r.x + r.w < W - m) ||
+                (y0 <= r.y + m && r.y > m) || (y1 >= r.y + r.h - m && r.y + r.h < H - m);
+    if (cut) {
+      const dx = (x0 + x1) / 2 - (region.expect.x + region.expect.w / 2);
+      const dy = (y0 + y1) / 2 - (region.expect.y + region.expect.h / 2);
+      const shift = (q) => ({ x: Math.max(0, Math.min(W - q.w, q.x + dx)), y: Math.max(0, Math.min(H - q.h, q.y + dy)), w: q.w, h: q.h });
+      const moved = { expect: shift(region.expect), roi: shift(region.roi) };
+      try {
+        const again = detectCard(source, { roi: moved.roi, expect: moved.expect });
+        if (score(again) > score(aimed)) { aimed = again; region = moved; }
+      } catch { /* keep the first */ }
+    }
+  }
   return score(aimed) >= score(blind) ? region : undefined;
 }
 
@@ -6911,9 +6953,64 @@ async function analyzePhoto(file, onStep, opts) {
   const options = opts || {};
   if (!options.corners && !options.expect) {
     const region = photoRegion(source);
-    if (region) return analyzeSource(source, onStep, { ...options, ...region });
+    if (region) {
+      // Framed the way the library button frames it: by the card that was
+      // found. Handing the region on as `expect` let analyzeSource's live-camera
+      // rule fire on a photo nobody held inside a guide — any card less than
+      // 80% inside the centred guide rectangle was thrown away and the guide
+      // analysed instead, so an off-centre card was right through one button
+      // and wrong through the other.
+      let det = null;
+      try { det = detectCard(source, { roi: region.roi, expect: region.expect }); } catch { det = null; }
+      const fits = det && det.method === 'contour' &&
+        Math.abs(det.measuredAspect - CARD_ASPECT) / CARD_ASPECT <= GROSS_DEVIATION;
+      const first = await analyzeSource(source, onStep, fits ? { ...options, corners: det.corners } : { ...options, ...region });
+      const better = rescueFrame(source, first);
+      return better ? analyzeSource(source, onStep, { ...options, corners: better.corners }) : first;
+    }
   }
-  return analyzeSource(source, onStep, opts);
+  const first = await analyzeSource(source, onStep, opts);
+  const better = options.corners ? null : rescueFrame(source, first);
+  return better ? analyzeSource(source, onStep, { ...options, corners: better.corners }) : first;
+}
+
+/**
+ * When an AUTOMATIC frame gives a match nobody could stand behind, try the
+ * other frames there are and keep one the matcher is sure of.
+ *
+ * Measured on frame-filling photos, tight crops and screenshots, the automatic
+ * frame lands on the artwork window or an inner panel and the match scores
+ * 0.66 to 0.70, while the right frame scores 0.80 to 0.97 — so the match score
+ * is the arbiter. The candidates are the whole-photo detection, and the whole
+ * image itself when the photograph is card-shaped (a crop or a screenshot of a
+ * card). Nothing changes unless one of them clears CONFIDENT_MATCH; a card
+ * that is simply not in the build clears it with none of them.
+ */
+function rescueFrame(source, result) {
+  const top = result && result.candidates && result.candidates[0];
+  const confirmed = !!result && (result.report.signals || []).some((x) => x.id === 'reference' && x.status === 'ok');
+  if (!top || top.score >= CONFIDENT_MATCH || confirmed) return null;
+  const W = source.width, H = source.height;
+  const quads = [];
+  try {
+    const blind = detectCard(source);
+    if (blind && blind.method === 'contour') quads.push(blind.corners);
+  } catch { /* nothing to offer */ }
+  if (H > W && Math.abs(W / H - CARD_ASPECT) / CARD_ASPECT <= ASPECT_TOLERANCE.nominal) {
+    quads.push([{ x: 0, y: 0 }, { x: W - 1, y: 0 }, { x: W - 1, y: H - 1 }, { x: 0, y: H - 1 }]);
+  }
+  const was = result.sourceCorners || [];
+  const diag = Math.hypot(W, H);
+  let best = null;
+  for (const q of quads) {
+    const moved = was.length === 4 ? q.reduce((m, c, i) => m + Math.hypot(c.x - was[i].x, c.y - was[i].y), 0) / 4 : diag;
+    if (moved < diag * 0.02) continue;   // the frame already tried
+    let id;
+    try { id = identify(rectifyCard(source, q, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), 3); } catch { continue; }
+    const score = id.candidates[0] ? id.candidates[0].score : 0;
+    if (score >= CONFIDENT_MATCH && score > top.score && (!best || score > best.score)) best = { corners: q, score };
+  }
+  return best;
 }
 
 /** The pipeline from a decoded frame on, shared by the file and camera paths. */
@@ -9638,9 +9735,10 @@ async function takeStill(track) {
  * aligning to. The guide is a fixed fraction of the frame, so it re-derives
  * correctly whatever resolution the photo pipeline hands back.
  */
-function captureRegion(source) {
+function captureRegion(source, opts) {
   const g = computeGuide(source.width, source.height);
   let expect = { x: g.x, y: g.y, w: g.w, h: g.h };
+  const live = !(opts && opts.live === false);
 
   // Prefer where the live loop just saw the card over where the guide invites
   // one. The guide is a big generic rectangle, and the margin around it that
@@ -9651,7 +9749,7 @@ function captureRegion(source) {
   // Only when the still has the preview's shape, though: a different aspect
   // ratio means a different field of view, and the preview's coordinates would
   // then describe a different piece of the world.
-  const lb = CAM.lastBox;
+  const lb = live ? CAM.lastBox : null;
   if (lb && lb.sw > 0 && lb.sh > 0 && lb.w > 0) {
     const previewAspect = lb.sw / lb.sh, stillAspect = source.width / source.height;
     if (Math.abs(previewAspect - stillAspect) / stillAspect < 0.02) {
@@ -10268,7 +10366,15 @@ async function analyseAligned() {
   await yieldToPaint();
 
   try {
-    const result = await analyzeSource(source, renderSteps, { corners, userPlaced });
+    let result = await analyzeSource(source, renderSteps, { corners, userPlaced });
+    if (ALIGN.autoFramed && !userPlaced) {
+      const better = rescueFrame(source, result);
+      if (better) {
+        ALIGN.corners = better.corners.map((c) => ({ x: c.x, y: c.y }));
+        ALIGN.detected = better.corners.map((c) => ({ x: c.x, y: c.y }));
+        result = await analyzeSource(source, renderSteps, { corners: better.corners, userPlaced: false });
+      }
+    }
     renderSingle(result);
     $('sec-progress').hidden = true;
     // The aligner hid the capture section, and "Scan another card" lives in
