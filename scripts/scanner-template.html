@@ -815,18 +815,6 @@
       </div>
     </section>
 
-    <!-- An action, not machinery, so it stays out of the fold.
-         This appears only when the automatic frame is doubtful, and it is the
-         one thing that can fix every number below it — a card cropped wrong is
-         matched wrong and therefore priced wrong. Folded away it would be an
-         offer nobody sees. -->
-    <section id="sec-reframe" hidden>
-      <div class="panel" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-        <p class="note" id="reframe-note" style="margin:0;flex:1;min-width:200px"></p>
-        <button class="ghost" id="btn-reframe" type="button">Adjust the frame</button>
-      </div>
-    </section>
-
     <section id="sec-price" hidden>
       <div class="eyebrow">Price by condition</div>
       <div class="panel">
@@ -855,6 +843,18 @@
     <section id="sec-history" hidden>
       <div class="eyebrow">Price history</div>
       <div class="panel" id="history-panel"></div>
+    </section>
+
+    <!-- An action, not machinery, so it stays out of the fold.
+         This appears only when the automatic frame is doubtful, and it is the
+         one thing that can fix every number below it — a card cropped wrong is
+         matched wrong and therefore priced wrong. Folded away it would be an
+         offer nobody sees. -->
+    <section id="sec-reframe" hidden>
+      <div class="panel" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <p class="note" id="reframe-note" style="margin:0;flex:1;min-width:200px"></p>
+        <button class="ghost" id="btn-reframe" type="button">Adjust the frame</button>
+      </div>
     </section>
 
     <section id="sec-verdict">
@@ -5689,7 +5689,7 @@ function renderReport(report) {
   }
 }
 
-function candidateButton(entry, onPick) {
+function candidateButton(entry, onPick, showSure = true) {
   const c = entry.card;
   const btn = document.createElement('button');
   btn.className = 'cand';
@@ -5723,7 +5723,7 @@ function candidateButton(entry, onPick) {
   who.appendChild(mt);
   btn.appendChild(who);
 
-  if (entry.probability != null) {
+  if (entry.probability != null && showSure) {
     const sc = document.createElement('div');
     sc.className = 'score';
     sc.innerHTML = '<b></b><span></span>';
@@ -5733,7 +5733,7 @@ function candidateButton(entry, onPick) {
     sc.firstChild.textContent = pct < 1 ? '<1%' : Math.round(pct) + '%';
     sc.lastChild.textContent = 'sure';
     btn.appendChild(sc);
-  } else if (entry.score != null) {
+  } else if (entry.score != null && showSure) {
     const sc = document.createElement('div');
     sc.className = 'score';
     sc.innerHTML = '<b></b><span></span>';
@@ -5746,7 +5746,14 @@ function candidateButton(entry, onPick) {
   return btn;
 }
 
-async function selectCard(card, btn) {
+let SELECT_TOKEN = 0;
+
+async function selectCard(card, btn, opts) {
+  // Only the latest selection may draw. A slow history fetch for an earlier
+  // tap used to land after a later one — appending the first card's chart
+  // under the second's and rewriting the summary for a card no longer chosen.
+  const token = ++SELECT_TOKEN;
+  const result = LAST_RESULT;
   document.querySelectorAll('.cand[aria-pressed=true]').forEach((b) => b.setAttribute('aria-pressed', 'false'));
   if (btn) btn.setAttribute('aria-pressed', 'true');
   renderPrices(card);
@@ -5756,9 +5763,14 @@ async function selectCard(card, btn) {
   // once now, so the panel updates the instant the card is tapped, and again
   // after the history lands, because only then can it quote what the card
   // actually SOLD for beside what sellers are asking.
-  if (LAST_RESULT) renderSummary(LAST_RESULT, card);
+  if (result) renderSummary(result, card);
+  // A tap lands on what it opened. The list can sit far from the price, and
+  // without this the price appeared thousands of pixels off-screen, so the
+  // tap looked as if it had done nothing.
+  if (!(opts && opts.auto)) $('sec-price').scrollIntoView({ behavior: 'smooth', block: 'start' });
   await renderHistory(card);
-  if (LAST_RESULT) renderSummary(LAST_RESULT, card);
+  if (token !== SELECT_TOKEN || LAST_RESULT !== result) return;
+  if (result) renderSummary(result, card);
 }
 
 /**
@@ -6370,7 +6382,10 @@ async function loadHistory(id) {
   return out.filter((s) => s.points.length >= 2);
 }
 
+let HISTORY_TOKEN = 0;
+
 async function renderHistory(card) {
+  const token = ++HISTORY_TOKEN;
   const sec = $('sec-history');
   const panel = $('history-panel');
   panel.innerHTML = '';
@@ -6382,6 +6397,7 @@ async function renderHistory(card) {
   // that beside a genuine two-year line would put a fabricated euro trend next
   // to a measured dollar one in the same panel.
   const series = (await loadHistory(card.id)).filter((s) => s.points.length >= 2);
+  if (token !== HISTORY_TOKEN) return;
   if (series.length === 0) return;
   sec.hidden = false;
 
@@ -7441,8 +7457,8 @@ function renderSummary(result, chosen) {
   let worth;
   if (!named) {
     worth = 'We could not settle which card this is, so there is no price to give. ' +
-      'The closest matches are listed below — tap the one you are holding and the price ' +
-      'and its chart open here.';
+      'The closest matches are listed just below — tap the one you are holding and its price ' +
+      'and chart open under the list.';
   } else if (printingUnsure && value) {
     worth = 'This is ' + subject + ', but not which PRINTING of it. If it is the ' +
       escapeHtml(String(named.setName || 'top match')) + ' printing, a Near Mint copy is asking ' +
@@ -7554,7 +7570,10 @@ function renderSingle(result) {
   // photos whose frame is most likely to be wrong. A capture that fell back to
   // the guide rectangle is the case that most needs a repair button, and it
   // was the one case that did not get one.
-  const canReframe = !!(ALIGN.source && !ALIGN.moved);
+  // Not offered when the official image has already confirmed the frame —
+  // "so the frame is right" beside a full-width "Adjust the frame" was noise
+  // standing between the reader and the price.
+  const canReframe = !!(ALIGN.source && !ALIGN.moved) && !refConfirmed;
   $('sec-reframe').hidden = !canReframe;
   if (canReframe) {
     $('reframe-note').textContent = refConfirmed
@@ -7620,6 +7639,13 @@ function renderSingle(result) {
   const confirmedByReference = !!top && !result.foreign && refConfirmed;
   if (confirmedByReference) nothingClose = false;
 
+  // The percentages are shares of the cards IN THIS BUILD, so they only mean
+  // what they say when the card is one of them. Measured over 160 scans, cards
+  // absent from the build never scored above 0.777 while correct reads never
+  // fell below 0.861 — and below CONFIDENT_MATCH an absent card's nearest
+  // stranger took 90 to 99% "sure". There they are not shown at all.
+  const showSure = !nothingClose && !result.foreign;
+
   $('id-intro').textContent = result.foreign
     ? 'The artwork matches ' + result.foreign.name + ', but the rest of the card does not — see ' +
       'the note below before trusting any price here.'
@@ -7645,15 +7671,18 @@ function renderSingle(result) {
   if (scale) {
     const n = result.matchField;
     const other = result.matchOther;
-    if (n && top && top.probability != null) {
+    if (top && !showSure) {
+      scale.textContent = 'Ranked by resemblance only. Nothing in this build scores close to your ' +
+        'photo, so your card may not be in it — and then none of these is it, however alike it looks.';
+    } else if (n && top && top.probability != null) {
       const sure = Math.round(Math.min(MATCH_MAX_SHOWN, top.probability) * 100);
       const bits = ['These add up to 100%. Every one of the ' + n.toLocaleString() +
         ' cards in this build was scored against your photo, and the percentage beside each ' +
         'name is its share of the total — so ' + sure + '% beside ' + top.card.name +
         ' means what it sounds like.'];
       if (other != null && other >= 0.005) {
-        bits.push('A further ' + Math.round(other * 100) + '% sits on cards not listed here, ' +
-          'which is the chance that none of these is yours.');
+        bits.push('A further ' + Math.round(other * 100) + '% is spread over the other cards in ' +
+          'this build.');
       }
       // Calibration is a property of the number and belongs beside it. Stated
       // as measured, including the part that is not flattering.
@@ -7672,28 +7701,35 @@ function renderSingle(result) {
 
   const list = $('candidates');
   list.innerHTML = '';
-  for (const entry of candidates) list.appendChild(candidateButton(entry, selectCard));
+  for (const entry of candidates) list.appendChild(candidateButton(entry, selectCard, showSure));
 
-  // Prices belong to a card the user has confirmed, so they stay closed until
-  // one is tapped.
   $('sec-price').hidden = true;
   $('sec-history').hidden = true;
   $('sec-centering').hidden = true;
 
-  // The working shown, folded away — unless there is nothing above it to read.
-  // With no price and no settled identity the two answers a customer came for
-  // are both missing, and the candidate list stops being machinery: it is the
-  // only thing on the page they can act on.
+  // Settled — named above CONFIDENT_MATCH, its printing not in doubt, not a
+  // foreign printing — and the price and its chart open by themselves, right
+  // under the summary. They used to wait for a tap on a list folded away two
+  // screens down, while the summary already quoted the price they belonged
+  // to: what was asked for was the price chart and the authenticity, and the
+  // chart was the one thing never on screen. The guard that mattered — a card
+  // absent from the build being priced as its nearest stranger — is the score
+  // gate, which separates those reads cleanly (see showSure above).
+  const settled = !!top && top.score >= CONFIDENT_MATCH && !tooAlike && !result.foreign;
+
+  // Unsettled, and the candidate list is the next thing to do rather than
+  // machinery, so it moves out of the fold to sit right under the summary.
+  const ident = $('sec-identify');
+  if (settled) $('sec-quality').after(ident);
+  else $('sec-summary').after(ident);
   const details = $('report-details');
   if (details) {
-    const settled = !!(top && namePick(candidates));
-    details.open = !settled;
-    $('report-details-summary').textContent = settled
-      ? 'How this was worked out'
-      : 'Pick the card below — this could not be settled automatically';
+    details.open = false;
+    $('report-details-summary').textContent = 'How this was worked out';
   }
 
   renderVariantNotes(result);
+  if (settled) selectCard(top.card, list.firstElementChild, { auto: true });
 }
 
 /**
@@ -9951,7 +9987,15 @@ async function openAligner(file) {
     return;
   }
 
-  const source = imageDataFromImg(img);
+  let source;
+  try {
+    source = imageDataFromImg(img);
+  } catch (err) {
+    $('sec-progress').hidden = true;
+    $('sec-error').hidden = false;
+    $('error-text').textContent = 'This photo could not be read: ' + ((err && err.message) || String(err));
+    return;
+  }
   ALIGN.img = img;
   ALIGN.source = source;
 
@@ -9974,17 +10018,20 @@ async function openAligner(file) {
       : detectCard(source);
   } catch { detection = null; }
 
-  const usable = detection && detection.method === 'contour' && detection.confidence >= 0.45;
+  const usable = !!detection && detection.method === 'contour' && detection.confidence >= 0.45;
   ALIGN.detected = usable ? detection.corners.map((c) => ({ x: c.x, y: c.y })) : null;
 
   // If the card's edges were found cleanly, do not make the user confirm them.
   // Dragging corners is a repair tool, not a step — asking for it on every
   // photo turns a scanner into a cropping exercise. It stays one tap away on
   // the report for the times the detector got it wrong.
-  const holder = looksLikeSlab(detection.measuredAspect);
-  const shapeKnown =
+  // Detection can fail outright (it is caught above as null). Reading its
+  // aspect regardless threw, the rejection went unhandled, and the page sat on
+  // the progress panel for good — neither a report, nor the aligner, nor an error.
+  const holder = !!detection && looksLikeSlab(detection.measuredAspect);
+  const shapeKnown = !!detection && (
     Math.abs(detection.measuredAspect - CARD_ASPECT) / CARD_ASPECT <= ASPECT_TOLERANCE.suspicious ||
-    holder;
+    holder);
 
   // Detection confidence blends how much of the frame is filled with how close
   // the shape is to a CARD's proportions — so a graded holder is penalised for
@@ -10037,11 +10084,15 @@ async function analyseAligned() {
     const result = await analyzeSource(source, renderSteps, { corners, userPlaced });
     renderSingle(result);
     $('sec-progress').hidden = true;
+    // The aligner hid the capture section, and "Scan another card" lives in
+    // it — so after every photo the report had no way to start the next card.
+    $('sec-capture').hidden = false;
     collapseCapture();
     $('results').hidden = false;
     $('results').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (err) {
     $('sec-progress').hidden = true;
+    $('sec-capture').hidden = false;
     $('sec-error').hidden = false;
     $('error-text').textContent = (err && err.message) || String(err);
   }
@@ -10323,7 +10374,11 @@ for (const [type, fn] of [['pointerdown', onAlignDown], ['pointermove', onAlignM
 $('file-bulk').addEventListener('change', (e) => {
   const files = Array.from(e.target.files || []);
   e.target.value = '';
-  if (files.length === 1) scan(files[0]);
+  // One photo picked through the pile button is a single photo: it takes the
+  // same path as "Choose an existing photo", with its own frame. Through scan()
+  // it inherited the aligner state of whatever photo came before, and "Adjust
+  // the frame" then reopened — and re-analysed — the PREVIOUS card.
+  if (files.length === 1) openAligner(files[0]);
   else if (files.length > 1) runBulk(files);
 });
 
