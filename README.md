@@ -390,20 +390,22 @@ rather than estimated, and why nothing here is summed into a number.
 
 ## Known limitations
 
-- **A card held too close cannot be detected as too close, only diagnosed
-  afterwards.** The live focus gate is relative — it asks whether the reading
-  has settled against its own recent best — and a uniformly soft image settles
-  perfectly well. Measured on a feed blurred throughout, the gate reported
-  "focusing" for four ticks and then locked. So the viewfinder cannot tell
-  "soft because the lens is past its near limit" from "soft"; only the
-  calibrated sharpness check after rectification can, which is why the warning
-  is raised from captures that came back unusable rather than from the frame.
-- **Detection loses a card that fills almost the whole frame.** Measured on a
-  1080×1440 feed, fill against the guide reads 1.11 at 0.86 of the frame height
-  and 1.22 at 0.90, then collapses to 0.48 at 0.93: with no background margin
-  the contour search locks onto the art box instead of the card. Anything keyed
-  on a high fill therefore stops working in the very regime it is meant to
-  catch.
+- **"Too close" is diagnosed from captures, not predicted from the frame.**
+  The live focus gate is relative — it asks whether the reading has settled —
+  and a uniformly soft image settles perfectly well, so the viewfinder cannot
+  tell "soft because the lens is past its near limit" from "soft". Two soft
+  captures with the card overhanging the guide are the diagnosis; from then on
+  the warning stays on screen and automatic capture waits until the card backs
+  off, instead of firing more captures that would come back soft.
+- **Past about 0.92 of the frame, a card cannot be told from its surroundings.**
+  The detector learns what the surface looks like from a band around the guide.
+  It now samples the band's outer half, which is the last part a card reaches,
+  so a sharp card held a little closer than the guide (0.86–0.90 of the frame)
+  is captured and named where it used to be read as its own artwork window. And
+  a card hanging over the guide is recognised as such, so a soft one is told to
+  move further away rather than closer. Beyond about 0.92 the card covers the
+  whole band, there is no surface left to compare against, and the viewfinder
+  can only stand down with a note that says to back off first.
 - **The upstream card API is unreliable.** Measured during a bad spell it
   succeeded on about 3 requests in 10, and `pageSize=250` returns 404 despite
   being the documented maximum. The app retries with jitter, caches every

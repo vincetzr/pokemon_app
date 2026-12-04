@@ -1093,10 +1093,12 @@
     </p>
     <p class="note" id="corpus-extra" hidden style="margin:-6px 0 0"></p>
     <p>
-      <b>What is frozen.</b> Prices and history were captured from live sources on
-      11 August 2026 and cannot refresh, because they are baked into this file — that is what lets
-      it work with no server and no account, and it is also why
-      the figures age. Prices are asking prices from listings, not completed sales. The detailed
+      <b>What is frozen.</b> The asking prices by condition were captured from TCGplayer's
+      listings on 11 August 2026, and the sales history runs to <span id="history-through">the date
+      on its chart</span>. Neither refreshes by itself, because both are baked into these files —
+      that is what lets the page work with no server and no account, and it is also why the
+      figures age. Asking prices come from listings; the history and "selling for" figures are
+      TCGplayer's market price, which is drawn from completed sales. The detailed
       visual inspection needs an API key rather than a server, so it runs here only if you supply
       one below; nothing is sent to a model until you do.
     </p>
@@ -1804,16 +1806,35 @@ function surfaceModel(small, w, h, roi, expected, scale) {
   const ex1 = Math.min(x1, Math.ceil((expected.x + expected.w) * scale));
   const ey1 = Math.min(y1, Math.ceil((expected.y + expected.h) * scale));
 
-  const rs = [], gs = [], bs = [];
-  for (let y = y0; y < y1; y++) {
-    for (let x = x0; x < x1; x++) {
-      if (x >= ex0 && x < ex1 && y >= ey0 && y < ey1) continue;   // inside the guide
-      const i = (y * w + x) * 3;
-      rs.push(small[i]); gs.push(small[i + 1]); bs.push(small[i + 2]);
+  // The OUTER half of the band on each side, when there is enough of it.
+  //
+  // A card held a little closer than the guide overhangs it, and the band
+  // next to the guide is then partly CARD. Sampled whole, that inflated the
+  // tolerance (24-33 with the card inside the guide, 57-217 once it overhung),
+  // the surface proposal died, and the art window — wholly inside the guide —
+  // won: a sharp card 0.86-0.90 of the frame tall was captured as its own
+  // artwork and could not be identified. The outer half is the last part of
+  // the band a card reaches. Measured over five cards, fills 0.50-0.92 and four
+  // surfaces, whole-card detections rose from 124 of 180 to 172, with nothing
+  // at ordinary framing made worse.
+  const ix0 = ex0 - Math.floor((ex0 - x0) / 2), ix1 = ex1 + Math.ceil((x1 - ex1) / 2);
+  const iy0 = ey0 - Math.floor((ey0 - y0) / 2), iy1 = ey1 + Math.ceil((y1 - ey1) / 2);
+  const collect = (bx0, by0, bx1, by1) => {
+    const out = [];
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        if (x >= bx0 && x < bx1 && y >= by0 && y < by1) continue;
+        out.push(y * w + x);
+      }
     }
-  }
+    return out;
+  };
+  let band = collect(ix0, iy0, ix1, iy1);
+  if (band.length < 400) band = collect(ex0, ey0, ex1, ey1);   // the whole band, outside the guide
   // Too thin a band is not a sample, it is a guess. Say so by declining.
-  if (rs.length < 400) return null;
+  if (band.length < 400) return null;
+  const rs = [], gs = [], bs = [];
+  for (const k of band) { const i = k * 3; rs.push(small[i]); gs.push(small[i + 1]); bs.push(small[i + 2]); }
 
   const mid = (a) => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
   const mr = mid(rs), mg = mid(gs), mb = mid(bs);
@@ -1853,13 +1874,7 @@ function surfaceModel(small, w, h, roi, expected, scale) {
 
   // Spread of the band itself, at the 90th percentile so a few strays in the
   // sample widen the tolerance a little rather than setting it.
-  const spread = [];
-  for (let y = y0; y < y1; y++) {
-    for (let x = x0; x < x1; x++) {
-      if (x >= ex0 && x < ex1 && y >= ey0 && y < ey1) continue;
-      spread.push(distance(y * w + x));
-    }
-  }
+  const spread = band.map(distance);
   spread.sort((a, b) => a - b);
   const p90 = spread[Math.min(spread.length - 1, Math.floor(spread.length * 0.9))];
 
@@ -1870,7 +1885,32 @@ function surfaceModel(small, w, h, roi, expected, scale) {
   // because a wide tolerance counts the card's paler areas as surface) and 1.0
   // to 0.23 (it bleeds into the surface instead). Cloth is the case that pins
   // it down; on a plain surface the floor applies and the multiplier is moot.
-  return { distance, tolerance: Math.max(24, p90 * 1.2) };
+  const tolerance = Math.max(24, p90 * 1.2);
+
+  // Whether the CARD reaches into the band — which only happens when it hangs
+  // over the guide, held closer than the guide asks. The inner half of the band
+  // is where an overhanging card arrives first, and its spread against the
+  // surface model learned from the outer half jumps when it does. This survives
+  // a detection that has latched onto the card's interior, which is exactly
+  // when the measured fill reads low and the viewfinder told a card
+  // overflowing the frame to move closer.
+  let overhang = false;
+  if (band.length >= 400) {
+    const inner = [];
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const inGuide = x >= ex0 && x < ex1 && y >= ey0 && y < ey1;
+        const inInner = x >= ix0 && x < ix1 && y >= iy0 && y < iy1;
+        if (inInner && !inGuide) inner.push(distance(y * w + x));
+      }
+    }
+    if (inner.length >= 200) {
+      inner.sort((a, b) => a - b);
+      const ip90 = inner[Math.floor(inner.length * 0.9)];
+      overhang = ip90 > Math.max(60, 2 * tolerance);
+    }
+  }
+  return { distance, tolerance, overhang };
 }
 
 /**
@@ -2091,6 +2131,7 @@ function detectCard(source, opts) {
     solidity: best.solidity,
     clippedEdges: touched,
     clippedCorners: cornersAtEdge,
+    overhang: !!(surface && surface.overhang),
   };
 }
 
@@ -6326,7 +6367,13 @@ const HISTORY_BUCKETS = 64;
  * keyed on the corpus bake date, which a price refresh never touches, so a
  * refreshed history could not reach a returning visitor at all.
  */
-const HISTORY_VERSION = '2026-08-16';
+const HISTORY_VERSION = '2026-12-03';
+
+{
+  const el = document.getElementById('history-through');
+  const d = asOf(HISTORY_VERSION);
+  if (el && d) el.textContent = d.label;
+}
 
 const HISTORY_CACHE = new Map();
 // The same buckets once they have RESOLVED. The summary is drawn synchronously
@@ -7114,6 +7161,11 @@ async function analyzeSource(source, onStep, opts) {
     (tl.x * (tr.y - bl.y) + tr.x * (br.y - tl.y) + br.x * (bl.y - tr.y) + bl.x * (tl.y - br.y)) / 2);
   const frameFill = sourceArea > 0 ? Math.min(1, cardArea / sourceArea) : 0;
   const quality = assessQuality(rectified, frameFill);
+  // A live capture that is going to be thrown away as soft stops here, before
+  // identification, the reference download and — with a key saved — a PAID
+  // vision request: every discarded capture used to send the card to the
+  // provider for a result nobody would see, and spend two seconds doing it.
+  if (options.discardIf && options.discardIf(quality)) return { discarded: true, quality };
 
   step(4);
   await yieldToPaint();
@@ -9234,11 +9286,16 @@ function assessFrame(f) {
   CAM.stillSince = CAM.stillRing.reduce((n, ok) => n + (ok ? 1 : 0), 0);
 
   const fill = (qw * qh) / (g.gw * g.gh);
-  CAM.lastFill = fill;
+  // A card hanging over the guide counts as overfilling it, whatever the quad
+  // says: the quad can be the card's own artwork window, reading half the
+  // card's real size, and then a soft capture of a card too close to focus was
+  // never counted toward the too-close diagnosis.
+  CAM.lastFill = det.overhang ? Math.max(fill, LIVE_TOO_CLOSE_FILL) : fill;
   const offset = Math.hypot(cx - (g.gx + g.gw / 2), cy - (g.gy + g.gh / 2)) / g.gw;
   const aspectErr = Math.abs(det.measuredAspect - CARD_ASPECT) / CARD_ASPECT;
 
-  if (fill < LIVE.fillMin) return 'far';
+  // Never "move closer" to a card that is hanging over the guide.
+  if (fill < LIVE.fillMin) return det.overhang ? 'near' : 'far';
   if (fill > LIVE.fillMax) return 'near';
   if (offset > LIVE.offsetMax) return 'centre';
   if (aspectErr > LIVE.aspectTol) return 'skew';
@@ -9414,6 +9471,19 @@ function tick() {
   // up by a camera round trip, and the function guards itself against being
   // entered twice.
   maybeAutoZoom();
+
+  // Too close, and known to be: hold automatic capture until the card backs
+  // off. The warning used to be painted and then replaced in the same tick by
+  // "Hold it — capturing" for yet another capture that would come back soft —
+  // the reader never saw it. Backing off for a moment clears the evidence, so
+  // a correctly held card is never told it is too close.
+  if (CAM.softCrowded > 0) {
+    const backedOff = CAM.lastFill > 0.3 && CAM.lastFill < LIVE_TOO_CLOSE_FILL;
+    CAM.backedOff = backedOff ? (CAM.backedOff || 0) + 1 : 0;
+    if (CAM.backedOff >= 8) { CAM.softCrowded = 0; CAM.backedOff = 0; }
+  }
+  const tooCloseHold = CAM.softCrowded >= TOO_CLOSE_SOFT_CAPTURES && CAM.lastFill >= LIVE_TOO_CLOSE_FILL;
+  if (tooCloseHold) return;
 
   if (state === 'locked' && CAM.goodFrames >= STABLE_FRAMES && !CAM.autoDisabled && CAM.armed) {
     if (looksLikeACard()) fireCapture('auto');
@@ -9803,6 +9873,12 @@ async function fireCapture(how) {
   if (CAM.firing) return;
   CAM.firing = true;
   setHint('locked');
+  // The camera session this capture belongs to. Closing the camera did not
+  // cancel a capture already being analysed: it finished anyway, replaced the
+  // report of a library photo picked meanwhile with a different card and its
+  // price, and left CAM.running true with no stream. A capture whose session
+  // has gone touches nothing on its way out.
+  const session = CAM.stream;
 
   // A live capture has no aligner behind it. Any ALIGN state still standing
   // belongs to an earlier PHOTO, and leaving it there put an "Adjust the frame"
@@ -9829,6 +9905,7 @@ async function fireCapture(how) {
   } catch {
     source = null;
   }
+  if (CAM.stream !== session) return;
 
   if (!source) {
     CAM.running = true;
@@ -9836,14 +9913,20 @@ async function fireCapture(how) {
     return;
   }
 
+  // A capture taken because the user has plainly been holding a card there is
+  // not thrown away for missing the sharpness bar by a little — see below.
+  const discardIf = how === 'manual' ? null : (q) => q.tooBlurry &&
+    (how === 'auto' || q.sharpness < QUALITY_THRESHOLDS.sharpness * PATIENCE_SHARPNESS_FLOOR);
   let result;
   try {
-    result = await analyzeSource(source, undefined, captureRegion(source));
+    result = await analyzeSource(source, undefined, { ...captureRegion(source), discardIf });
   } catch (err) {
+    if (CAM.stream !== session) return;
     CAM.running = true;
     CAM.firing = false;
     return;
   }
+  if (CAM.stream !== session) return;
 
   // A capture taken because the user has plainly been holding a card there is
   // not thrown away for missing the sharpness bar by a little.
@@ -9857,8 +9940,7 @@ async function fireCapture(how) {
   // scanner then stood down and told the user its lens was dirty. Marginal
   // captures are kept and reported as soft, which the report already does
   // properly; only a capture nowhere near the bar is put back.
-  const hopeless = result.quality.sharpness < QUALITY_THRESHOLDS.sharpness * PATIENCE_SHARPNESS_FLOOR;
-  if ((how === 'auto' || (how === 'patience' && hopeless)) && result.quality.tooBlurry) {
+  if (result.discarded) {
     CAM.retries++;
     // Soft AND overfilling the guide is the near-limit signature, and this is
     // the only place both are known together: absolute sharpness exists only
@@ -9924,6 +10006,7 @@ async function fireCapture(how) {
   // the lens next — the next card, a hand, the desk — replaces it. "Scan
   // another card" starts the next one, and it is now the only thing that does.
   CAM.retries = 0;
+  CAM.softCrowded = 0;
   CAM.goodFrames = 0;
   CAM.window = [];
   CAM.stillRing = [];
@@ -9943,6 +10026,7 @@ async function fireCapture(how) {
 
 function stopCamera() {
   CAM.running = false;
+  CAM.firing = false;
   if (CAM.timer) { clearInterval(CAM.timer); CAM.timer = null; }
   if (CAM.stream) { CAM.stream.getTracks().forEach((t) => t.stop()); CAM.stream = null; }
   CAM.track = null;
@@ -10695,6 +10779,7 @@ $('btn-scan-next').addEventListener('click', () => {
   CAM.cardHeld = 0;
   CAM.cardCheckAt = -999;
   CAM.retries = 0;
+  CAM.softCrowded = 0;
   CAM.autoDisabled = false;
   CAM.lastState = '';
   CAM.running = true;

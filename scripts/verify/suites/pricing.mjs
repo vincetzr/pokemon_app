@@ -56,8 +56,10 @@ try {
   s.section('the sales figure is the priced printing\'s own');
   const hit = await choose('sv3pt5-106');
   s.check('Hitmonlee (151) is priced as its Normal printing', hit.printing === 'Normal', hit.printing + ' | history ' + hit.hist.join(' '));
+  const hitRev = Number((hit.hist.find((x) => x.startsWith('Reverse Holofoil=')) || '=NaN').split('=')[1]);
   s.check('and its sales figure is the Normal one, not the Reverse Holofoil\'s',
-    hit.paid && hit.paid.name === 'Normal' && !dollars(hit.worth).includes(2.35), hit.worth.slice(0, 140));
+    hit.paid && hit.paid.name === 'Normal' && !dollars(hit.worth).some((d) => Math.abs(d - hitRev) < 0.005),
+    hit.worth.slice(0, 140) + ' | ' + hit.hist.join(' '));
   s.check('and the summary names the printing it is quoting', /\(Normal\)/.test(hit.worth));
 
   const gust = await choose('tcg-107090');
@@ -71,9 +73,11 @@ try {
   s.section('1st Edition is said, and Unlimited is given beside it');
   const jig = await choose('base2-54');
   s.check('Jungle Jigglypuff is quoted as the 1st Edition printing, by name', /\(1st Edition\)/.test(jig.worth), jig.worth.slice(0, 120));
+  const jigUnl = Number((jig.hist.find((x) => x.startsWith('Unlimited=')) || '=NaN').split('=')[1]);
   s.check('and the Unlimited printing\'s figure is given, with how to tell them apart',
-    /without the 1st Edition stamp/i.test(jig.worth) && /Unlimited/.test(jig.worth) && dollars(jig.worth).includes(1.23),
-    jig.worth.slice(-200));
+    /without the 1st Edition stamp/i.test(jig.worth) && /Unlimited/.test(jig.worth) &&
+      dollars(jig.worth).some((d) => Math.abs(d - jigUnl) < 0.01),
+    'Unlimited ' + jigUnl + ' | ' + jig.worth.slice(-200));
 
   s.section('two listings are not a price');
   const lc = await choose('base6-3');
