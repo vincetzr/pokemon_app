@@ -4157,6 +4157,14 @@ const CENTERING_BANDS = [
  */
 const CENTERING_MAX_FILL = 0.70;
 
+/**
+ * The widest confidence interval, in centering points, still worth reporting.
+ * Printed borders measure within ±3, worn or not; a patterned frame wanders by
+ * ±20 and more. Between the two, a reading is too loose to sit against lines
+ * five points apart.
+ */
+const CENTERING_MAX_INTERVAL = 6;
+
 function medianOf(values) {
   const s = Array.from(values).sort((a, b) => a - b);
   return s.length ? s[s.length >> 1] : 0;
@@ -4356,6 +4364,21 @@ function measureCentering(rect, ctx) {
   const tb = axis('top', 'bottom');
   if (!lr || !tb) return { status: 'abstained', reasons: ['The border widths came out as zero.'] };
 
+  // A figure this loose is not a measurement of anything. On a frame that is
+  // not one plain band — the patterned silver frames of Scarlet & Violet ex
+  // cards — the border width wanders along each side and the interval comes
+  // out at plus or minus 22 to 25 points, against 0 to 3 on a printed border,
+  // worn or not. Left in, it still produced "could still be a PSA 10".
+  const loosest = Math.max(lr.interval, tb.interval);
+  if (loosest > CENTERING_MAX_INTERVAL) {
+    return {
+      status: 'abstained',
+      reasons: ['The border\'s width wanders by about ±' + Math.round(loosest) + ' points along its ' +
+        'length, so it is not one plain printed band — a patterned, metallic or full-art frame, or a ' +
+        'photo not taken square. A figure that loose cannot place the card against any grade line.'],
+    };
+  }
+
   const worse = Math.abs(lr.ratio - 50) >= Math.abs(tb.ratio - 50) ? lr : tb;
 
   return {
@@ -4389,281 +4412,495 @@ function centeringCeiling(worstRatio) {
 }
 
 /* ===================================================================
-   Edge and corner whitening.
+   Edge and corner wear, measured as GEOMETRY.
 
-   The second of the four things a grader scores, and the first one that is
-   about DAMAGE rather than geometry. A card's border is ink laid on a white
-   core; handling abrades the ink at the edges and corners and the core shows
-   through as a pale fringe. That is "whitening", and after centering it is
-   what most often keeps a card off a 10.
+   Where the border's ink STOPS, not how pale it is. On an intact card
+   the printed border runs right to the cut edge, and the cut edge is
+   straight. Where the face has chipped — which is what whitening is —
+   the ink stops short of it. So every scanline finds where the ink
+   starts, a gentle curve is fitted through the OUTER envelope of those
+   positions (a nick only ever pushes them inward, never out), and each
+   scanline's set-back from that curve is the depth of whitening there,
+   in millimetres. Round each corner, the same along the die-cut arc.
 
-   MEASURED INSIDE THE CARD, never at its outline. The obvious approach --
-   find the card's boundary and look for a bright fringe just inside it -- has
-   a confound it cannot escape: the card core is off-white, and so is a great
-   many desks. Against a pale background the boundary itself is the weakest
-   edge in the picture, and any measurement anchored to it inherits that
-   weakness as a BIAS, reading whitening off a table. So the reference here is
-   the card's own border ink, and the measurement is how much of the OUTER
-   band has lost it relative to the INNER band of the same border. Both bands
-   are unambiguously inside the card, and comparing one against the other
-   cancels exposure, white balance and the colour of the border itself.
+   This replaced a measure that asked how much lighter the outer band was
+   than the inner one, as a median across each edge. Real whitening
+   defeated it twice over. It is patchy, and a median is by design unmoved
+   by anything covering less than half an edge. And a chip is a
+   sharp-edged patch of bare paper, whose boundary that measure took for
+   the card's cut edge and stopped at. On modelled wear — sharp nicks
+   along part of each edge, frayed corner tips — it read every grade from
+   clean to heavily played between 0.19 and 0.25, under its own 0.30
+   threshold: a heavily played card was told it looked unhandled.
 
-   What it cannot do is the other half of the grader's judgement. A grader
-   distinguishes whitening from a nick, a ding and a soft corner by looking at
-   the card in relief; this sees only ink that is missing. It reports a
-   measurement, never a grade.
+   Nothing here compares brightnesses. The surface the card lies on, the
+   exposure and the border's own colour only enter as "is this pixel the
+   border or not", and the reading is a distance.
    =================================================================== */
 
+/** The die-cut corner radius: 2.93 mm on the official scans of every modern card. */
+const WEAR_CORNER_RADIUS_MM = 2.93;
+
 /**
- * Fraction of the border band treated as "outer".
+ * Surroundings kept round the card when it is flattened again for this.
+ * The report's flattened card is cut to the detected outline, which can land
+ * inside the true edge — and a nick shallower than that crop is simply gone.
+ */
+const WEAR_MARGIN_MM = 2.5;
+
+/** A pixel is the border when within this fraction of the border's ink of the border colour. */
+const WEAR_TAU_FRAC = 0.42;
+const WEAR_TAU_MIN = 26;
+
+/**
+ * Ink the border must carry. A white or near-white border has nothing to
+ * lose, so whitening on it is invisible by construction rather than absent.
+ */
+const WEAR_MIN_INK = 70;
+
+/** How uniform, scanline to scanline, a run of depths must be to be a printed band. */
+const WEAR_BAND_SPREAD = 14;
+
+/**
+ * Border colours on the sides must agree this closely to be one printed
+ * band. A patterned or metallic frame — the silver-and-art frames of Scarlet
+ * & Violet ex cards, rainbow and gold rares — fails here, and is refused.
+ */
+const WEAR_SIDE_AGREE = 45;
+
+/**
+ * How far the surface must sit from the border colour, in thresholds, to be
+ * told apart from it. At 1.6 a yellow border on a brown desk was refused
+ * although every scanline separated the two cleanly.
+ */
+const WEAR_SURFACE_SEPARATION = 1.25;
+
+/** Envelope segments along each edge, and the quantile of ink-start positions taken as "outer". */
+const WEAR_SEGMENT_MM = 5;
+const WEAR_ENVELOPE_Q = 0.12;
+
+/** Segments further INWARD than this from the fit are refitted without; worse than this rms is not an edge. */
+const WEAR_FIT_KEEP_PX = 1.6;
+const WEAR_FIT_MAX_RMS_PX = 2.2;
+
+/** How far the found edge may sit from where the outline put it before the outline is not trusted. */
+const WEAR_EDGE_OFFSET_MM = 2.2;
+
+/** A scanline is whitened when its ink stops this far short of the edge; a nick is at least this long. */
+const WEAR_NICK_MM = 0.10;
+const WEAR_NICK_MIN_MM = 0.12;
+
+/**
+ * What is worth reporting, at an edge or a corner.
  *
- * The band is only about 3% of the card across (measured: 44px of 1500 on a
- * Base Set card), so the outer 45% of it is roughly 0.6mm in from the cut --
- * where handling wear actually lands. Taking more reaches the design edge and
- * starts counting the artwork's own light pixels.
+ * Set from the measured separation. Over clean cards photographed on cloth,
+ * pale linen, dark wood and a desk — blurred, tilted 9 degrees, a third of
+ * the frame, at JPEG quality 55, on five different designs — no edge read
+ * deeper than 0.12 mm and no corner further in than 0.09 mm. Modelled light
+ * play (nicks to 0.3 mm, corners frayed 0.2 to 0.4 mm) read 0.22 to 0.30 at
+ * the edges and 0.19 to 0.40 at the worn corners, while its untouched corner
+ * read 0.01. A false accusation costs a submission; a missed nick costs a
+ * second look — so the line sits nearer the quiet end.
  */
-const WHITENING_OUTER = 0.45;
+const WEAR_NOTABLE_MM = 0.15;
+
+/** Pixels across the card in the ORIGINAL photo below which a tenth of a millimetre is under a pixel. */
+const WEAR_MIN_SOURCE_PX = 600;
 
 /**
- * How much scanline-to-scanline disagreement marks the end of the border.
- *
- * The band is one flat colour along its whole length, so at any depth inside
- * it the lines agree closely; the artwork does not. Measured on a Base Set
- * card the band holds a spread near 2 and the design jumps past 25 within a
- * couple of pixels, so this sits well clear of both.
+ * Handling chips the OUTER part of the border; the inner part, against the
+ * artwork, is where it never reaches. So a scanline is only read when its
+ * inner band still carries the border's ink. Glare fails exactly this: it
+ * washes out the band's whole depth, and before this check a highlight the
+ * photo's glare test missed read as 2 mm of whitening on an undamaged card.
+ * Washed-out scanlines are unreadable, never "deeply worn", and an edge or
+ * corner with more than this share of them is not read at all.
  */
-const WHITENING_DESIGN_SPREAD = 14;
+const WEAR_INNER_DEPTH = 0.65;          // of the band's width, in from the found edge
+const WEAR_INNER_TOLERANCE = 0.6;       // of the border threshold
+const WEAR_MAX_UNREADABLE = 0.2;
 
 /**
- * Ink the intact band must carry before wear can be expressed as a fraction
- * of it. A border already this close to paper white has nothing measurable to
- * lose, and dividing by it would turn sensor noise into a large reading.
+ * The card flattened again, this time with its surroundings, and only the
+ * frame round its edge — the interior is never read, so it is never computed.
  */
-const WHITENING_MIN_INK = 60;
-
-/**
- * How much the profile may rise again before the walk outward is called
- * finished. Wear is monotone toward white; a rise means the samples have left
- * the card onto something DARKER than the border, which happens because
- * rectification overshoots the true edge.
- */
-const WHITENING_TURN_TOL = 4;
-
-/**
- * The largest one-pixel fall in ink that can still be wear.
- *
- * The turn rule above only catches a background darker than the border. A
- * PALE background is the dangerous one: it carries less ink than the border,
- * so leaving the card looks exactly like losing ink, and the walk runs happily
- * out onto the table. Measured on a real photograph of a clean card lying on
- * cloth, the border-to-cloth transition falls about 30 ink units in a single
- * pixel, while wear on the synthetic cards ramps at 5 to 8. A card's cut edge
- * is a step; abrasion is a slope, and that is what tells them apart.
- *
- * Without this an intact Charizard on a pale cloth read 48% wear at a corner,
- * which is the worst thing this measurement can do.
- */
-const WHITENING_STEP = 12;
-
-/**
- * Ink loss worth reporting, as a fraction of the intact band's ink.
- *
- * Set from the measured separation, not from taste. Over six synthetic cards
- * the three that must never register — a clean card, a card whose border is
- * uniformly pale but undamaged, and a card blurred until its edges smear —
- * peak at 0.188, while light wear reads 0.49 and heavy wear 0.82. The gap
- * between them is 0.30 wide and this sits in the middle of it, nearer the
- * quiet end: a false accusation against an intact card costs a submission
- * fee, a missed one costs nothing but a second look.
- */
-const WHITENING_NOTABLE = 0.30;
-
-/**
- * Scan one stretch of one side, counting exposed core in the outer band
- * against the inner band of the same border.
- *
- * The band is FOUND per scanline rather than assumed, for the same reason
- * centering finds it: rectification is derived at a low working resolution and
- * overshoots the true edge by tens of pixels, so anything measured at a fixed
- * inset is measuring a different part of the card on every line.
- */
-function whiteningScan(rect, side, a0frac, a1frac, forcedBand) {
-  const w = edgeWalker(rect, side);
-  const along = (side === 'left' || side === 'right') ? rect.height : rect.width;
-  const a0 = Math.round(along * a0frac);
-  const a1 = Math.round(along * a1frac);
-  const step = Math.max(1, Math.floor((a1 - a0) / 90));
-  const maxD = Math.max(12, Math.round(w.across * 0.06));
-
-  // A depth profile ACROSS scanlines, which is what makes the design edge
-  // findable without knowing anything about the card. At a given depth the
-  // border band is one flat colour along its whole length, while the design is
-  // artwork and differs from line to line. So the spread between scanlines at
-  // each depth separates band from design — and it is blind to wear, which is
-  // uniform along an edge and therefore lowers every scanline together.
-  const med = [], spread = [], lines = [];
-  for (let a = a0; a < a1; a += step) lines.push(a);
-  if (lines.length < 6) return null;
-
-  for (let d = 0; d < maxD; d++) {
-    const px = lines.map((a) => w.sample(a, d));
-    const m = [0, 1, 2].map((c) => medianOf(px.map((p) => p[c])));
-    med.push(m);
-    spread.push(medianOf(px.map((p) => Math.hypot(p[0] - m[0], p[1] - m[1], p[2] - m[2]))));
-  }
-
-  // Near a corner the design edge cannot be found this way, and must not be
-  // guessed at. The artwork within a few percent of a corner is locally flat,
-  // so the scanline spread stays low well past the border and the detector
-  // runs on into the design: measured on a clean card the edges found a band
-  // of 40-51px while the corners "found" 60-69, put the plateau inside the
-  // artwork, and reported the border-to-artwork colour step as ink loss —
-  // 0.56 on a card with an intact but pale border, which is the worst reading
-  // this can produce because it accuses an undamaged card.
-  //
-  // The band is a constant-width design element, so a corner has no business
-  // measuring its own. It inherits the width from the adjacent edge, where the
-  // detector works.
-  let design = forcedBand || -1;
-  if (!forcedBand) {
-    let run = 0;
-    for (let d = 2; d < maxD; d++) {
-      if (spread[d] > WHITENING_DESIGN_SPREAD) { run++; if (run >= 3) { design = d - 2; break; } }
-      else run = 0;
+function wearFrame(source, corners, outWidth, outHeight) {
+  const pxmm = outWidth / 63;
+  const m = Math.round(WEAR_MARGIN_MM * pxmm);
+  const deep = m + Math.round(7 * pxmm);
+  const OW = outWidth + 2 * m, OH = outHeight + 2 * m;
+  const H = solveHomography([{ x: m, y: m }, { x: m + outWidth - 1, y: m },
+    { x: m + outWidth - 1, y: m + outHeight - 1 }, { x: m, y: m + outHeight - 1 }], corners);
+  const out = new ImageData(OW, OH);
+  const dst = out.data;
+  const { data, width: sw, height: sh } = source;
+  for (let y = 0; y < OH; y++) {
+    const rowInFrame = y < deep || y >= OH - deep;
+    for (let x = 0; x < OW; x++) {
+      if (!rowInFrame && x === deep) x = OW - deep;   // skip the interior
+      const denom = H[6] * x + H[7] * y + H[8];
+      const sx = (H[0] * x + H[1] * y + H[2]) / denom;
+      const sy = (H[3] * x + H[4] * y + H[5]) / denom;
+      const o = (y * OW + x) * 4;
+      dst[o + 3] = 255;
+      if (sx < 0 || sy < 0 || sx >= sw - 1 || sy >= sh - 1) continue;
+      const x0 = Math.floor(sx), y0 = Math.floor(sy);
+      const fx = sx - x0, fy = sy - y0;
+      const i00 = (y0 * sw + x0) * 4, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4;
+      for (let c = 0; c < 3; c++) {
+        const top = data[i00 + c] * (1 - fx) + data[i10 + c] * fx;
+        const bottom = data[i01 + c] * (1 - fx) + data[i11 + c] * fx;
+        dst[o + c] = Math.round(top * (1 - fy) + bottom * fy);
+      }
     }
   }
-  if (design < 8 || design >= maxD) return null;   // no band worth measuring
-
-  // How much ink a colour carries: distance from paper white. Not chroma —
-  // a black border has none to lose and whitens by lightening alone, and not
-  // luminance — a pale border is already light without being damaged. Distance
-  // from white falls under either kind of wear and under no other cause.
-  const ink = (m) => Math.hypot(255 - m[0], 255 - m[1], 255 - m[2]);
-
-  // The intact reference: the deepest quarter of the band, just outside the
-  // artwork, which is the part of the border handling never reaches.
-  let plateau = -1, best = -1;
-  for (let d = Math.round(design * 0.55); d < design; d++) {
-    if (ink(med[d]) > best) { best = ink(med[d]); plateau = d; }
-  }
-  if (plateau < 0 || best < WHITENING_MIN_INK) return null;
-
-  // Walk outward from the intact band. Wear is a MONOTONE ramp toward white,
-  // so it is the run that keeps getting lighter; the moment the profile turns
-  // and starts carrying more ink again, that is no longer the card — it is
-  // whatever the card was photographed on, reached through a rectification
-  // that overshoots the true edge by tens of pixels.
-  let outer = plateau;
-  for (let d = plateau - 1; d >= 0; d--) {
-    const here = ink(med[d]), prev = ink(med[d + 1]);
-    if (here > prev + WHITENING_TURN_TOL) break;      // darker: off the card
-    if (prev - here > WHITENING_STEP) break;          // a step, not a slope: the cut edge
-    outer = d;
-  }
-
-  const lost = 1 - ink(med[outer]) / best;
-  return {
-    lines: lines.length,
-    loss: Math.max(0, Math.min(1, lost)),
-    depth: plateau - outer,
-    band: design,
-    plateauInk: best,
-  };
+  return { image: out, margin: m, pxmm };
 }
 
-/**
- * The stretches read for each corner, as fractions along each adjacent edge.
- *
- * Starting at 7% rather than at the corner itself, and that margin is the
- * whole difference between a reading and a fiction. The die-cut radius is
- * about 3mm, which is 4.8% of the card's width and 3.4% of its height, and
- * inside it the border band is not at full width and the scan crosses
- * background on its way in. Measured with the scans starting at 2%, a card
- * with a uniformly pale but undamaged border read 0.56 at three corners out of
- * four — the single worst false positive this measurement can produce, since
- * it accuses an intact card. Outside the radius the same card reads 0.03.
- */
-const CORNERS = [
-  { key: 'top-left', a: ['top', 0.07, 0.19], b: ['left', 0.07, 0.19] },
-  { key: 'top-right', a: ['top', 0.81, 0.93], b: ['right', 0.07, 0.19] },
-  { key: 'bottom-left', a: ['bottom', 0.07, 0.19], b: ['left', 0.81, 0.93] },
-  { key: 'bottom-right', a: ['bottom', 0.81, 0.93], b: ['right', 0.81, 0.93] },
-];
-
-/**
- * Whitening on all four edges and all four corners.
- *
- * Corners are scanned separately and over the stretch the centering walk
- * deliberately SKIPS -- centering avoids the rounded corner because the band
- * is not at full width there, which is exactly where a grader looks first.
- */
-function measureWhitening(rect, ctx, borders) {
+/** Reasons wear cannot be measured on this photo at all, before looking at the card. */
+function wearGate(ctx) {
   const reasons = [];
   if (ctx.subject !== 'card') {
     reasons.push('The card is behind plastic. A sleeve or holder scatters light at exactly the ' +
       'edges this reads, and its own edge can look like a pale fringe on the card.');
   }
-  if (!ctx.card) {
-    reasons.push('The card was not identified, so there is no way to know whether it has a plain ' +
-      'border to lose ink from.');
-  } else if (!MEASURABLE_RARITIES.has(String(ctx.card.rarity || '').toLowerCase())) {
-    reasons.push('This card\'s layout (' + (ctx.card.rarity || 'unknown rarity') + ') has no ' +
-      'plain border band. Ink loss is measured against the border\'s own colour, and a textured ' +
-      'or full-art edge has no single colour to lose.');
-  }
   if (ctx.tooBlurry) {
-    reasons.push('The photo is too soft. Blur spreads a dark border into its lighter surroundings ' +
-      'and manufactures a pale fringe that is not on the card.');
+    reasons.push('The photo is too soft to place an edge to the tenth of a millimetre this needs.');
   }
   if (ctx.hasGlare) {
     reasons.push('Glare covers part of the card. A specular highlight is bright and colourless, ' +
-      'which is precisely what exposed core looks like to this measurement.');
+      'which is exactly what bare paper at a chipped edge looks like.');
   }
-  if (reasons.length > 0) return { status: 'abstained', reasons };
-
-  if (!borders || !borders.ok) {
-    return { status: 'abstained', reasons: ['The border band could not be read: ' +
-      ((borders && borders.why) || 'unknown') + '.'] };
+  if (ctx.cardWidthPx && ctx.cardWidthPx < WEAR_MIN_SOURCE_PX) {
+    reasons.push('The card is only ' + Math.round(ctx.cardWidthPx) + ' pixels across in the ' +
+      'photo, so a tenth of a millimetre is less than a pixel. Take it from closer.');
   }
+  return reasons;
+}
 
-  const edgeList = [];
-  for (const side of SIDES) {
-    const scan = whiteningScan(rect, side, 0.20, 0.80);
-    if (scan) edgeList.push({ where: side, value: scan.loss, depth: scan.depth, band: scan.band });
-  }
-  const bandOf = {};
-  for (const e of edgeList) bandOf[e.where] = e.band;
+const wearInk = (r, g, b) => Math.hypot(255 - r, 255 - g, 255 - b);
 
-  const cornerList = [];
-  for (const c of CORNERS) {
-    // Both arms of the corner, kept as the WORSE of the two rather than their
-    // mean: a grader scores the corner, and a corner is damaged if either side
-    // of it is. Averaging halves the reading on the common case where wear runs
-    // along one edge and stops at the turn.
-    const parts = [
-      bandOf[c.a[0]] ? whiteningScan(rect, c.a[0], c.a[1], c.a[2], bandOf[c.a[0]]) : null,
-      bandOf[c.b[0]] ? whiteningScan(rect, c.b[0], c.b[1], c.b[2], bandOf[c.b[0]]) : null,
-    ].filter(Boolean);
-    if (!parts.length) continue;
-    const worstArm = parts.reduce((m, x) => (x.loss > m.loss ? x : m), parts[0]);
-    cornerList.push({ where: c.key, value: worstArm.loss, depth: worstArm.depth, band: worstArm.band });
-  }
+/** Median of a numeric typed array (sorted in place). */
+function wearMedian(arr, n) {
+  const view = arr.subarray(0, n);
+  view.sort();
+  return n ? view[n >> 1] : 0;
+}
 
-  if (edgeList.length < 3) {
-    return { status: 'abstained', reasons: ['The border band could not be separated from the ' +
-      'artwork on enough sides to measure ink loss against it.'] };
-  }
-
-  const all = edgeList.concat(cornerList);
-  const worst = all.reduce((m, x) => (x.value > m.value ? x : m), all[0]);
-
-  return {
-    status: 'ok',
-    edges: edgeList,
-    corners: cornerList,
-    worst,
-    notable: all.filter((x) => x.value >= WHITENING_NOTABLE),
+/** v = c0 + c1 t + c2 t^2 by least squares, refitted without points more than WEAR_FIT_KEEP_PX INWARD of it. */
+function wearFitEdge(pts) {
+  const solve = (P) => {
+    const S = [0, 0, 0, 0, 0], T = [0, 0, 0];
+    for (const { t, v } of P) {
+      const t2 = t * t;
+      S[0] += 1; S[1] += t; S[2] += t2; S[3] += t2 * t; S[4] += t2 * t2;
+      T[0] += v; T[1] += v * t; T[2] += v * t2;
+    }
+    try { return solveLinear([[S[0], S[1], S[2]], [S[1], S[2], S[3]], [S[2], S[3], S[4]]], T); }
+    catch { return null; }
   };
+  const resid = (c, p) => p.v - (c[0] + c[1] * p.t + c[2] * p.t * p.t);
+  if (pts.length < 5) return null;
+  let use = pts.slice();
+  let coef = solve(use);
+  for (let it = 0; it < 6 && coef; it++) {
+    const next = pts.filter((p) => { const r = resid(coef, p); return r <= WEAR_FIT_KEEP_PX && r >= -3 * WEAR_FIT_KEEP_PX; });
+    if (next.length < 5 || next.length === use.length) break;
+    use = next;
+    coef = solve(use);
+  }
+  if (!coef) return null;
+  const rms = Math.sqrt(use.reduce((s, p) => s + resid(coef, p) ** 2, 0) / use.length);
+  return { rms, at: (t) => coef[0] + coef[1] * t + coef[2] * t * t };
+}
+
+/**
+ * Measure wear on a frame from wearFrame().
+ *
+ *   { status: 'ok', edges, corners, worst, notable }  or  { status: 'abstained', reasons }
+ *
+ * An edge reading is { where, status: 'ok', depthMax, coverage, nicks, longestMm }
+ * — the deepest nick in millimetres, the share of the edge whitened, how many
+ * separate nicks — or { where, status: 'unmeasured', why }. A corner reading
+ * is { where, status: 'ok', mm } — how far the whitening or wear reaches in
+ * from the die-cut arc — or unmeasured.
+ */
+function measureWear(frame) {
+  const { image, margin: M, pxmm } = frame;
+  const { data, width: W, height: H } = image;
+  const R = WEAR_CORNER_RADIUS_MM * pxmm;
+
+  // Pixel offset of (along a, depth d) on a side; d = 0 is the frame's own edge.
+  const offsetOf = (side) => {
+    if (side === 'top') return (a, d) => (d * W + a) * 4;
+    if (side === 'bottom') return (a, d) => ((H - 1 - d) * W + a) * 4;
+    if (side === 'left') return (a, d) => (a * W + d) * 4;
+    return (a, d) => (a * W + (W - 1 - d)) * 4;
+  };
+  const alongOf = (side) => (side === 'left' || side === 'right' ? H : W);
+  const distTo = (o, c) => Math.hypot(data[o] - c[0], data[o + 1] - c[1], data[o + 2] - c[2]);
+
+  // ---- 1. Each side's printed band, and the surface outside it.
+  //
+  // Walking in from the frame's edge, at each depth: the median colour along
+  // the side and how far scanlines disagree with it. A printed band is a run
+  // of depths uniform along the side AND one colour through its depth. The
+  // surface can be uniform too, so a run that starts at the frame's own edge
+  // is the surface, and the band is the first run after it.
+  const probe = {};
+  const minRun = Math.max(5, Math.round(0.3 * pxmm));
+  const D = M + Math.round(5 * pxmm);
+  for (const side of SIDES) {
+    const off = offsetOf(side), along = alongOf(side);
+    const lines = [];
+    for (let a = Math.round(along * 0.15); a < along * 0.85; a += 6) lines.push(a);
+    const L = lines.length, ch = [new Float32Array(L), new Float32Array(L), new Float32Array(L)];
+    const tmp = new Float32Array(L);
+    const med = [], spread = new Float32Array(D);
+    for (let d = 0; d < D; d++) {
+      for (let k = 0; k < L; k++) {
+        const o = off(lines[k], d);
+        ch[0][k] = data[o]; ch[1][k] = data[o + 1]; ch[2][k] = data[o + 2];
+      }
+      const m = [0, 1, 2].map((c) => { tmp.set(ch[c]); return wearMedian(tmp, L); });
+      for (let k = 0; k < L; k++) tmp[k] = Math.hypot(ch[0][k] - m[0], ch[1][k] - m[1], ch[2][k] - m[2]);
+      spread[d] = wearMedian(tmp, L);
+      med.push(m);
+    }
+    const runs = [];
+    let start = -1;
+    for (let d = 0; d <= D; d++) {
+      const flat = d < D && spread[d] <= WEAR_BAND_SPREAD;
+      const same = start >= 0 && d < D &&
+        Math.hypot(med[d][0] - med[start][0], med[d][1] - med[start][1], med[d][2] - med[start][2]) <= 20;
+      if (start >= 0 && flat && same) continue;
+      if (start >= 0 && d - start >= minRun) runs.push({ start, end: d });
+      start = flat ? d : -1;
+    }
+    const colourOf = (run) => {
+      const n = run.end - run.start, t = new Float32Array(n);
+      return [0, 1, 2].map((c) => { for (let i = 0; i < n; i++) t[i] = med[run.start + i][c]; return wearMedian(t, n); });
+    };
+    let surface = null, band = null;
+    if (runs.length && runs[0].start <= 2) { surface = runs[0]; band = runs[1] || null; }
+    else band = runs[0] || null;
+    const outer = { start: 0, end: Math.max(3, Math.round(M / 3)) };
+    const surfaceColour = colourOf(surface || outer);
+    if (!band) { probe[side] = { why: 'it has no plain printed border' }; continue; }
+    const colour = colourOf(band);
+    if (wearInk(colour[0], colour[1], colour[2]) < WEAR_MIN_INK) {
+      probe[side] = { why: 'its border is too close to white to show whitening' };
+      continue;
+    }
+    if (Math.abs(band.start - M) > WEAR_EDGE_OFFSET_MM * pxmm) {
+      probe[side] = { why: surface && surface.end > M ? 'its border is the same colour as what the card is lying on'
+        : 'its border is not where the card\'s outline put it' };
+      continue;
+    }
+    probe[side] = { colour, surfaceColour, bandStart: band.start, bandWidth: band.end - band.start };
+  }
+
+  // One printed band on every side, or no reading. A patterned, metallic or
+  // full-art frame shows up here as sides that disagree.
+  const found = SIDES.filter((s) => probe[s].colour);
+  if (found.length >= 3) {
+    const ref = [0, 1, 2].map((c) => medianOf(found.map((s) => probe[s].colour[c])));
+    for (const s of found) {
+      const c = probe[s].colour;
+      if (Math.hypot(c[0] - ref[0], c[1] - ref[1], c[2] - ref[2]) > WEAR_SIDE_AGREE) {
+        probe[s] = { why: 'its border is not the same colour as the other sides' };
+      }
+    }
+  }
+  if (SIDES.filter((s) => probe[s].colour).length < 3) {
+    const whys = [...new Set(SIDES.map((s) => probe[s].why).filter(Boolean))];
+    return { status: 'abstained', reasons: ['This card has no plain printed border on enough sides to ' +
+      'measure whitening against (' + whys.join('; ') + '). Full-art, patterned, metallic and white ' +
+      'borders have no single ink whose loss would show.'] };
+  }
+
+  // ---- 2. Every scanline: where does the ink start? To a fraction of a pixel.
+  const minRunLine = Math.max(4, Math.round(0.2 * pxmm));
+  const inkStart = (off, a, ref, tau, limit) => {
+    let run = 0, first = -1, prevAtFirst = -1, prev = -1;
+    for (let d = 0; d < limit; d++) {
+      const dd = distTo(off(a, d), ref);
+      if (dd <= tau) {
+        if (run === 0) { first = d; prevAtFirst = prev; }
+        if (++run >= minRunLine) {
+          if (prevAtFirst > tau) {
+            const dIn = distTo(off(a, first), ref);
+            return first - 1 + Math.max(0, Math.min(1, (prevAtFirst - tau) / Math.max(1e-6, prevAtFirst - dIn)));
+          }
+          return first;
+        }
+      } else run = 0;
+      prev = dd;
+    }
+    return NaN;
+  };
+
+  const edges = [], fits = {};
+  for (const side of SIDES) {
+    const p = probe[side];
+    if (!p.colour) { edges.push({ where: side, status: 'unmeasured', why: p.why }); continue; }
+    const tauSide = Math.max(WEAR_TAU_MIN, WEAR_TAU_FRAC * wearInk(p.colour[0], p.colour[1], p.colour[2]));
+    const sc = p.surfaceColour, bc = p.colour;
+    if (Math.hypot(sc[0] - bc[0], sc[1] - bc[1], sc[2] - bc[2]) < WEAR_SURFACE_SEPARATION * tauSide) {
+      edges.push({ where: side, status: 'unmeasured', why: 'its border is too close in colour to the surface the card is on' });
+      continue;
+    }
+    const off = offsetOf(side), along = alongOf(side);
+    const a0 = Math.ceil(M + R + 2), a1 = Math.floor(along - M - R - 2), n = a1 - a0;
+    const limit = Math.round(p.bandStart + Math.max(p.bandWidth, 1.2 * pxmm));
+    const b = new Float64Array(n);
+    for (let k = 0; k < n; k++) b[k] = inkStart(off, a0 + k, bc, tauSide, limit);
+
+    // A local band colour per segment, just inside where the ink starts, so
+    // shading across the card does not move the threshold along the edge.
+    const segN = Math.max(16, Math.round(WEAR_SEGMENT_MM * pxmm));
+    const cr = new Float32Array(segN), cg = new Float32Array(segN), cb = new Float32Array(segN);
+    for (let g = 0; g < n; g += segN) {
+      let c = 0;
+      for (let k = g; k < Math.min(n, g + segN); k++) {
+        if (!isFinite(b[k])) continue;
+        const o = off(a0 + k, Math.round(b[k] + 0.4 * pxmm));
+        cr[c] = data[o]; cg[c] = data[o + 1]; cb[c] = data[o + 2]; c++;
+      }
+      if (c < 4) continue;
+      const local = [wearMedian(cr, c), wearMedian(cg, c), wearMedian(cb, c)];
+      if (Math.hypot(local[0] - bc[0], local[1] - bc[1], local[2] - bc[2]) > WEAR_SIDE_AGREE) continue;
+      const tl = Math.max(WEAR_TAU_MIN, WEAR_TAU_FRAC * wearInk(local[0], local[1], local[2]));
+      for (let k = g; k < Math.min(n, g + segN); k++) b[k] = inkStart(off, a0 + k, local, tl, limit);
+    }
+
+    // ---- 3. The edge itself: a gentle curve through the OUTER envelope.
+    const pts = [], vals = new Float64Array(segN);
+    let valid = 0;
+    for (let g = 0; g < n; g += segN) {
+      let c = 0;
+      for (let k = g; k < Math.min(n, g + segN); k++) if (isFinite(b[k])) vals[c++] = b[k];
+      valid += c;
+      if (c < segN * 0.4) continue;
+      const s = vals.subarray(0, c).sort();
+      pts.push({ t: (g + Math.min(n, g + segN)) / 2 / n - 0.5, v: s[Math.floor(c * WEAR_ENVELOPE_Q)] });
+    }
+    const fit = valid >= n * 0.6 ? wearFitEdge(pts) : null;
+    let why = null;
+    if (valid < n * 0.6) why = 'the border could not be followed along most of it';
+    else if (!fit) why = 'too little of it was intact to find the edge';
+    else if (fit.rms > WEAR_FIT_MAX_RMS_PX) why = 'its edge is not straight in the photo';
+    else if (Math.abs(fit.at(0) - M) > WEAR_EDGE_OFFSET_MM * pxmm) why = 'its edge is not where the card\'s outline put it';
+    if (why) { edges.push({ where: side, status: 'unmeasured', why }); continue; }
+
+    // ---- 4. Set-back per scanline. A nick is a run of it, deep enough to report.
+    //
+    // Only on scanlines whose INNER band is intact — see WEAR_INNER_DEPTH.
+    const innerAt = Math.max(0.5 * pxmm, WEAR_INNER_DEPTH * p.bandWidth);
+    const innerTol = WEAR_INNER_TOLERANCE * tauSide;
+    const readable = new Uint8Array(n);
+    let unreadable = 0;
+    for (let k = 0; k < n; k++) {
+      const e = fit.at((k + 0.5) / n - 0.5);
+      const o = off(a0 + k, Math.round(e + innerAt));
+      readable[k] = isFinite(b[k]) && distTo(o, bc) <= Math.max(innerTol, WEAR_TAU_MIN) ? 1 : 0;
+      if (!readable[k]) unreadable++;
+    }
+    if (unreadable > WEAR_MAX_UNREADABLE * n) {
+      edges.push({ where: side, status: 'unmeasured',
+        why: 'part of its border was washed out — glare or a reflection — so it could not be read' });
+      continue;
+    }
+    fits[side] = fit;
+    const thr = WEAR_NICK_MM * pxmm, minLen = Math.max(2, Math.round(WEAR_NICK_MIN_MM * pxmm));
+    const nicks = [];
+    let run = 0, deepest = 0;
+    for (let k = 0; k <= n; k++) {
+      const set = k < n && readable[k] ? b[k] - fit.at((k + 0.5) / n - 0.5) : 0;
+      if (k < n && readable[k] && set >= thr) { run++; if (set > deepest) deepest = set; continue; }
+      if (run >= minLen && deepest >= WEAR_NOTABLE_MM * pxmm) nicks.push({ lengthMm: run / pxmm, depthMm: deepest / pxmm });
+      run = 0; deepest = 0;
+    }
+    edges.push({
+      where: side, status: 'ok',
+      unreadable: unreadable / n,
+      depthMax: nicks.reduce((m, x) => Math.max(m, x.depthMm), 0),
+      coverage: nicks.reduce((s, x) => s + x.lengthMm, 0) * pxmm / n,
+      nicks: nicks.length,
+      longestMm: nicks.reduce((m, x) => Math.max(m, x.lengthMm), 0),
+    });
+  }
+
+  // ---- 5. Corners, along the die-cut arc, centred where the two fitted edges put it.
+  const corners = [];
+  const sample = (x, y, out) => {
+    const x0 = Math.max(0, Math.min(W - 2, Math.floor(x))), y0 = Math.max(0, Math.min(H - 2, Math.floor(y)));
+    const fx = Math.max(0, Math.min(1, x - x0)), fy = Math.max(0, Math.min(1, y - y0));
+    const i = (y0 * W + x0) * 4, j = i + W * 4;
+    for (let c = 0; c < 3; c++) {
+      out[c] = (data[i + c] * (1 - fx) + data[i + 4 + c] * fx) * (1 - fy) + (data[j + c] * (1 - fx) + data[j + 4 + c] * fx) * fy;
+    }
+    return out;
+  };
+  const px = [0, 0, 0];
+  for (const [where, hs, vs, sx, sy] of [['top-left', 'top', 'left', -1, -1], ['top-right', 'top', 'right', 1, -1],
+                                         ['bottom-left', 'bottom', 'left', -1, 1], ['bottom-right', 'bottom', 'right', 1, 1]]) {
+    if (!fits[hs] || !fits[vs]) { corners.push({ where, status: 'unmeasured', why: 'an edge beside it was not measured' }); continue; }
+    const yEdge = fits[hs].at(sx < 0 ? -0.5 : 0.5);
+    const xEdge = fits[vs].at(sy < 0 ? -0.5 : 0.5);
+    const cx = sx < 0 ? xEdge + R : W - 1 - xEdge - R;
+    const cy = sy < 0 ? yEdge + R : H - 1 - yEdge - R;
+    const ref = [0, 1, 2].map((c) => (probe[hs].colour[c] + probe[vs].colour[c]) / 2);
+    const tau = Math.max(WEAR_TAU_MIN, WEAR_TAU_FRAC * wearInk(ref[0], ref[1], ref[2]));
+    const d3 = (q) => Math.hypot(q[0] - ref[0], q[1] - ref[1], q[2] - ref[2]);
+    const sets = [];
+    const rOut = R + 0.8 * pxmm, rIn = R - 2.2 * pxmm, step = 0.5;
+    const behind = Math.max(0.5 * pxmm, 0.35 * Math.min(probe[hs].bandWidth, probe[vs].bandWidth));
+    let unread = 0;
+    for (let deg = 8; deg <= 82; deg++) {
+      const th = deg * Math.PI / 180, ux = sx * Math.cos(th), uy = sy * Math.sin(th);
+      let run = 0, firstR = NaN, prevAtFirst = -1, prev = -1, found = NaN;
+      for (let r = rOut; r >= rIn; r -= step) {
+        const dd = d3(sample(cx + ux * r, cy + uy * r, px));
+        if (dd <= tau) {
+          if (run === 0) { firstR = r; prevAtFirst = prev; }
+          if (++run >= 2 * minRunLine) {
+            found = firstR;
+            if (prevAtFirst > tau) {
+              const dIn = d3(sample(cx + ux * firstR, cy + uy * firstR, px));
+              found = firstR + step * (1 - Math.max(0, Math.min(1, (prevAtFirst - tau) / Math.max(1e-6, prevAtFirst - dIn))));
+            }
+            break;
+          }
+        } else run = 0;
+        prev = dd;
+      }
+      // Unreadable unless the band behind the ink's edge is intact: a
+      // highlight washes the whole corner out, which is not fray.
+      const intact = isFinite(found) &&
+        d3(sample(cx + ux * (found - behind), cy + uy * (found - behind), px)) <= Math.max(WEAR_INNER_TOLERANCE * tau, WEAR_TAU_MIN);
+      if (!intact) { unread++; continue; }
+      sets.push(R - found);
+    }
+    if (unread > WEAR_MAX_UNREADABLE * 75 || sets.length < 20) {
+      corners.push({ where, status: 'unmeasured', why: 'it was washed out — glare or a reflection — so it could not be read' });
+      continue;
+    }
+    // A moving median over five degrees, then the worst of it.
+    let worst = 0;
+    for (let i = 0; i < sets.length; i++) worst = Math.max(worst, medianOf(sets.slice(Math.max(0, i - 2), i + 3)));
+    corners.push({ where, status: 'ok', mm: worst / pxmm });
+  }
+
+  const measured = edges.filter((e) => e.status === 'ok');
+  if (measured.length < 3) {
+    return { status: 'abstained', reasons: ['The card\'s edges could not be followed on enough sides: ' +
+      edges.filter((e) => e.status !== 'ok').map((e) => 'the ' + e.where + ' — ' + e.why).join('; ') + '.'] };
+  }
+  const readings = measured.map((e) => ({ where: e.where, kind: 'edge', mm: e.depthMax }))
+    .concat(corners.filter((c) => c.status === 'ok').map((c) => ({ where: c.where, kind: 'corner', mm: c.mm })));
+  const worst = readings.reduce((m, x) => (x.mm > m.mm ? x : m), readings[0]);
+  return { status: 'ok', edges, corners, worst, notable: readings.filter((x) => x.mm >= WEAR_NOTABLE_MM), pxmm };
 }
 
 /* ===================================================================
@@ -5566,6 +5803,7 @@ function renderCentering(card) {
       li.textContent = r;
       notes.appendChild(li);
     }
+    renderWhitening(card, state, null);
     return;
   }
 
@@ -5630,6 +5868,11 @@ function renderCentering(card) {
 /**
  * Edge and corner wear, drawn beneath the centering it shares a panel with.
  *
+ * Measured whether or not centering was. The two want different photos —
+ * centering refuses a card that fills most of the frame, because of lens
+ * distortion, and wear wants exactly that — and wear used to be skipped
+ * entirely whenever centering stepped aside.
+ *
  * Deliberately NOT converted into a grade contribution. Centering can be,
  * because PSA publishes the tolerance; nobody publishes "this much whitening
  * costs you a point", and inventing the mapping would undo the one thing that
@@ -5639,70 +5882,102 @@ function renderWhitening(card, state, centering) {
   const block = $('whitening-block');
   const chart = $('whitening-chart');
   const notes = $('whitening-notes');
+  chart.innerHTML = '';
+  notes.innerHTML = '';
 
   let w;
   try {
-    const borders = measureBorders(state.rectifiedRaw);
-    w = measureWhitening(state.rectifiedRaw, Object.assign({ card }, state.centeringContext), borders);
+    const reasons = wearGate(Object.assign({ cardWidthPx: state.cardWidthPx }, state.centeringContext));
+    w = reasons.length
+      ? { status: 'abstained', reasons }
+      : measureWear(wearFrame(state.sourceImage, state.sourceCorners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT));
   } catch { return; }
 
   block.hidden = false;
+  const note = (text, colour) => {
+    const li = document.createElement('li');
+    li.textContent = text;
+    if (colour) li.style.color = colour;
+    notes.appendChild(li);
+  };
 
   if (w.status !== 'ok') {
-    $('whitening-intro').textContent =
-      'Wear at the edges and corners was not measured on this photo.';
-    for (const r of w.reasons) {
-      const li = document.createElement('li');
-      li.textContent = r;
-      notes.appendChild(li);
-    }
+    $('whitening-intro').textContent = 'Wear at the edges and corners was not measured on this photo.';
+    for (const r of w.reasons) note(r);
     setGradingLimits(centering, null);
     return;
   }
 
-  const pct = (v) => Math.round(v * 100);
+  const placeName = (x) => x.where.replace('-', ' ') + (x.kind === 'edge' ? ' edge' : ' corner');
   $('whitening-intro').textContent = w.notable.length === 0
-    ? 'No ink loss found at any edge or corner. The border carries the same density at its outer ' +
-      'edge as it does against the artwork, which is what an unhandled card looks like.'
-    : 'Ink loss found at ' + w.notable.map((x) => x.where.replace('-', ' ')).join(', ') +
-      '. The worst reads ' + pct(w.worst.value) + '% of the border\'s density gone at the ' +
-      w.worst.where.replace('-', ' ') + '.';
+    ? 'No whitening found at any edge or corner. The printed border runs right to the cut edge ' +
+      'everywhere it was measured, to within about a tenth of a millimetre — which is what an ' +
+      'unhandled card looks like.'
+    : 'Whitening at the ' + w.notable.map(placeName).join(', ') + '. The worst is the ' +
+      placeName(w.worst) + ', where the border\'s ink stops ' + w.worst.mm.toFixed(2) +
+      ' mm short of the cut edge.';
 
-  const rows = w.edges.concat(w.corners);
+  // One row per place, all on one scale: a full bar is a millimetre in from the edge.
+  const rows = w.edges.map((e) => Object.assign({ label: e.where + ' edge' }, e, { mm: e.depthMax }))
+    .concat(w.corners.map((c) => Object.assign({ label: c.where.replace('-', ' ') + ' corner' }, c)));
   for (const r of rows) {
     const row = document.createElement('div');
+    row.className = 'wear-row';
     row.style.cssText = 'display:flex;align-items:center;gap:10px;margin:0 0 6px';
     const label = document.createElement('span');
-    label.style.cssText = 'width:96px;flex:none;font-size:12px;color:var(--ink-300)';
-    label.textContent = r.where.replace('-', ' ');
+    label.style.cssText = 'width:112px;flex:none;font-size:12px;color:var(--ink-300)';
+    label.textContent = r.label;
     const meter = document.createElement('div');
     meter.className = 'meter';
     meter.style.cssText = 'flex:1;margin:0';
-    const bar = document.createElement('i');
-    bar.style.width = Math.min(100, pct(r.value)) + '%';
-    bar.style.background = r.value >= WHITENING_NOTABLE ? 'var(--warn)' : 'var(--good)';
-    meter.appendChild(bar);
     const val = document.createElement('span');
-    val.style.cssText = 'width:40px;flex:none;text-align:right;font-family:ui-monospace,monospace;' +
-      'font-size:12px;color:' + (r.value >= WHITENING_NOTABLE ? 'var(--warn)' : 'var(--ink-400)');
-    val.textContent = pct(r.value) + '%';
+    val.style.cssText = 'width:64px;flex:none;text-align:right;font-family:ui-monospace,monospace;font-size:12px';
+    if (r.status === 'ok') {
+      const worn = r.mm >= WEAR_NOTABLE_MM;
+      const bar = document.createElement('i');
+      bar.style.width = Math.min(100, Math.round(r.mm * 100)) + '%';
+      bar.style.background = worn ? 'var(--warn)' : 'var(--good)';
+      meter.appendChild(bar);
+      val.style.color = worn ? 'var(--warn)' : 'var(--ink-400)';
+      val.textContent = worn ? r.mm.toFixed(2) + ' mm' : 'clean';
+    } else {
+      val.style.color = 'var(--ink-400)';
+      val.textContent = 'not read';
+    }
     row.appendChild(label); row.appendChild(meter); row.appendChild(val);
     chart.appendChild(row);
   }
 
-  for (const text of [
-    'Measured as ink density lost at the outer border against the same border where it meets the ' +
-    'artwork — the card is its own reference, so the exposure, the white balance and the colour ' +
-    'of the border all cancel. A border that is simply pale is not wear: it is pale all the way ' +
-    'through, and reads near zero here.',
-    'This finds ink that is MISSING. It does not see a corner that is soft, dinged or bent while ' +
-    'still carrying its colour, and a grader scores those too — under a light held at an angle, ' +
-    'which is what the rest of this panel cannot do.',
-  ]) {
-    const li = document.createElement('li');
-    li.textContent = text;
-    notes.appendChild(li);
+  for (const e of w.edges) {
+    if (e.status === 'ok' && e.nicks > 0) {
+      note('The ' + e.where + ' edge: ' + e.nicks + (e.nicks === 1 ? ' nick' : ' separate nicks') +
+        ' along ' + Math.max(1, Math.round(e.coverage * 100)) + '% of its length, the longest ' +
+        e.longestMm.toFixed(1) + ' mm.', 'var(--warn)');
+    }
   }
+  // A stretch skipped under glare is not a stretch found clean, and saying
+  // "clean" without this would claim more than was read.
+  for (const e of w.edges) {
+    if (e.status === 'ok' && e.unreadable >= 0.03) {
+      note('Part of the ' + e.where + ' edge — ' + Math.round(e.unreadable * 100) + '% of it — was ' +
+        'washed out by glare or a reflection and was not read; a nick there would be missed.');
+    }
+  }
+  const unread = rows.filter((r) => r.status !== 'ok');
+  if (unread.length) {
+    note('Not read: ' + unread.map((r) => 'the ' + r.label + ' (' + r.why + ')').join('; ') + '.');
+  }
+  for (const text of [
+    'Measured as where the printed border STOPS, not how pale it looks. On an intact card the ' +
+    'ink runs right to the cut edge; a chip is bare paper where it does not. The card\'s own ' +
+    'straight edge is the reference, so the surface it lies on, the lighting and the colour of ' +
+    'the border do not enter into it.',
+    'This sees ink that is missing and corners worn away. It does not see a corner that is ' +
+    'bent or dinged while keeping its ink and shape — a grader scores those too, under a light ' +
+    'held at an angle.',
+    'Front only. Whitening usually shows first on the BACK, where the dark blue border makes ' +
+    'every chip obvious, and graders look there too.',
+  ]) note(text);
 
   setGradingLimits(centering, w);
 }

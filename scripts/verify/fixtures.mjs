@@ -13,7 +13,7 @@
 
 import sharp from 'sharp';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, renameSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CARDS_DIR, GENERATED_DIR } from './lib.mjs';
@@ -199,6 +199,134 @@ export async function legacyWear(name, id = 'base1-4') {
     if (!make) throw new Error('unknown legacy wear fixture ' + name);
     await sharp(await make()).png().toFile(out);
   });
+}
+
+/* ------------------------------------------------------------------------ */
+/* Realistic wear                                                             */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * Handling wear as it actually looks on a card's FRONT, which the smooth
+ * ramps above are not:
+ *  - CHIPPED, not ramped: the printed face flakes off at the cut edge in short
+ *    irregular nicks, each a sharp-edged patch of bare paper;
+ *  - PATCHY: light play nicks a fraction of an edge, rarely the whole of it;
+ *  - worst at CORNERS: the tip of the die-cut arc frays first and furthest,
+ *    and nicks cluster within a centimetre or so of each corner;
+ *  - on a ROUNDED corner (die-cut radius 2.93 mm on the official scans).
+ * Grades loosely follow TCGplayer's condition guide; depths in millimetres.
+ */
+export const WEAR_GRADES = {
+  nm: { coverage: 0.02, depth: [0.06, 0.14], len: [0.2, 0.6], corner: [0.0, 0.15], cornersHit: 1 },
+  lp: { coverage: 0.10, depth: [0.10, 0.30], len: [0.3, 1.5], corner: [0.20, 0.45], cornersHit: 3 },
+  mp: { coverage: 0.30, depth: [0.15, 0.50], len: [0.5, 2.5], corner: [0.45, 0.90], cornersHit: 4 },
+  hp: { coverage: 0.60, depth: [0.25, 0.80], len: [0.8, 4.0], corner: [0.80, 1.50], cornersHit: 4 },
+};
+
+/**
+ * A flattened card 1500 px wide with rounded (transparent) corners and the
+ * given wear: grade null for an undamaged card. Returns { path, truth } where
+ * truth records what was done: per side the nick count, the share of the edge
+ * nicked and the deepest nick, and per corner the depth of fray, in mm.
+ * Pass the path as photo(id, { source }) to photograph it on a surface.
+ */
+export async function wornCard(id, { grade = null, seed = 1, sides = ['top', 'bottom', 'left', 'right'],
+  corners = ['tl', 'tr', 'bl', 'br'], width = 1500 } = {}) {
+  const params = { grade, seed, sides, corners, width, v: 1 };
+  let truth = null;
+  const path = await cached(keyOf('worn-' + id + '-' + (grade || 'clean'), params) + '.png', async (out) => {
+    const r = rng(seed * 7919 + 13);
+    const CW = 63, CH = 88, RAD = 2.93;
+    const H0 = Math.round(width * CH / CW);
+    const { data } = await sharp(cardImage(id)).removeAlpha().resize({ width, height: H0, fit: 'fill' })
+      .raw().toBuffer({ resolveWithObject: true });
+    const W = width, H = H0, pxmm = W / CW, R = RAD * pxmm;
+    const g = grade ? WEAR_GRADES[grade] : null;
+    if (grade && !g) throw new Error('unknown wear grade ' + grade);
+    const chips = { top: [], bottom: [], left: [], right: [] };
+    const fray = {};
+    if (g) {
+      for (const side of sides) {
+        const len = (side === 'top' || side === 'bottom') ? W : H;
+        const usable = len - 2 * R;
+        let covered = 0, guard = 0;
+        while (covered < g.coverage * usable && guard++ < 500) {
+          const half = (g.len[0] + r() * (g.len[1] - g.len[0])) * pxmm / 2;
+          let c;
+          if (r() < 0.5) c = R + r() * usable;
+          else { const near = r() * 12 * pxmm; c = r() < 0.5 ? R + near : len - R - near; }
+          const depth = (g.depth[0] + r() * (g.depth[1] - g.depth[0])) * pxmm;
+          chips[side].push({ c, half, depth, tone: 232 + r() * 16, jag: r() * 1000 });
+          covered += 2 * half;
+        }
+      }
+      const order = ['tl', 'tr', 'bl', 'br'].filter((k) => corners.includes(k));
+      for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+      order.forEach((k, i) => {
+        if (i < g.cornersHit) fray[k] = { depth: (g.corner[0] + r() * (g.corner[1] - g.corner[0])) * pxmm, phase: r() * 6.28, tone: 234 + r() * 14 };
+      });
+    }
+    const jag = (sv, t) => 0.78 + 0.22 * Math.sin(t * 0.9 + sv) * Math.sin(t * 0.37 + sv * 1.7);
+    const px = Buffer.alloc(W * H * 4);
+    const hw = W / 2, hh = H / 2;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 3, o = (y * W + x) * 4;
+        const fx = x + 0.5, fy = y + 0.5;
+        const qx = Math.abs(fx - hw) - (hw - R), qy = Math.abs(fy - hh) - (hh - R);
+        const sdf = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - R;
+        let cr = data[i], cg = data[i + 1], cb = data[i + 2];
+        if (g && sdf < 0) {
+          const d = -sdf;
+          let depth = 0, tone = 240;
+          const key = (fy < hh ? 't' : 'b') + (fx < hw ? 'l' : 'r');
+          if (qx > 0 && qy > 0) {
+            const f = fray[key];
+            if (f) { depth = f.depth * (0.35 + 0.65 * Math.sin(Math.atan2(qy, qx) * 2) ** 0.6) * jag(f.phase, Math.atan2(qy, qx) * 40); tone = f.tone; }
+          } else {
+            const vertical = qx > qy;
+            const side = vertical ? (fx < hw ? 'left' : 'right') : (fy < hh ? 'top' : 'bottom');
+            const along = vertical ? fy : fx;
+            for (const ch of chips[side]) {
+              const u = (along - ch.c) / ch.half;
+              if (u <= -1 || u >= 1) continue;
+              const dd = ch.depth * Math.sqrt(1 - u * u) * jag(ch.jag, along * 0.6);
+              if (dd > depth) { depth = dd; tone = ch.tone; }
+            }
+            const f = fray[key];
+            if (f) {
+              const from = vertical ? (fy < hh ? fy - R : H - fy - R) : (fx < hw ? fx - R : W - fx - R);
+              if (from < 1.5 * pxmm) {
+                const dd = f.depth * 0.35 * Math.max(0, 1 - from / (1.5 * pxmm)) * jag(f.phase, along * 0.6);
+                if (dd > depth) { depth = dd; tone = f.tone; }
+              }
+            }
+          }
+          if (depth > 0) {
+            const t = Math.max(0, Math.min(1, depth - d + 0.5));
+            if (t > 0) {
+              const n = (r() - 0.5) * 8;
+              cr = cr * (1 - t) + (tone + n) * t; cg = cg * (1 - t) + (tone - 1 + n) * t; cb = cb * (1 - t) + (tone - 5 + n) * t;
+            }
+          }
+        }
+        px[o] = Math.round(cr); px[o + 1] = Math.round(cg); px[o + 2] = Math.round(cb);
+        px[o + 3] = Math.round(Math.max(0, Math.min(1, 0.5 - sdf)) * 255);
+      }
+    }
+    truth = {
+      sides: Object.fromEntries(Object.entries(chips).map(([k, v]) => [k, {
+        nicks: v.length,
+        coverage: v.reduce((s2, c) => s2 + 2 * c.half, 0) / (((k === 'top' || k === 'bottom') ? W : H) - 2 * R),
+        deepestMm: v.reduce((m, c) => Math.max(m, c.depth), 0) / pxmm,
+      }])),
+      corners: Object.fromEntries(['tl', 'tr', 'bl', 'br'].map((k) => [k, fray[k] ? +(fray[k].depth / pxmm).toFixed(3) : 0])),
+    };
+    await sharp(px, { raw: { width: W, height: H, channels: 4 } }).png().toFile(out);
+    writeFileSync(out.replace(/\.part$/, '') + '.truth.json', JSON.stringify(truth));
+  });
+  if (!truth) truth = JSON.parse(readFileSync(path + '.truth.json', 'utf8'));
+  return { path, truth };
 }
 
 /* ------------------------------------------------------------------------ */

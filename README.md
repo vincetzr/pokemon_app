@@ -303,29 +303,68 @@ else is true of it. That is arithmetic on a published rule, and every other
 attribute can only pull the grade down from there. The panel says "on centering
 alone this card could still be a PSA 9", never "this card will grade 9".
 
-**Edge and corner wear** is measured as ink density lost at the outer border,
-referenced against the same border where it meets the artwork. The card is its
-own reference, so exposure, white balance and the colour of the border all
-cancel. Distance from paper white is the measure — not chroma, because a black
-border has none to lose, and not luminance, because a pale border is already
-light without being damaged.
+**Edge and corner wear** is measured as *where the printed border stops*, not
+how pale it looks. On an intact card the ink runs right to the cut edge, and the
+cut edge is straight; where the face has chipped — which is what whitening is —
+the ink stops short of it. So every scanline along each edge finds where the
+border's ink starts, a gentle curve is fitted through the **outer envelope** of
+those positions (a nick only ever pushes them inward), and each scanline's
+set-back from that curve is the depth of whitening there, in millimetres. Round
+each corner the same is done along the die-cut arc (radius 2.93 mm on the
+official scans), centred where the two fitted edges put it. The card is
+re-flattened with 2.5 mm of its surroundings for this, because the report's
+flattened card is cut to the detected outline, and a nick shallower than that
+crop would simply be gone.
 
-Three things can fake it, and each one broke a draft of this before the
-measurement was tightened:
+Nothing compares brightnesses: the surface, the exposure and the border's
+colour only enter as "is this pixel the border or not", and the reading is a
+distance. It reports per edge the deepest nick, how many there are and how much
+of the edge they cover, and per corner how far the whitening or wear reaches in.
 
-| what fakes wear | why | what stops it |
+**This replaced a measure that could not see real wear.** The earlier version
+compared the outer band's ink with the inner band's, as a *median* across each
+edge, and treated a sharp step as the card's cut edge. Real whitening is patchy
+— a median is by design unmoved by anything on less than half an edge — and a
+chip is a sharp-edged patch of bare paper whose boundary is exactly such a step.
+Measured on modelled wear it read every grade, heavily played included, between
+0.19 and 0.25, under its own 0.30 threshold: a card chipped along 60% of every
+edge with 1.5 mm of corner fray was told it looked unhandled.
+
+| what could fake wear | what stops it |
+|---|---|
+| a pale or dark surface | the reading is where the border ink *starts*, not how light it is; each side's surface must differ from the border by 1.25 thresholds or that side is not read |
+| glare | glare washes out the border's whole depth, while handling only reaches its outer part — a scanline is read only if its **inner** band is intact, and a stretch washed out is reported as unread, never as worn |
+| a crop inside the true edge | the card is re-flattened with 2.5 mm of surroundings, and an edge found more than 2.2 mm from the outline is not read |
+| a patterned, metallic or white border | the border must be one printed band — uniform along each side, the same on every side, carrying ink — or the card is refused with the reason |
+
+Validation, on **modelled** wear (`scripts/verify/fixtures.mjs` → `wornCard`):
+sharp-edged nicks along part of each edge, clustered toward the corners, and
+frayed corner tips on a rounded corner, at four grades loosely after TCGplayer's
+condition guide, with the truth recorded. Through the real scan path:
+
+| | deepest edge nick (truth → read) | corner (truth → read) |
 |---|---|---|
-| a uniformly pale border | pale ink looks like lost ink | wear is a **gradient**, a pale border is **flat** |
-| the rounded corner | the band isn't full width inside the ~3mm die-cut radius | corner scans start 7% along the edge and inherit the band width from the adjacent edge |
-| a pale background | cloth carries *less* ink than a yellow border, so leaving the card looks like losing it | the cut edge is a **step** (~30 ink units per pixel); wear is a **slope** (~5) |
+| undamaged, 22 controls¹ | 0 → **0.00** everywhere | 0 → at most **0.09** |
+| near mint | 0.14 → 0.12–0.13 (below the line, correctly) | ≤ 0.09 |
+| lightly played | 0.27–0.30 → 0.22–0.30 | 0.22–0.37 → 0.19–0.40; its untouched corner 0.01 |
+| moderately played | 0.46–0.50 → 0.42–0.45 | 0.63–0.88 → 0.57–0.82 |
+| heavily played | 0.76–0.80 → 0.67–0.77 | 1.13–1.48 → 1.00–1.36 |
 
-Measured over six synthetic cards, the three readings that must stay quiet — a
-clean card, a pale-bordered card, and a blurred card — peak at 0.188, while
-light wear reads 0.58 and heavy wear 0.82. The reporting threshold sits at 0.30,
-in the middle of that gap and nearer the quiet end: a false accusation against
-an intact card costs a submission fee, a missed one costs a second look. Before
-the fixes above, an intact pale-bordered card read 0.56 at three corners and an
-intact Charizard on cloth read 0.48.
+¹ cloth, pale linen, dark wood and a desk; blurred; tilted 4° and 9°; a third and
+85% of the frame; JPEG quality 55; off-centre; five designs. A Scarlet & Violet
+ex card (patterned silver frame) and a rainbow rare are refused.
+
+The reporting line is **0.15 mm** at an edge or a corner — nearly twice the
+largest control reading, below every worn reading — set nearer the quiet end
+because a false accusation costs a submission fee and a missed nick costs a
+second look. Centering, separately, now refuses a reading whose own interval is
+wider than ±6 points: on the patterned SV frame it was ±25, and it still offered
+"could still be a PSA 10".
+
+**What is still owed:** a photograph of a genuinely played card. The model is
+built from how whitening looks, but it is a model. And a thin line of light
+caught along *part* of an edge can read as a nick — photograph the card without
+light raking across it.
 
 ### Why it stops there
 
