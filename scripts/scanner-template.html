@@ -5531,13 +5531,6 @@ function money(amount, currency) {
 }
 
 /** "1stEditionHolofoil" reads as "1st Edition Holofoil". */
-function variantLabel(v) {
-  return String(v)
-    .replace(/([A-Z])/g, ' $1')
-    .replace(/^./, (c) => c.toUpperCase())
-    .trim();
-}
-
 const CONDITION_LABELS = {
   NM: 'Near Mint', LP: 'Lightly Played', MP: 'Moderately Played',
   HP: 'Heavily Played', DMG: 'Damaged',
@@ -6105,8 +6098,8 @@ function renderPrices(card) {
     (card.language && card.language !== 'English' ? ' (' + card.language + ')' : '') + '.';
 
   $('price-intro').textContent =
-    'What sellers were asking on TCGplayer for ' + card.name + ' (' + card.conditions.variant +
-    '), per condition. These are asking prices, not completed sales — cards usually sell below ' +
+    'What sellers were asking on TCGplayer for ' + card.name + ' (' +
+    (printingName(card.conditions.variant) || 'printing not recorded') + '), per condition. These are asking prices, not completed sales — cards usually sell below ' +
     'the asking price, and the gap widens as condition falls.' +
     (card.language === 'Japanese'
       ? ' This is the JAPANESE printing, priced in US dollars on TCGplayer\'s US marketplace — ' +
@@ -6166,11 +6159,11 @@ function renderPrices(card) {
   // "no stamp, therefore Unlimited" would silently value a 1st Edition copy at
   // a fraction of its worth and give the owner no sign a measurement failed.
   // So the page names the printing these figures describe and stops there.
-  const others = (card.variants || []).filter((v) => v !== card.conditions.variant);
+  const others = (card.variants || []).filter((v) => printingName(v) !== printingName(card.conditions.variant));
   if (others.length > 0) {
     notes.push(
-      'These figures are for the ' + variantLabel(card.conditions.variant) + ' printing only. ' +
-      'This card also exists as ' + others.map(variantLabel).join(' and ') +
+      'These figures are for the ' + printingName(card.conditions.variant) + ' printing only. ' +
+      'This card also exists as ' + others.map(printingName).join(' and ') +
       ', which trade at very different prices — a 1st Edition copy is routinely several times ' +
       'an Unlimited one. Which you have is decided by the small stamp beside the artwork and by ' +
       'the drop shadow around it, and this page will not guess: not seeing a stamp in a photo ' +
@@ -6179,7 +6172,11 @@ function renderPrices(card) {
     );
   }
 
-  notes.push('Captured ' + new Date(card.conditions.fetchedAt).toLocaleString() + '.');
+  const captured = asOf(card.conditions.fetchedAt);
+  if (captured) {
+    notes.push('Captured ' + captured.label + (captured.days >= 2 ? ', ' + captured.days + ' days ago' : '') +
+      ' — listings move, so the link below shows what they are now.');
+  }
   // The product id was printed as a bare integer with nothing to do with it.
   // These prices were read at a point in time and the listings behind them move,
   // so the one thing a reader wants next is the page they came from.
@@ -6213,8 +6210,12 @@ function conditionChart(rows) {
   const x0 = LABEL_W;
   const x1 = W - VALUE_W;
 
-  const max = Math.max.apply(null, rows.map((r) => r.median));
-  const scale = (v) => x0 + (max > 0 ? (v / max) : 0) * (x1 - x0);
+  // Scaled to the rows backed by enough listings. Two Near Mint listings at
+  // $22,000 used to set the axis, and a $500 Lightly Played bar filled 2% of
+  // it; a thin row past the scale is drawn to the end, its label still exact.
+  const solid = rows.filter((r) => !(r.listingCount < THIN_LISTINGS)).map((r) => r.median);
+  const max = Math.max.apply(null, solid.length ? solid : rows.map((r) => r.median));
+  const scale = (v) => x0 + (max > 0 ? Math.min(1, v / max) : 0) * (x1 - x0);
 
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
@@ -7394,26 +7395,100 @@ function renderQuality(result) {
  * — which it does when a card is tapped — the summary is redrawn and this
  * answers.
  */
-function latestPaid(id) {
-  // A card with no id is a legitimate state — the pile scan and the aligner
-  // both build partial records — and it must not take the whole summary down
-  // with it, which is what hashing an undefined id did.
-  if (!id) return null;
-  const bucket = HISTORY_READY.get(historyBucket(String(id)));
-  const entry = bucket && bucket.cards && bucket.cards[id];
-  if (!entry) return null;
+/** TCGplayer's own names for the printings, keyed the way the catalogue bake stored them. */
+const PRINTING_NAMES = {
+  holofoil: 'Holofoil', normal: 'Normal', reverseHolofoil: 'Reverse Holofoil',
+  '1stEdition': '1st Edition', '1stEditionHolofoil': '1st Edition Holofoil',
+  unlimited: 'Unlimited', unlimitedHolofoil: 'Unlimited Holofoil',
+};
+
+/**
+ * Fewer Near Mint listings than this and their median is an anecdote, not a
+ * price. 105 cards rest on one to four; on a Legendary Collection Charizard two
+ * listings put the summary at $22,000 beside a $430 market.
+ */
+const THIN_LISTINGS = 5;
+
+function printingName(v) {
+  return v == null ? null : (PRINTING_NAMES[v] || String(v));
+}
+
+/** The printing the condition rows describe, in TCGplayer's words. */
+function pricedPrinting(card) {
+  if (!card) return null;
+  if (card.conditions && card.conditions.variant) return printingName(card.conditions.variant);
+  if (card.variants && card.variants.length === 1) return printingName(card.variants[0]);
+  return null;
+}
+
+/** Every printing's latest market price, once the card's history bucket has landed (null before). */
+function historyPrintings(card) {
+  if (!card || !card.id) return null;
+  const bucket = HISTORY_READY.get(historyBucket(String(card.id)));
+  if (!bucket) return null;
+  const entry = bucket.cards && bucket.cards[card.id];
+  if (!entry) return [];
   const dates = bucket.dates || [];
-  let best = null;
-  const printings = Array.isArray(entry) ? { x: entry } : entry;
+  const printings = Array.isArray(entry) ? { [pricedPrinting(card) || 'Market']: entry } : entry;
+  const out = [];
   for (const name of Object.keys(printings)) {
     const pts = printings[name];
-    if (!pts || !pts.length) return null;
+    if (!pts || !pts.length) continue;
     const last = pts[pts.length - 1];
-    const when = dates.length ? last[0] : -1;
-    const cents = dates.length ? last[1] : last[1];
-    if (!best || when > best.when) best = { when, amount: cents / 100, currency: bucket.currency || 'USD' };
+    out.push({ name, amount: last[1] / 100, date: dates.length ? dates[last[0]] : last[0],
+      currency: bucket.currency || 'USD' });
   }
-  return best;
+  return out;
+}
+
+/**
+ * What the PRICED printing has been selling for. Never another printing's.
+ *
+ * This used to take whichever printing's series ended latest — and nearly
+ * every series ends on the same day, so it took the first key in the bucket.
+ * Over the shipped data 1,098 of 5,493 cards with history paired one
+ * printing's asking price with another's sales, 830 of them more than twice
+ * apart: "asking $0.65 for a Gust of Wind; the last price actually paid was
+ * $25.39" was the Unlimited asking beside the 1st Edition sales.
+ */
+function latestPaid(card) {
+  const all = historyPrintings(card);
+  if (!all || !all.length) return null;
+  const want = pricedPrinting(card);
+  if (want) return all.find((p) => p.name === want) || null;
+  return all.length === 1 ? all[0] : null;
+}
+
+/** "11 Aug 2026" and how many days ago — the same words on every device, unlike toLocaleString. */
+function asOf(iso) {
+  if (!iso) return null;
+  const d = new Date(String(iso).slice(0, 10) + 'T00:00:00Z');
+  if (isNaN(d.getTime())) return null;
+  const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return { label: d.getUTCDate() + ' ' + M[d.getUTCMonth()] + ' ' + d.getUTCFullYear(),
+    days: Math.max(0, Math.floor((Date.now() - d.getTime()) / 86400000)) };
+}
+
+/**
+ * How old the figures in the summary are, said beside them. Nothing on the
+ * page used to compute it: the only dates were a toLocaleString footnote under
+ * the table and a footer three screens down, while the summary said "Sellers
+ * are asking" in the present tense about prices four months old.
+ */
+function priceAgeText(value, paid) {
+  const a = value && value.asOf ? asOf(value.asOf) : null;
+  const b = paid && paid.date ? asOf(paid.date) : null;
+  if (!a && !b) return '';
+  let text;
+  if (a && b && a.label !== b.label) {
+    text = 'Asking prices as of ' + a.label + '; sales to ' + b.label + '.';
+  } else {
+    const x = a || b;
+    text = 'Prices as of ' + x.label + (x.days >= 2 ? ', ' + x.days + ' days ago' : '') + '.';
+  }
+  const oldest = Math.max(a ? a.days : 0, b ? b.days : 0);
+  if (oldest > 30) text += ' Prices move — check a current listing before you buy or sell.';
+  return text;
 }
 
 function renderSummary(result, chosen) {
@@ -7421,7 +7496,9 @@ function renderSummary(result, chosen) {
   const top = result.candidates && result.candidates[0];
   const refOk = (report.signals || [])
     .some((s) => s.id === 'reference' && s.status === 'ok');
-  const named = chosen || ((top && (namePick(result.candidates) || refOk)) ? top.card : null);
+  // Not for a foreign printing: its note says English prices would be the
+  // wrong number, and the summary used to quote one anyway.
+  const named = chosen || ((top && !result.foreign && (namePick(result.candidates) || refOk)) ? top.card : null);
   // Named, but which PRINTING? Base and Base Set (Shadowless) are the same
   // picture with a drop shadow, score 96% and 94% here, and are several times
   // apart in price. Asserting one of them at the top — with its price — while
@@ -7444,15 +7521,28 @@ function renderSummary(result, chosen) {
   // itself. What a seller wants is the gap: asking is what you can list at,
   // paid is what you can expect.
   const value = named ? bestValue(named) : null;
-  const paid = named ? latestPaid(named.id) : null;
+  const paid = named ? latestPaid(named) : null;
+  const printings = named ? historyPrintings(named) : null;
+  const printing = named ? pricedPrinting(named) : null;
+  // Which printing, said whenever there is more than one. 320 WOTC-era cards
+  // are catalogued at their 1st Edition printing, and the summary quoted that
+  // figure as "a Near Mint Jigglypuff" — $8 — beside a legend reading
+  // "Unlimited — $1.23", the printing most copies actually are.
+  const several = !!named && ((named.variants && named.variants.length > 1) ||
+    (printings && printings.length > 1));
 
   // The card names itself here now, because the sentence that used to do it is
   // gone. A price with no subject is the one thing worse than no price: the
   // reader cannot tell whether it is for the card in their hand.
-  const subject = named ? '<b>' + escapeHtml(named.name) + '</b>' +
+  const subject = named ? '<b>' + escapeHtml(named.name) +
+    (several && printing ? ' (' + escapeHtml(printing) + ')' : '') + '</b>' +
     (named.language && named.language !== 'English'
       ? ' (the ' + escapeHtml(String(named.language)) + ' printing, which trades separately ' +
         'from the English one)' : '') : '';
+  const nmRow = named && named.conditions && named.conditions.rows.find((r) => r.condition === 'NM');
+  const thinNote = (row) => ' Only ' + row.listingCount + ' Near Mint ' +
+    (row.listingCount === 1 ? 'copy was' : 'copies were') + ' listed, asking ' +
+    money(row.median, 'USD') + ' — too few to call a price.';
 
   let worth;
   if (!named) {
@@ -7461,8 +7551,8 @@ function renderSummary(result, chosen) {
       'and chart open under the list.';
   } else if (printingUnsure && value) {
     worth = 'This is ' + subject + ', but not which PRINTING of it. If it is the ' +
-      escapeHtml(String(named.setName || 'top match')) + ' printing, a Near Mint copy is asking ' +
-      'about <b>' + money(value.amount, value.currency) + '</b> — but that figure belongs to that ' +
+      escapeHtml(String(named.setName || 'top match')) + ' printing, a Near Mint copy is about ' +
+      '<b>' + money(value.amount, value.currency) + '</b> — but that figure belongs to that ' +
       'printing alone, and they are worth very different money. Pick the right one below before ' +
       'relying on any number here.';
   // Divided by the PRICE, not by max(1, price). The floor was there to avoid a
@@ -7470,24 +7560,53 @@ function renderSummary(result, chosen) {
   // Victini a $0.05 gap is 14% of the card's value but scored as 5% against a
   // floor of a dollar, so the summary printed $0.35 while the chart legend
   // printed $0.30 and the reader saw two numbers with no explanation again.
-  } else if (value && paid &&
-             Math.abs(paid.amount - value.amount) / Math.max(0.01, value.amount) > 0.1) {
-    worth = 'Sellers are asking about <b>' + money(value.amount, value.currency) +
-      '</b> for a Near Mint ' + subject + '; the last price actually paid was <b>' +
-      money(paid.amount, paid.currency) + '</b>' +
-      (chosen ? ' — the chart below shows how that has moved.' : '.');
-  } else if (value) {
-    worth = 'A Near Mint ' + subject + ' is asking about <b>' +
-      money(value.amount, value.currency) + '</b>' +
-      (chosen ? ' — the chart below shows how that has moved.'
-              : '. Tap it below for the full price breakdown and chart.');
-  } else if (paid) {
-    worth = 'The last price actually paid for ' + subject + ' was <b>' +
-      money(paid.amount, paid.currency) + '</b>.';
+  } else if (value && value.basis === 'asking' && !value.thin) {
+    worth = paid && Math.abs(paid.amount - value.amount) / Math.max(0.01, value.amount) > 0.1
+      ? 'Sellers are asking about <b>' + money(value.amount, value.currency) + '</b> for a Near Mint ' +
+        subject + '; it has been selling for about <b>' + money(paid.amount, paid.currency) + '</b>.'
+      : 'A Near Mint ' + subject + ' is asking about <b>' + money(value.amount, value.currency) + '</b>.';
+  } else if (paid || (value && value.basis === 'market')) {
+    const m = paid || value;
+    worth = subject + ' has been selling for about <b>' + money(m.amount, m.currency) +
+      '</b> on TCGplayer.' + (nmRow && nmRow.listingCount < THIN_LISTINGS ? thinNote(nmRow) : '');
+  } else if (value && value.basis === 'trend') {
+    worth = 'The only price baked in for ' + subject + ' is Cardmarket\'s trend price, about <b>' +
+      money(value.amount, value.currency) + '</b> — a European figure in euros, not a TCGplayer one.';
+  } else if (value && value.thin) {
+    worth = 'Only ' + nmRow.listingCount + ' Near Mint ' + (nmRow.listingCount === 1 ? 'copy' : 'copies') +
+      ' of ' + subject + (nmRow.listingCount === 1 ? ' was' : ' were') + ' listed; the cheapest asked <b>' +
+      money(value.amount, value.currency) + '</b>. Across so few, the typical asking figure (' +
+      money(nmRow.median, 'USD') + ') is not a price.';
+  } else if (named.conditions && named.conditions.rows.length) {
+    const r = named.conditions.rows[0];
+    worth = 'No Near Mint copy of ' + subject + ' was listed; the best condition on offer was ' +
+      (CONDITION_LABELS[r.condition] || r.condition) + ', asking about <b>' + money(r.median, 'USD') +
+      '</b> across ' + r.listingCount + (r.listingCount === 1 ? ' listing.' : ' listings.');
   } else {
     worth = 'This is ' + subject + ', but no price is baked in for it, so there is nothing ' +
       'reliable to quote.';
   }
+
+  // The other printing, where it decides the money. Which one a card is comes
+  // down to a small stamp beside the artwork that a photo cannot reliably
+  // show, so both figures are given and the reader checks the stamp.
+  if (named && !printingUnsure && printing && printings && printings.length > 1) {
+    const isFirst = /^1st Edition/.test(printing);
+    const other = isFirst
+      ? printings.find((p) => /^Unlimited/.test(p.name)) ||
+        printings.find((p) => p.name === printing.replace(/^1st Edition ?/, '') || (p.name === 'Holofoil' && /Holofoil/.test(printing)))
+      : printings.find((p) => /^1st Edition/.test(p.name));
+    if (other) {
+      worth += isFirst
+        ? ' That is the 1st Edition price. Without the 1st Edition stamp beside the artwork, yours is the ' +
+          escapeHtml(other.name) + ' printing, which has been selling for about <b>' +
+          money(other.amount, other.currency) + '</b>.'
+        : ' A 1st Edition copy — with the stamp beside the artwork — has been selling for about <b>' +
+          money(other.amount, other.currency) + '</b>.';
+    }
+  }
+  const age = named ? priceAgeText(value, paid) : '';
+  if (age) worth += ' <span style="color:var(--ink-400)">' + escapeHtml(age) + '</span>';
   $('sum-worth').innerHTML = worth;
 
   /* --- is it real --- */
@@ -7783,9 +7902,10 @@ function renderVariantNotes(result) {
         Math.round(result.foreign.art * 100) + '%) while the card as a whole does not (' +
         Math.round(result.foreign.full * 100) + '%). Artwork is shared across regions; frames, ' +
         'text and typography are not. That points to a Japanese or other-language release, or a ' +
-        'reprint from a set outside the ones baked into this page. Prices are deliberately not ' +
-        'shown: every figure here is an English-market asking price, and quoting it for another ' +
-        'region would be the wrong number rather than an approximate one.',
+        'reprint from a set outside the ones baked into this page. No price is quoted for it: every ' +
+        'figure here is an English-market price, and for another region it would be the wrong ' +
+        'number rather than an approximate one. Picking a card from the list still shows that ' +
+        'card\'s English prices, for comparison only.',
     });
   }
 
@@ -7920,12 +8040,34 @@ async function runBulk(files) {
 
 /** Near Mint asking price where there is one, else the marketplace headline. */
 function bestValue(card) {
-  if (card.conditions) {
-    const nm = card.conditions.rows.find((r) => r.condition === 'NM');
-    if (nm) return { amount: nm.median, currency: 'USD', basis: 'NM asking, median' };
+  // The Near Mint asking median when enough copies were listed to make it a
+  // price; otherwise the market price the catalogue carries for the same
+  // printing — the bold summary figure, the "worth an expert opinion" advice
+  // and the pile's ranking all read this, and all three used to take two
+  // listings at face value.
+  const nm = card.conditions && card.conditions.rows.find((r) => r.condition === 'NM');
+  if (nm && !(nm.listingCount < THIN_LISTINGS)) {
+    return { amount: nm.median, currency: 'USD', basis: 'asking', listings: nm.listingCount,
+      asOf: card.conditions.fetchedAt };
   }
-  if (card.headline) {
-    return { amount: card.headline.amount, currency: card.headline.currency, basis: card.headline.source };
+  // The same printing's market price, once its history has landed.
+  const paid = latestPaid(card);
+  if (paid) return { amount: paid.amount, currency: paid.currency, basis: 'market', asOf: paid.date, thinNM: nm || null };
+  // The catalogue's headline figure carries no printing, and is not always the
+  // priced one's: on the Legendary Collection Charizard it reads $1,950 while
+  // the Holofoil sells at $430 and the Reverse Holofoil at $1,399. So only
+  // when there is one printing for it to belong to, or nothing else at all.
+  const single = !card.variants || card.variants.length <= 1;
+  if (card.headline && card.headline.amount > 0 && (single || !card.conditions)) {
+    return { amount: card.headline.amount, currency: card.headline.currency,
+      basis: card.headline.source === 'tcgplayer' ? 'market' : 'trend', source: card.headline.source,
+      asOf: card.headline.asOf, thinNM: nm || null };
+  }
+  // Too few listings for a median, and nothing better: the cheapest Near Mint
+  // copy actually on offer is at least a price someone would take.
+  if (nm) {
+    return { amount: nm.low, currency: 'USD', basis: 'cheapest', listings: nm.listingCount,
+      asOf: card.conditions.fetchedAt, thin: true };
   }
   return null;
 }
