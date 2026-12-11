@@ -297,11 +297,13 @@ export async function installNetwork(ctx, { references = 'cache', vision = null 
         body: JSON.stringify({ error: { message: 'vision is not stubbed in this check' } }) });
     }
     const r = await vision(entry);
+    // The page may have given up on the request by now (it abandons a slow
+    // provider), and answering an aborted request throws.
     return route.fulfill({
       status: r.status || 200,
       headers: { ...CORS, 'content-type': 'application/json', ...(r.headers || {}) },
       body: typeof r.body === 'string' ? r.body : JSON.stringify(r.body),
-    });
+    }).catch(() => {});
   });
 
   return log;
@@ -342,7 +344,10 @@ function pageHelpers() {
  * Options: viewport, device (a Playwright device name, e.g. 'iPad Pro 11'),
  * query (URL query string), references / vision (see installNetwork), storage
  * (localStorage entries set before load), shards (wait for the lazy corpus),
- * contextOptions (passed to newContext), beforeLoad(page, ctx).
+ * contextOptions (passed to newContext), beforeLoad(page, ctx), origin (load
+ * the page from that URL prefix instead — e.g. a raw.githack.com path — with
+ * everything under it served from this checkout, so behaviour that depends on
+ * the host can be checked without leaving the machine).
  *
  * `errors` collects uncaught exceptions and unhandled rejections only. Console
  * errors are kept apart in `consoleErrors`: a refused reference image logs one
@@ -352,12 +357,14 @@ export async function openApp(browser, server, opts = {}) {
   const {
     viewport = { width: 430, height: 932 }, device = null, query = '',
     references = 'cache', vision = null, storage = null, shards = false,
-    contextOptions = {}, beforeLoad = null, timeout = 90000,
+    contextOptions = {}, beforeLoad = null, timeout = 90000, origin = null,
   } = opts;
   const base = device ? { ...playwright().devices[device] } : { viewport };
   if (device && !playwright().devices[device]) throw new Error('unknown Playwright device: ' + device);
   const ctx = await browser.newContext({ ...base, ...contextOptions });
   const net = await installNetwork(ctx, { references, vision });
+  const prefix = origin ? (origin.endsWith('/') ? origin : origin + '/') : null;
+  if (prefix) await serveAt(ctx, prefix, server);
   await ctx.addInitScript(pageHelpers);
   if (storage) {
     await ctx.addInitScript((entries) => {
@@ -370,9 +377,26 @@ export async function openApp(browser, server, opts = {}) {
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
   if (beforeLoad) await beforeLoad(page, ctx);
-  await page.goto(server.base + '/index.html' + (query ? '?' + String(query).replace(/^\?/, '') : ''));
+  await page.goto((prefix || server.base + '/') + 'index.html' + (query ? '?' + String(query).replace(/^\?/, '') : ''));
   await waitForApp(page, { shards, timeout });
   return { ctx, page, errors, consoleErrors, net, close: () => ctx.close() };
+}
+
+/**
+ * Answer every request under `prefix` from the local server, so a page can be
+ * opened at a real-looking public URL (and get that origin's storage) while
+ * nothing leaves the machine. Registered after the network policy, so it wins.
+ */
+export async function serveAt(ctx, prefix, server) {
+  await ctx.route((url) => url.href.startsWith(prefix), async (route) => {
+    const rest = route.request().url().slice(prefix.length).split(/[?#]/)[0];
+    const res = await fetch(server.base + '/' + rest);
+    return route.fulfill({
+      status: res.status,
+      headers: { 'content-type': res.headers.get('content-type') || 'application/octet-stream', 'cache-control': 'no-store' },
+      body: Buffer.from(await res.arrayBuffer()),
+    });
+  });
 }
 
 /** The app is ready once its corpus is parsed and its script ran to the end. */

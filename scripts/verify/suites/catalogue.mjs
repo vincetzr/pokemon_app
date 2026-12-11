@@ -50,13 +50,24 @@ try {
   s.check('Charizard ex (151) is named', top && top[0].id === 'sv3pt5-6', top && top.slice(0, 3).map((c) => c.id + ' ' + c.probability.toFixed(3)).join(', '));
   // The runner-up may share the name and number (the Japanese 151 Charizard ex
   // is #6/165 too) — what must not happen is the SAME product twice.
-  const pids = await page.evaluate(() => LAST_RESULT.candidates.slice(0, 2).map((c) => c.card.conditions && c.card.conditions.productId));
+  const pair = await page.evaluate(() => LAST_RESULT.candidates.slice(0, 2).map((c) => ({
+    pid: c.card.conditions && c.card.conditions.productId, lang: c.card.language || 'English', name: c.card.name,
+    name90: c.nameProbability })));
+  // Confident about the CARD, with no second copy of the same product beside
+  // it. Which of its two printings — the English 151 or the Japanese SV2a,
+  // the same picture with different words — is a separate question the camera
+  // cannot settle (scripts/verify/suites/matching.mjs), so it is not held to
+  // a 90% printing share: the duplicate split this guards was a different thing.
   s.check('confidently — no second copy of the same product beside it',
-    top && top[0].probability >= 0.9 && pids[0] !== pids[1],
-    top && top[0].probability.toFixed(3) + ' then ' + (top[1] && top[1].id) + ' (products ' + pids.join(' / ') + ')');
+    top && pair[0].name90 >= 0.9 && pair[0].pid !== pair[1].pid,
+    top && 'card ' + (pair[0].name90 || 0).toFixed(3) + '; printing ' + top[0].probability.toFixed(3) + ' then ' +
+      (top[1] && top[1].id) + ' (products ' + pair.map((x) => x.pid).join(' / ') + ')');
   await page.waitForFunction(() => !document.getElementById('sec-price').hidden, null, { timeout: 15000 }).catch(() => {});
   const worth = await textOf(page, '#sum-worth');
-  s.check('so its price opens without asking which printing', !/not which PRINTING/.test(worth) && /\$/.test(worth), worth.slice(0, 100));
+  const priceOpen = await page.evaluate(() => !document.getElementById('sec-price').hidden);
+  s.check('so its price opens at once — asking which printing only between real printings',
+    priceOpen && /\$/.test(worth) && (!/not which PRINTING/.test(worth) || (pair[1].name === pair[0].name && pair[1].lang !== pair[0].lang)),
+    worth.slice(0, 100));
 
   s.section('isolation');
   s.check('no uncaught errors or unhandled rejections', app.errors.length === 0, app.errors[0]);

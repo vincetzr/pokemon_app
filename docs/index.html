@@ -1009,10 +1009,11 @@
           <button class="ghost" id="btn-vision-clear" type="button" hidden>Remove key</button>
         </div>
         <p class="note" style="margin:10px 0 0">
-          This is the fourth check, and the only one that can read the fine detail — a font a shade
-          too heavy, a set symbol of the wrong shape, a copyright line from the wrong era. The
-          other three run without it; it is what takes them from "consistent so far" to a real
-          inspection. It needs a model and a key, not a server, so a key of your own is enough.
+          This is the one check that can read the fine detail — a font a shade too heavy, a set
+          symbol of the wrong shape, a copyright line from the wrong era. The others run without
+          it; it is what takes them from "nothing contradicts it" to a real inspection. It needs a
+          model and a key, not a server, so a key of your own is enough. The photo of the card is
+          sent to the provider the key belongs to, and to nobody else.
         </p>
         <p class="note" style="margin:8px 0 0">
           <b>A free key works.</b> Get one at
@@ -2346,6 +2347,21 @@ const VERDICT_META = {
       'Nothing in this photo contradicts a genuine card. That is not the same as proof — ' +
       'confirm by hand before relying on it.',
   },
+  // What every scan WITHOUT the detailed inspection used to be told was
+  // "Consistent with genuine", in green. The checks that ran there — the
+  // card's proportions and the comparison with the official image — can only
+  // fail a different card, a recoloured or rearranged copy, or a card cut to
+  // the wrong shape; measured, a reprint made from the official image passes
+  // all of them. Green said more than that, so this says exactly that.
+  no_contradiction: {
+    label: 'Nothing contradicts it',
+    tone: 'unknown',
+    blurb:
+      'Every check that ran agrees with a genuine card. But the checks that ran can only catch a ' +
+      'different card, a recoloured or rearranged copy, or a card grossly the wrong shape — none ' +
+      'of them reads the fine print a careful fake gets wrong, so this is not a verdict that the ' +
+      'card is genuine.',
+  },
   inconclusive: {
     label: 'Inconclusive',
     tone: 'warn',
@@ -2372,10 +2388,28 @@ function scoreFromDeviation(value, good, bad) {
   return Math.round(Math.max(0, Math.min(1, 1 - t)) * 100);
 }
 
-function decideVerdict(ranCount, score, coverage) {
-  if (ranCount < MIN_EFFECTIVE_SIGNALS || coverage < 0.35) return 'inconclusive';
-  if (score >= SCORE_THRESHOLDS.consistent) return 'consistent_with_genuine';
-  if (score < SCORE_THRESHOLDS.concerning) return 'red_flags';
+/**
+ * The checks that can say a card is wrong in a way a careful fake would be —
+ * the fine print. Everything else here can only rule out the crude cases, so
+ * without one of these a passing score is "nothing contradicts it", never
+ * "consistent with genuine".
+ */
+const VOUCHING_CHECKS = new Set(['vision', 'print']);
+
+function decideVerdict(ran, score, coverage) {
+  if (ran.length < MIN_EFFECTIVE_SIGNALS || coverage < 0.35) return 'inconclusive';
+  if (score < SCORE_THRESHOLDS.concerning) {
+    // A low reading from the visual inspection, given while the card's identity
+    // was NOT confirmed, cannot accuse on its own. Told the wrong card, a model
+    // that does its job reports the mismatch — and three genuine cards from
+    // outside this build were called "Red flags" for the page's own mistake.
+    const accusers = ran.filter((s) => s.score < SCORE_THRESHOLDS.concerning);
+    if (accusers.every((s) => s.id === 'vision' && s.identityConfirmed === false)) return 'inconclusive';
+    return 'red_flags';
+  }
+  if (score >= SCORE_THRESHOLDS.consistent) {
+    return ran.some((s) => VOUCHING_CHECKS.has(s.id)) ? 'consistent_with_genuine' : 'no_contradiction';
+  }
   return 'inconclusive';
 }
 
@@ -2405,7 +2439,7 @@ function buildReport(signals, contextLimitations) {
   const inScope = signals;
   const inScopeCoverage = coverage;
 
-  const verdict = decideVerdict(ran.length, score, coverage);
+  const verdict = decideVerdict(ran, score, coverage);
 
   // Confidence is capped well below 1, and lower still for anything that
   // accuses: the two error directions are not symmetric.
@@ -2426,14 +2460,24 @@ function buildReport(signals, contextLimitations) {
   // this photo" is false of a check that is only waiting for a key — a better
   // photograph will not produce one — and lumping the two together tells the
   // user to retake a picture that was never the problem.
+  // And a check whose provider failed — a rate limit, a rejected key, a
+  // timeout — did not fail on THIS PHOTO either: the advice for it is to try
+  // again or fix the key, and "could not run on this photo" sent people to
+  // retake a picture that was never the problem. Nor did one still running,
+  // or one that needs a close-up this build cannot take.
   const needKey = signals.filter((s) => s.status !== 'ok' && s.needsKey);
-  const abstained = signals.filter((s) => s.status !== 'ok' && !s.needsKey);
+  const elsewhere = signals.filter((s) => s.status !== 'ok' && !s.needsKey && (s.providerError || s.pending || s.needsCloseUp));
+  const abstained = signals.filter((s) => s.status !== 'ok' && !s.needsKey && !elsewhere.includes(s));
   if (abstained.length > 0) {
     limitations.push(
       abstained.length + ' of ' + signals.length +
       ' checks could not run on this photo (' +
       abstained.map((s) => s.label).join(', ') + '), so this analysis is partial.'
     );
+  }
+  for (const s of elsewhere) {
+    limitations.push(s.label + ' ' + (s.whyShort || 'did not run') + '. That is not a finding ' +
+      'about this photo or this card.');
   }
   if (needKey.length > 0) {
     limitations.push(
@@ -2473,7 +2517,18 @@ function geometrySignal(input) {
         ? 'The outline came from the frame you positioned rather than from the card\'s measured ' +
           'edges. Measuring it would report the proportions of your frame, not the card\'s, so ' +
           'this check stands down. Identification and pricing are unaffected.'
-        : 'No card outline could be measured in this photo, so its proportions cannot be checked.');
+        : input.method === 'suggested'
+          // The aligner opened because the outline was NOT trusted, and the
+          // reader analysed it as offered. It used to be scored as a confident
+          // measurement all the same — a trimmed card's inner panel, 10% off
+          // its real shape, came back "Proportions match a standard card".
+          ? 'The outline was offered for you to check because it was not found confidently, and ' +
+            'it was analysed as offered. That is not a measurement of the card\'s edge, so its ' +
+            'proportions are not scored. Identification and pricing are unaffected.'
+          : input.method === 'frame'
+            ? 'The card was framed by the edges of the image itself, so the proportions are the ' +
+              'image\'s rather than a measurement of the card.'
+            : 'No card outline could be measured in this photo, so its proportions cannot be checked.');
   }
   if (input.detectionConfidence < 0.45) {
     return abstain(ID, LABEL, WEIGHT, 'insufficient_data',
@@ -2517,9 +2572,15 @@ function geometrySignal(input) {
   const score = scoreFromDeviation(deviation, ASPECT_TOLERANCE.nominal, ASPECT_TOLERANCE.suspicious * 2);
   const pct = (deviation * 100).toFixed(1);
 
+  // What a pass is worth, said with it. The outline is chosen partly for
+  // being card-shaped, and measured against trimmed cards that bias shows: a
+  // card 5–11% narrower read "within 2%". A pass rules out a card grossly the
+  // wrong size or shape, and nothing finer.
   const summary =
     deviation <= ASPECT_TOLERANCE.nominal
-      ? 'Proportions match a standard card (within ' + pct + '% of 63x88mm).'
+      ? 'Proportions match a standard card (within ' + pct + '% of 63x88mm). The outline is found ' +
+        'partly by looking for a card-shaped region, so this rules out a card grossly the wrong ' +
+        'shape — not a careful trim of a few millimetres.'
       : deviation <= ASPECT_TOLERANCE.suspicious
         ? 'Proportions are ' + pct + '% off standard. Perspective in the photo can account for this.'
         : 'Proportions are ' + pct + '% off a standard 63x88mm card. This can indicate a trimmed ' +
@@ -2725,7 +2786,8 @@ function printSignal(rectified, cardWidthPx, source, corners) {
   const ID = 'print', LABEL = 'Print pattern';
 
   if (cardWidthPx < RESOLUTION_TIERS.print) {
-    return abstain(ID, LABEL, PRINT_WEIGHT, 'insufficient_data',
+    return {
+      ...abstain(ID, LABEL, PRINT_WEIGHT, 'insufficient_data',
       'Reading the print screen needs about ' + RESOLUTION_TIERS.print + ' pixels across the ' +
       'card and this photo has roughly ' + Math.round(cardWidthPx) + '. The dot screen on a card ' +
       'is around 400 cycles wide, so below this it is finer than the pixels available and no ' +
@@ -2733,7 +2795,14 @@ function printSignal(rectified, cardWidthPx, source, corners) {
       'photo is worked on at 4032 pixels along its long edge, which puts a card filling the ' +
       'frame at about 2870 across however many megapixels the camera has. Reading the screen ' +
       'needs a close-up of PART of a card rather than a better photo of all of it, and this ' +
-      'build does not take one yet. Nothing is concluded from its absence.');
+      'build does not take one yet. Nothing is concluded from its absence.'),
+      // Not a shortfall of THIS photo — no whole-card photograph from any
+      // device reaches it — so it is not filed with the checks a better photo
+      // would have run, and the capture panel no longer marks every scan down
+      // for it.
+      needsCloseUp: true,
+      whyShort: 'needs a close-up of part of the card, which this build does not take yet',
+    };
   }
 
   // From the source at native resolution. Sampling the 1500px rectification
@@ -2896,6 +2965,37 @@ const REFERENCE_TURN_MARGIN = 0.05;
  * the limit rather than scoring the card down for it.
  */
 const REFERENCE_MIN_DETAIL = 0.3;
+
+/**
+ * How far the photo's colours may sit from the official image's, once the
+ * lighting has been fitted out channel by channel, before this check stops
+ * vouching for the card.
+ *
+ * The reading was measured and then ignored, and the summary went on saying
+ * "same colour" regardless: a green Charizard, a hue-rotated Pikachu and a
+ * washed-out reprint were all granted 82–100 support. Measured since, 115
+ * photos of genuine cards — warm, cool, dim and bright light, gamma, vivid and
+ * muted saturation, HDR, JPEG at 60, glare, blur, a pale desk, an 8° turn and
+ * a 12° tilt — read 0.033 to 0.083. Recoloured copies read 0.093 to 0.32, and
+ * another card's artwork or text pasted in 0.13 to 0.15; one washed-out copy
+ * read 0.077 and still passes, as do resharpened and low-resolution reprints,
+ * whose colours are right. The line sits just above the genuine range. Past it the check stands down — it does not accuse,
+ * because a strongly coloured lamp was never photographed here and could land
+ * there too — and the summary says what it saw.
+ */
+const REFERENCE_MAX_COLOUR = 0.09;
+
+/**
+ * How badly one band of the card has to disagree, while the rest agrees, before
+ * this check stops vouching for it.
+ *
+ * The score is the median of 54 regions, which cannot see a third of the card
+ * disagreeing: a text box moved 2.6 mm scored 92, and another card's artwork in
+ * this frame 94. Row by row it is plain — the swapped rows read −0.05 to 0.09
+ * while the rest read like the real card. Across the same 65 genuine photos no
+ * band read below 0.17, so the floor leaves room.
+ */
+const REFERENCE_BAND_FLOOR = 0.1;
 
 /**
  * The photo is always sampled 4% in from its own edge.
@@ -3201,7 +3301,9 @@ async function referenceSignal(readings, candidate, ctx) {
         candidate.card.name + ', so there was nothing to compare region by region. That usually ' +
         'means a steep angle, a partly covered card, or a crop that took in more than the card. ' +
         'It is not a finding about the card.'),
-      orientationFlipped: flip,
+      // No orientation either: an alignment that failed both ways up has not
+      // settled which way up the card is, and the report used to turn a card
+      // over on the strength of it — an upright card drawn upside down.
       whyShort: 'could not line this photo up with the official image',
     };
   }
@@ -3306,6 +3408,16 @@ async function referenceSignal(readings, candidate, ctx) {
   };
   const structure = median(structures);
 
+  // Agreement row by row. The median above cannot see a THIRD of the card
+  // disagreeing — another card's artwork in this frame, or this artwork in
+  // another card's frame, moves it hardly at all — but the row that was
+  // swapped reads near zero while the rest read like the real card.
+  const rowAgreement = [];
+  for (let gy = 0; gy < REFERENCE_GY; gy++) {
+    const inRow = cells.filter((c) => c.gy === gy);
+    rowAgreement.push(inRow.length >= 2 ? inRow.reduce((s, c) => s + c.ncc, 0) / inRow.length : null);
+  }
+
   // Trimmed, and trimmed hard. A genuine reverse holo is a normal print with a
   // foil pattern over it, and the official image is of the normal print — so a
   // third of the card legitimately disagrees on colour. Dropping the worst
@@ -3332,7 +3444,7 @@ async function referenceSignal(readings, candidate, ctx) {
   // A number with no demonstrated ability to tell a fake from a bad photograph
   // must not be allowed to say "red flags" about someone's card. So it
   // supports, or it stands down and says why.
-  const throughPlastic = ctx.subject !== 'card';
+  const throughPlastic = ctx.subject === 'holder';
   if (structure < REFERENCE_SUPPORT_NCC) {
     return {
       ...stand('insufficient_data',
@@ -3344,9 +3456,6 @@ async function referenceSignal(readings, candidate, ctx) {
       whyShort: 'agreed with the official image too loosely to conclude either way',
     };
   }
-
-  const score = Math.round(70 + Math.min(1,
-    (structure - REFERENCE_SUPPORT_NCC) / (REFERENCE_STRONG_NCC - REFERENCE_SUPPORT_NCC)) * 30);
 
   // The regions that agree least, in the reader's words and in card
   // coordinates so the inspector can outline them. Only cells that are
@@ -3365,6 +3474,60 @@ async function referenceSignal(readings, candidate, ctx) {
       where: refRegionName(c.gx, c.gy),
     }));
 
+  const measurements = {
+    structureAgreement: structure.toFixed(3),
+    colourDeviation: colour.toFixed(3),
+    rowAgreement: rowAgreement.map((v) => (v == null ? '–' : v.toFixed(2))).join(' '),
+    regionsCompared: structures.length,
+    regionsReadable: usable + ' of ' + total,
+    alignment: aligned.score.toFixed(3),
+    detailCarried: detail.toFixed(2),
+    referenceResolution: reference.naturalWidth + 'x' + reference.naturalHeight,
+    oneSided: 'true',
+  };
+
+  // Colours further from the official image than any genuine card photographed
+  // here, once the light is fitted out: what a recoloured or washed-out copy
+  // does. It stands down rather than accusing, and says so.
+  if (colour > REFERENCE_MAX_COLOUR) {
+    return {
+      ...stand('insufficient_data',
+        'This photo lines up with the official image of ' + candidate.card.name + ', but its ' +
+        'colours differ from it by ' + colour.toFixed(3) + ' even after the lighting is fitted ' +
+        'out — genuine cards photographed under warm, cool, dim, bright and filtered light read ' +
+        '0.03 to 0.08 here. A recoloured or washed-out copy reads like this. So can a strongly ' +
+        'coloured lamp or a heavy camera filter, so it is not counted against the card — but this ' +
+        'check will not vouch for it either. A photo in daylight will tell which.'),
+      orientationFlipped: flip, outliers, measurements, colourOff: true,
+      whyShort: 'found its colours further from the official image than lighting explains',
+    };
+  }
+
+  // One band disagreeing while the rest agrees: what another card's artwork or
+  // text pasted into this one does. Same rule — stand down, say where.
+  const lowRow = (i) => rowAgreement[i] != null && rowAgreement[i] < REFERENCE_BAND_FLOOR;
+  const lowRows = (a, b) => { let n = 0; for (let i = a; i <= b; i++) if (lowRow(i)) n++; return n; };
+  const bandOff = lowRow(0) ? 'the name and HP line'
+    : lowRows(1, 3) >= 2 ? 'the artwork'
+      : lowRows(4, 7) >= 2 ? 'the attack and text box'
+        : null;
+  if (bandOff) {
+    return {
+      ...stand('insufficient_data',
+        'Most of this card agrees with the official image of ' + candidate.card.name + ', but ' +
+        bandOff + ' does not agree at all. A genuine card agrees everywhere — no genuine photo ' +
+        'here read below 0.17 in any band — while artwork or text from another card pasted into ' +
+        'this one reads near zero exactly there. A finger, a sticker or hard glare over that part ' +
+        'does it too, so this is not counted against the card; but this check will not vouch for ' +
+        'it. Tap the card above to enlarge it: the regions that disagreed are outlined.'),
+      orientationFlipped: flip, outliers, measurements, bandOff,
+      whyShort: 'found ' + bandOff + ' disagreeing with the official image',
+    };
+  }
+
+  const score = Math.round(70 + Math.min(1,
+    (structure - REFERENCE_SUPPORT_NCC) / (REFERENCE_STRONG_NCC - REFERENCE_SUPPORT_NCC)) * 30);
+
   return {
     id: ID, label: LABEL, status: 'ok', score, weight: REFERENCE_WEIGHT,
     orientationFlipped: flip,
@@ -3372,15 +3535,16 @@ async function referenceSignal(readings, candidate, ctx) {
     summary:
       'This card agrees with the official image of ' + candidate.card.name + ' across ' +
       structures.length + ' regions' + (throughPlastic ? ', read through the holder' : '') +
-      ' — same layout, same art placement, same proportions, same colour once the lighting is ' +
-      'accounted for. Two limits on what that means. It was compared against the top-ranked ' +
-      'card only, not searched against all ' + CARDS.length + ', so it confirms the artwork is ' +
-      'that card\'s rather than independently identifying it — and the same artwork is often ' +
-      'printed in several sets, which this cannot tell apart. And it cannot rule out a good ' +
-      'copy: the official image is published at ' + reference.naturalWidth + 'x' +
-      reference.naturalHeight + ', far too coarse to judge print quality. What it does rule ' +
-      'out is a different card and a crude copy, so this check supports a card and is never ' +
-      'allowed to accuse one.' +
+      ' — same layout, same art placement, same proportions, and the same colours once the ' +
+      'lighting is allowed for. Two limits on what that means. It was compared against the ' +
+      'top-ranked card only, not searched against all ' + CARDS.length + ', so it confirms the ' +
+      'artwork is that card\'s rather than independently identifying it — and the same artwork ' +
+      'is often printed in several sets, which this cannot tell apart. And it cannot rule out a ' +
+      'good copy: the official image is published at ' + reference.naturalWidth + 'x' +
+      reference.naturalHeight + ', far too coarse to judge print quality, and a reprint made ' +
+      'from it passes. What it does rule out is a different card, and a copy whose colours, ' +
+      'layout or text are visibly off — so this check supports a card and is never allowed to ' +
+      'accuse one.' +
       (outliers.length
         ? ' The regions that matched least well were ' +
           outliers.map((o) => o.where).join('; ') + '. That is NOT a finding against the card — ' +
@@ -3389,16 +3553,7 @@ async function referenceSignal(readings, candidate, ctx) {
           'you want to check the card yourself: tap the card above to enlarge it, and these ' +
           'regions are outlined for you.'
         : ''),
-    measurements: {
-      structureAgreement: structure.toFixed(3),
-      colourDeviation: colour.toFixed(3),
-      regionsCompared: structures.length,
-      regionsReadable: usable + ' of ' + total,
-      alignment: aligned.score.toFixed(3),
-      detailCarried: detail.toFixed(2),
-      referenceResolution: reference.naturalWidth + 'x' + reference.naturalHeight,
-      oneSided: 'true',
-    },
+    measurements,
   };
 }
 
@@ -3673,6 +3828,34 @@ function surfaceSignal(frames) {
   };
 }
 
+/**
+ * Whether two flattened card images show the same card, on the matcher's own
+ * descriptors (coarse layout, whole card and artwork window, rank-normalised so
+ * the light does not matter), whichever way up the second one is held.
+ *
+ * The surface capture needed this and had nothing like it: it measured
+ * whatever card was in front of the camera and merged the result into the
+ * report of the card that had been scanned. Scan a fake, tilt a genuine holo,
+ * and the fake was told "a printed reproduction cannot produce" its relief.
+ */
+function sameCardScore(scannedRef, rect) {
+  let best = 0;
+  for (const img of [rect, rotate180(rect)]) {
+    for (const inset of DESC_INSETS) {
+      const q = rankDescriptors(img, inset);
+      const part = (key) => {
+        const mask = q[key].mask.map((v, i) => (v && scannedRef[key].mask[i] ? 1 : 0));
+        const r = maskedCorrelation(q[key].ranks, scannedRef[key].ranks, mask);
+        return r === null ? null : (r + 1) / 2;
+      };
+      const f = part('full'), a = part('art'), k = part('coarse');
+      if (f === null || k === null) continue;
+      best = Math.max(best, (f + k + (a === null ? 0.5 : a)) / 3);
+    }
+  }
+  return best;
+}
+
 /** Listed from the first scan so the panel can say the check exists and what
  *  it needs, rather than appearing from nowhere once it has been run. */
 function surfaceNotCaptured() {
@@ -3715,16 +3898,107 @@ function referenceUnavailable() {
  * supply nothing and everything below is inert and the check reports itself
  * absent exactly as before.
  *
- * The key is kept in this browser's local storage and is sent to the provider
- * it belongs to and to nobody else. The page has no backend to send it to even
- * if it wanted one — which is also why no key can ever be shipped INSIDE the
- * page. Every byte of this file is public. A key baked in would be a key
- * published, spendable by anyone who opened it, so the only safe arrangement is
- * the one here: the reader's own key, held in the reader's own browser.
+ * The key is kept in this browser and is sent to the provider it belongs to
+ * and to nobody else. The page has no backend to send it to even if it wanted
+ * one — which is also why no key can ever be shipped INSIDE the page. Every
+ * byte of this file is public. A key baked in would be a key published,
+ * spendable by anyone who opened it, so the only safe arrangement is the one
+ * here: the reader's own key, held in the reader's own browser.
  */
 const VISION_KEY_STORE = 'pcs.anthropic.key';
+const VISION_MODEL_STORE = 'pcs.vision.model';
 const VISION_MAX_EDGE = 1568;
 const VISION_WEIGHT = 1.5;
+
+/** How long a provider gets to answer before the check reports that it did
+ *  not, rather than holding the scan open for as long as the provider takes. */
+const VISION_TIMEOUT_MS = 30000;
+const VISION_KEY_CHECK_MS = 15000;
+
+/**
+ * Where the key may be kept, which depends on where this page is served from.
+ *
+ * Browser storage belongs to an ORIGIN — scheme, host and port — not to a page.
+ * Served from a host of its own (a GitHub Pages site, a custom domain, this
+ * machine) that origin is this app's alone. A CDN that serves every repository
+ * on GitHub from ONE host gives every other repository's pages the very same
+ * origin, so anything saved there can be read by any page anyone publishes
+ * through it — reproduced with githack's URL layout, an unrelated page read a
+ * saved key back in one line. On such a host the key is held for this tab only
+ * (sessionStorage, which another tab cannot read and which is gone when this
+ * one closes), and nothing is written where another project's page could find
+ * it.
+ */
+const SHARED_ORIGIN = /(^|\.)(githack\.com|jsdelivr\.net|statically\.io|rawgit\.com|gitcdn\.link)$|^htmlpreview\.github\.io$/i;
+const keyOnSharedHost = () => SHARED_ORIGIN.test(location.hostname);
+
+function keyStorage() {
+  try { return keyOnSharedHost() ? window.sessionStorage : window.localStorage; } catch { return null; }
+}
+function keyRead(name) {
+  try { const s = keyStorage(); return s ? (s.getItem(name) || '').trim() : ''; } catch { return ''; }
+}
+function keyWrite(name, value) {
+  try { const s = keyStorage(); if (s) s.setItem(name, value); } catch { /* private mode: held nowhere */ }
+}
+function keyForget(name) {
+  for (const get of [() => window.localStorage, () => window.sessionStorage]) {
+    try { get().removeItem(name); } catch { /* nothing to remove */ }
+  }
+}
+
+/** A key saved before this rule existed is still in the shared host's
+ *  storage. Move it to this tab and delete the shared copy — once, on load —
+ *  and say so, because it may already have been readable. */
+const KEY_MOVED_FROM_SHARED = (() => {
+  if (!keyOnSharedHost()) return false;
+  try {
+    const old = window.localStorage.getItem(VISION_KEY_STORE);
+    const model = window.localStorage.getItem(VISION_MODEL_STORE);
+    if (old) {
+      window.sessionStorage.setItem(VISION_KEY_STORE, old);
+      if (model) window.sessionStorage.setItem(VISION_MODEL_STORE, model);
+    }
+    window.localStorage.removeItem(VISION_KEY_STORE);
+    window.localStorage.removeItem(VISION_MODEL_STORE);
+    return !!old;
+  } catch { return false; }
+})();
+
+/** fetch, abandoned after `ms`. The abort surfaces as a TimeoutError so a
+ *  caller can tell "did not answer" from "could not be reached". */
+async function fetchWithin(url, init, ms) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } catch (err) {
+    if (ctrl.signal.aborted) { const e = new Error('timed out'); e.name = 'TimeoutError'; throw e; }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The error message a provider sent back, when it sent one — the line that
+ *  says WHAT was wrong, which "HTTP 400" alone never does. */
+async function providerMessage(res) {
+  try {
+    const body = await res.json();
+    const msg = body && (body.error && (body.error.message || body.error) || body.message);
+    return typeof msg === 'string' ? msg.replace(/\s+/g, ' ').trim().slice(0, 240) : '';
+  } catch { return ''; }
+}
+
+function anthropicHeaders(key) {
+  return {
+    'content-type': 'application/json',
+    'x-api-key': key,
+    'anthropic-version': '2023-06-01',
+    // Without this the API refuses a browser origin outright.
+    'anthropic-dangerous-direct-browser-access': 'true',
+  };
+}
 
 /**
  * Who the key belongs to, read from the key itself.
@@ -3747,7 +4021,10 @@ const VISION_PROVIDERS = [
     test: (k) => /^sk-ant-/.test(k),
     free: false,
     cost: 'a few cents per scan against your account',
-    models: ['claude-opus-5'],
+    // Newest first, and only a preference: the key's own model list, read when
+    // it is entered, decides.
+    models: ['claude-opus-5-5', 'claude-opus-5'],
+    discover: /^claude-(opus|sonnet)-\d/,
   },
   {
     id: 'google',
@@ -3822,7 +4099,7 @@ function visionProvider(entry) {
 }
 
 function visionKey() {
-  try { return (localStorage.getItem(VISION_KEY_STORE) || '').trim(); } catch { return ''; }
+  return keyRead(VISION_KEY_STORE);
 }
 
 /**
@@ -3836,29 +4113,56 @@ function visionKey() {
  * moment it is pasted — which validates the key and picks a live model in one
  * request, and reports both before the user ever scans.
  */
-const VISION_MODEL_STORE = 'pcs.vision.model';
 const VISION_NOT_CHAT = /embedding|imagen|\btts\b|text-to-speech|whisper|guard|veo|aqa/i;
 
 function visionStoredModel() {
-  try { return (localStorage.getItem(VISION_MODEL_STORE) || '').trim(); } catch { return ''; }
+  return keyRead(VISION_MODEL_STORE);
 }
 
+/**
+ * Read the key's model list: { model } when it answered with one this page can
+ * use, { detail, rejected? } when it said no, and { unchecked } when nothing
+ * could be asked at all — which is not the same as the key being wrong, and is
+ * never reported as if it were.
+ */
 async function visionDiscoverModel(provider, key) {
-  if (!provider.endpoint) return { model: provider.models[0] };
+  const anthropic = provider.id === 'anthropic';
+  const url = anthropic ? 'https://api.anthropic.com/v1/models?limit=100'
+    : provider.endpoint.replace(/\/chat\/completions$/, '/models');
+  const headers = anthropic ? anthropicHeaders(key)
+    : provider.auth === false ? {} : { authorization: 'Bearer ' + key };
   let res;
   try {
-    res = await fetch(provider.endpoint.replace(/\/chat\/completions$/, '/models'), {
-      headers: provider.auth === false ? {} : { authorization: 'Bearer ' + key },
-    });
-  } catch {
-    return { detail: provider.id === 'local'
-      ? 'that address could not be reached from this device — check the server is running and ' +
-        'reachable from here, and that it allows this page as an origin'
-      : provider.label + ' could not be reached' };
+    res = await fetchWithin(url, { headers }, VISION_KEY_CHECK_MS);
+  } catch (err) {
+    const timedOut = err && err.name === 'TimeoutError';
+    return {
+      unchecked: true,
+      detail: provider.id === 'local'
+        ? (timedOut ? 'that address did not answer within ' + VISION_KEY_CHECK_MS / 1000 + ' seconds'
+          : 'that address could not be reached from this device — check the server is running and ' +
+            'reachable from here, and that it allows this page as an origin')
+        : provider.label + (timedOut ? ' did not answer within ' + VISION_KEY_CHECK_MS / 1000 + ' seconds'
+          : ' could not be reached from this device'),
+    };
   }
-  if (!res.ok) return { detail: visionHttpDetail(res.status) };
+  if (!res.ok) {
+    const said = await providerMessage(res);
+    return { rejected: res.status === 401 || res.status === 403,
+      detail: visionHttpDetail(res.status) + (said ? ' (“' + said + '”)' : '') };
+  }
 
-  const listed = ((await res.json()).data || []).map((m) => String(m.id || ''));
+  let listed;
+  try {
+    listed = ((await res.json()).data || []).map((m) => String(m.id || ''));
+  } catch {
+    // A 200 that is not JSON: a web page, a sign-in screen, a captive portal.
+    // Reading it used to throw, and the panel sat on "Checking…" for good.
+    return { detail: provider.id === 'local'
+      ? 'that address answered, but not with a list of models — it looks like a web page rather ' +
+        'than the server\'s API address (for Ollama that is usually http://localhost:11434)'
+      : provider.label + ' answered, but not with a list of models' };
+  }
   const bare = (id) => id.replace(/^models\//, '');
   // The pinned preferences first, in order, so the intended model wins when it
   // is there; then anything the provider lists that looks like a chat model
@@ -3870,7 +4174,8 @@ async function visionDiscoverModel(provider, key) {
   const fallback = listed.find((id) => provider.discover && provider.discover.test(bare(id)) &&
     !VISION_NOT_CHAT.test(id));
   if (fallback) return { model: fallback };
-  return { detail: 'this key lists no model this page knows how to use' };
+  return { detail: (provider.id === 'local' ? 'this server' : 'this key') +
+    ' lists no model this page knows how to use' };
 }
 
 /**
@@ -3905,6 +4210,11 @@ const VISION_SYSTEM = [
   '',
   'If the photo is too poor to inspect properly, set imageUsable to false. That is a useful',
   'answer. Guessing from a bad photo is not.',
+  '',
+  'IDENTIFICATION — the card may be named to you, and that name comes from an automatic match',
+  'that can be wrong. If what the card shows (name, set symbol, number, artwork) does not match',
+  'the name given, that is an identification error, NOT evidence of a counterfeit: say so in',
+  'notes, judge the card as the card it actually shows, and do not lower the score for it.',
   '',
   'Every concern you raise must include the most plausible innocent explanation. If you cannot',
   'think of one, you are probably over-reading the image.',
@@ -3956,6 +4266,34 @@ const VISION_SCHEMA = {
   additionalProperties: false,
 };
 
+/**
+ * The schema as Anthropic's structured outputs will accept it.
+ *
+ * They do not support length or range constraints — maxItems among them — and
+ * the request carried two, so it was very likely refused outright, with the
+ * reason thrown away. The limits move into the description, where the model
+ * still reads them, and are enforced on the reply instead (visionSignal cuts
+ * the arrays to length).
+ */
+const SCHEMA_UNSUPPORTED = ['maxItems', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum',
+  'multipleOf', 'minLength', 'maxLength'];
+function anthropicSchema(node) {
+  if (Array.isArray(node)) return node.map(anthropicSchema);
+  if (!node || typeof node !== 'object') return node;
+  const out = {}, said = [];
+  for (const [k, v] of Object.entries(node)) {
+    if (SCHEMA_UNSUPPORTED.includes(k) || (k === 'minItems' && v > 1)) {
+      said.push(k === 'maxItems' ? 'At most ' + v + ' items.' : k + ' ' + v + '.');
+      continue;
+    }
+    out[k] = k === 'properties'
+      ? Object.fromEntries(Object.entries(v).map(([name, s]) => [name, anthropicSchema(s)]))
+      : anthropicSchema(v);
+  }
+  if (said.length) out.description = ((out.description ? out.description + ' ' : '') + said.join(' ')).trim();
+  return out;
+}
+
 /** The rectified card as a JPEG, capped where detail stops paying for itself. */
 function encodeCardForVision(rect) {
   const scale = Math.min(1, VISION_MAX_EDGE / Math.max(rect.width, rect.height));
@@ -3998,35 +4336,53 @@ function visionHttpDetail(status) {
     : 'the request failed with HTTP ' + status;
 }
 
+/** A failed response, as an outcome the signal can explain: which kind of
+ *  failure it was decides what the reader is told to do about it. */
+async function visionFailure(res) {
+  const said = await providerMessage(res);
+  return {
+    detail: visionHttpDetail(res.status) + (said ? ' (“' + said + '”)' : ''),
+    kind: res.status === 401 || res.status === 403 ? 'rejected' : res.status === 429 ? 'rate' : 'http',
+    status: res.status,
+  };
+}
+
 /** Anthropic. Its own request shape, and the only provider that can be handed
  *  the schema directly rather than asked for JSON and checked afterwards. */
-async function askAnthropic(provider, key, rect, named) {
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
+async function askAnthropic(provider, key, image, named) {
+  const res = await fetchWithin('https://api.anthropic.com/v1/messages', {
     method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-api-key': key,
-      'anthropic-version': '2023-06-01',
-      // Without this the API refuses a browser origin outright.
-      'anthropic-dangerous-direct-browser-access': 'true',
-    },
+    headers: anthropicHeaders(key),
     body: JSON.stringify({
-      model: provider.models[0],
-      max_tokens: 3000,
+      model: visionStoredModel() || provider.models[0],
+      // Thinking is always on for the current models, and it counts against
+      // this. 3,000 left room for a short think and no answer, which came back
+      // as "nothing usable"; the reply itself is a few hundred tokens, and
+      // this is a ceiling, not a charge.
+      max_tokens: 16000,
       system: VISION_SYSTEM,
-      output_config: { format: { type: 'json_schema', schema: VISION_SCHEMA } },
+      output_config: {
+        // Set rather than inherited, so a change of the model's default
+        // cannot quietly change what every scan costs.
+        effort: 'medium',
+        format: { type: 'json_schema', schema: anthropicSchema(VISION_SCHEMA) },
+      },
       messages: [{
         role: 'user',
         content: [
-          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: encodeCardForVision(rect) } },
+          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: encodeCardForVision(image) } },
           { type: 'text', text: visionBrief(named) },
         ],
       }],
     }),
-  });
-  if (!res.ok) return { detail: visionHttpDetail(res.status) };
-  const body = await res.json();
+  }, VISION_TIMEOUT_MS);
+  if (!res.ok) return visionFailure(res);
+  let body;
+  try { body = await res.json(); } catch { return { detail: 'Anthropic sent back something that was not a reply', kind: 'unusable' }; }
   if (body.stop_reason === 'refusal') return { refused: true };
+  if (body.stop_reason === 'max_tokens') {
+    return { detail: 'the reply was cut off at its length limit before it finished', kind: 'unusable' };
+  }
   const text = (body.content || []).find((b) => b.type === 'text');
   return { data: visionParse(text && text.text) };
 }
@@ -4041,7 +4397,8 @@ async function askAnthropic(provider, key, rect, named) {
  * and the model list is walked, so a retired model identifier falls through to
  * the next rather than reporting the key as broken.
  */
-async function askOpenAiCompatible(provider, key, rect, named) {
+async function askOpenAiCompatible(provider, key, image, named) {
+  const encoded = encodeCardForVision(image);
   const body = (model, strict) => JSON.stringify({
     model,
     max_tokens: 3000,
@@ -4054,7 +4411,7 @@ async function askOpenAiCompatible(provider, key, rect, named) {
           { type: 'text', text: visionBrief(named) +
             '\n\nReply with JSON only, matching exactly this shape:\n' +
             JSON.stringify(VISION_SCHEMA) },
-          { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + encodeCardForVision(rect) } },
+          { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + encoded } },
         ],
       },
     ],
@@ -4065,104 +4422,207 @@ async function askOpenAiCompatible(provider, key, rect, named) {
   const stored = visionStoredModel();
   const candidates = stored ? [stored].concat(provider.models.filter((m) => m !== stored)) : provider.models;
 
-  let lastDetail = 'no model this page knows about was available on this key';
+  // Kept when every model 404s: that is "none of these models is on this key",
+  // and the last 404 used to overwrite it with a bare "HTTP 404".
+  const noModel = { detail: 'no model this page knows about was available on ' +
+    (provider.id === 'local' ? 'this server' : 'this key'), kind: 'nomodel' };
+  let last = noModel;
   for (const model of candidates) {
     for (const strict of [true, false]) {
-      const res = await fetch(provider.endpoint, {
+      const res = await fetchWithin(provider.endpoint, {
         method: 'POST',
         headers: Object.assign({ 'content-type': 'application/json' },
           provider.auth === false ? {} : { authorization: 'Bearer ' + key }),
         body: body(model, strict),
-      });
+      }, VISION_TIMEOUT_MS);
       if (res.ok) {
-        const out = await res.json();
+        let out;
+        try { out = await res.json(); } catch { return { detail: provider.label + ' sent back something that was not a reply', kind: 'unusable' }; }
         const choice = (out.choices || [])[0];
         if (choice && choice.finish_reason === 'content_filter') return { refused: true };
+        if (choice && choice.finish_reason === 'length') {
+          return { detail: 'the reply was cut off at its length limit before it finished', kind: 'unusable' };
+        }
         return { data: visionParse(choice && choice.message && choice.message.content) };
       }
       // 404 means this model is not on this key — try the next one. A 400 can
       // mean the JSON-mode request was refused, so it is retried once without.
-      lastDetail = visionHttpDetail(res.status);
-      if (res.status === 401 || res.status === 403 || res.status === 429) return { detail: lastDetail };
+      if (res.status === 404) { last = noModel; break; }
+      last = await visionFailure(res);
+      if (res.status === 401 || res.status === 403 || res.status === 429) return last;
       if (res.status !== 400) break;
     }
   }
-  return { detail: lastDetail };
+  return last;
 }
 
-async function visionSignal(rect, card) {
+/**
+ * The score as a number from 0 to 100, or null when the reply did not give one
+ * that can be read without guessing.
+ *
+ * An unreadable score used to become ZERO — the worst score there is — so a
+ * model that answered "0.92" on a 0–1 scale, "85/100", or nothing at all
+ * turned a genuine card red. Only the OpenAI-shaped providers can do this (the
+ * schema is described to them, not enforced), and they do.
+ */
+function visionScore(value) {
+  let n = NaN;
+  if (typeof value === 'number') n = value;
+  else if (typeof value === 'string') {
+    const m = value.match(/(-?\d+(?:\.\d+)?)\s*(?:(\/)\s*(\d+(?:\.\d+)?)|(%))?/);
+    if (m) {
+      n = Number(m[1]);
+      if (m[2] && Number(m[3]) > 0) n = (n / Number(m[3])) * 100;
+    }
+  }
+  if (!Number.isFinite(n) || n < 0 || n > 100) return null;
+  // A fraction is the 0–1 scale; exactly 1 could be either end of it, so it is
+  // not read at all rather than read as the worst or the best.
+  if (n > 0 && n < 1) return Math.round(n * 100);
+  if (n === 1) return null;
+  return Math.round(n);
+}
+
+/**
+ * The visual inspection of one card image.
+ *
+ * `image` must be the card the right way up — the reader sees the upright
+ * reading, and the model was being sent the half-turned one and asked to read
+ * the copyright line upside down. `card` is given only when the identity is
+ * CONFIRMED (a settled match, the official image lining up, or the reader's
+ * own pick): an unconfirmed top match was stated to the model as fact, the
+ * model correctly reported that the card was not that card, and three genuine
+ * cards from outside this build came out "Red flags".
+ */
+async function visionSignal(image, card) {
+  const ID = 'vision', LABEL = 'Detailed visual comparison';
   const key = visionKey();
   if (!key) return visionUnavailable();
 
   const provider = visionProvider(key);
   if (!provider) {
-    return abstain('vision', 'Detailed visual comparison', VISION_WEIGHT, 'error',
-      'That is not something this page recognises. It accepts an Anthropic key (sk-ant-…), a ' +
-      'Google AI Studio key (AIza…), a Groq key (gsk_…), an OpenRouter key (sk-or-…), or the ' +
-      'address of a model server you run yourself (http://…).');
+    return {
+      ...abstain(ID, LABEL, VISION_WEIGHT, 'error',
+        'That is not something this page recognises. It accepts an Anthropic key (sk-ant-…), a ' +
+        'Google AI Studio key (AIza…), a Groq key (gsk_…), an OpenRouter key (sk-or-…), or the ' +
+        'address of a model server you run yourself (http://…).'),
+      providerError: true, keyRejected: true,
+      whyShort: 'was given a key this page does not recognise',
+    };
   }
 
   const named = card
-    ? 'The card has been identified as ' + card.name + ' \u2014 ' + card.setName +
-      (card.number ? ' ' + card.number : '') + (card.releaseDate ? ', released ' + card.releaseDate : '') + '.'
-    : 'The card could not be identified from the corpus in this build, so judge it on its own terms.';
+    ? 'The card has been identified as ' + card.name + ' — ' + card.setName +
+      (card.number ? ' ' + card.number : '') + (card.releaseDate ? ', released ' + card.releaseDate : '') +
+      '. That identification is automatic; if the card shows otherwise, say so and judge the card it shows.'
+    : 'The card has not been reliably identified, so no name is given. Judge it on what the card ' +
+      'itself shows — read its name, set symbol and number from the image.';
+  const fail = (reason, whyShort, extra) => ({
+    ...abstain(ID, LABEL, VISION_WEIGHT, 'error', reason),
+    providerError: true, whyShort, identityConfirmed: !!card, askedAbout: card ? card.id : null,
+    ...(extra || {}),
+  });
 
   let outcome;
   try {
     outcome = provider.id === 'anthropic'
-      ? await askAnthropic(provider, key, rect, named)
-      : await askOpenAiCompatible(provider, key, rect, named);
+      ? await askAnthropic(provider, key, image, named)
+      : await askOpenAiCompatible(provider, key, image, named);
   } catch (err) {
-    return abstain('vision', 'Detailed visual comparison', VISION_WEIGHT, 'error',
-      'The visual comparison could not reach ' + provider.label + '. Nothing is concluded from it.');
+    if (err && err.name === 'TimeoutError') {
+      return fail(provider.label + ' did not answer within ' + VISION_TIMEOUT_MS / 1000 + ' seconds, ' +
+        'so the visual comparison was abandoned. Nothing is concluded from it — scan again to retry.',
+        'did not answer within ' + VISION_TIMEOUT_MS / 1000 + ' seconds');
+    }
+    return fail('The visual comparison could not reach ' + provider.label + ' from this device. ' +
+      'Nothing is concluded from it.', 'could not reach ' + provider.label);
   }
   if (outcome.refused) {
-    return abstain('vision', 'Detailed visual comparison', VISION_WEIGHT, 'error',
-      'The visual comparison was declined for this image. Nothing is concluded from it.');
+    return fail('The visual comparison was declined for this image. Nothing is concluded from it.',
+      'was declined by the model for this image');
   }
   if (outcome.detail) {
-    return abstain('vision', 'Detailed visual comparison', VISION_WEIGHT, 'error',
-      'The visual comparison could not run: ' + outcome.detail + '. Nothing is concluded from it.');
+    const why = outcome.kind === 'rejected' ? 'had its key rejected by ' + provider.label
+      : outcome.kind === 'rate' ? 'was rate-limited by ' + provider.label + ' — try again in a minute'
+        : outcome.kind === 'nomodel' ? 'found no model it can use on ' + (provider.id === 'local' ? 'this server' : 'this key')
+          : outcome.kind === 'unusable' ? 'returned no usable answer'
+            : 'failed at ' + provider.label + (outcome.status ? ' (HTTP ' + outcome.status + ')' : '');
+    const todo = outcome.kind === 'rejected' ? ' Replace the key in the detailed visual comparison panel below.'
+      : outcome.kind === 'rate' ? ' Try again in a minute.'
+        : outcome.kind === 'nomodel' ? ' Remove the key and enter it again, so its models are listed afresh.'
+          : ' Scan again to retry it.';
+    return fail('The visual comparison could not run: ' + outcome.detail + '.' + todo +
+      ' Nothing about the card is concluded from it.', why,
+      { detail: outcome.detail, ...(outcome.kind === 'rejected' ? { keyRejected: true } : {}) });
   }
   const data = outcome.data;
-  if (!data) {
-    return abstain('vision', 'Detailed visual comparison', VISION_WEIGHT, 'error',
-      'The visual comparison returned nothing usable. Nothing is concluded from it.');
+  if (!data || typeof data !== 'object') {
+    return fail('The visual comparison returned nothing usable. Nothing is concluded from it.',
+      'returned no usable answer');
   }
 
-  if (!data.imageUsable) {
+  if (data.imageUsable === false || String(data.imageUsable).trim().toLowerCase() === 'false') {
     return {
-      ...abstain('vision', 'Detailed visual comparison', VISION_WEIGHT, 'insufficient_data',
-        data.unusableReason || 'The photo was not clear enough for a visual inspection.'),
+      ...abstain(ID, LABEL, VISION_WEIGHT, 'insufficient_data',
+        String(data.unusableReason || '') || 'The photo was not clear enough for a visual inspection.'),
       whyShort: 'could not read this photo well enough',
     };
   }
 
-  const concerns = Array.isArray(data.concerns) ? data.concerns : [];
+  // The reply's own lengths are enforced here, not in the request: Anthropic's
+  // structured outputs do not take array limits, and the others are only asked.
+  const concerns = (Array.isArray(data.concerns) ? data.concerns : [])
+    .filter((c) => c && typeof c === 'object').slice(0, 6);
+  const observations = (Array.isArray(data.observations) ? data.observations : []).slice(0, 8);
   const serious = concerns.filter((c) => c.severity === 'serious');
   const moderate = concerns.filter((c) => c.severity === 'moderate');
-  const score = Math.round(Math.max(0, Math.min(100, Number(data.consistencyScore) || 0)));
+  const score = visionScore(data.consistencyScore);
+  if (score === null) {
+    return fail('The visual comparison answered without a score that can be read (it gave ' +
+      (data.consistencyScore === undefined ? 'none' : JSON.stringify(data.consistencyScore).slice(0, 40)) +
+      '), and a score is not something to guess. Nothing is concluded from it.', 'returned no usable score');
+  }
+  // A low score with nothing said against the card is a reply at odds with
+  // itself — usually a misread scale — and is not allowed to accuse.
+  if (score < SCORE_THRESHOLDS.concerning && serious.length === 0 && moderate.length === 0) {
+    return fail('The visual comparison scored this card ' + score + '/100 but named nothing wrong ' +
+      'with it, which contradicts itself. Nothing is concluded from it.',
+      'gave a score its own findings do not support');
+  }
   const lead = serious[0] || moderate[0];
 
   return {
-    id: 'vision',
-    label: 'Detailed visual comparison',
+    id: ID,
+    label: LABEL,
     status: 'ok',
     score,
     weight: VISION_WEIGHT,
+    identityConfirmed: !!card,
+    askedAbout: card ? card.id : null,
     summary: lead
-      ? lead.what + ' (' + lead.whereOnCard + '). Could also be: ' + lead.couldBeLegitimate
+      ? String(lead.what) + ' (' + String(lead.whereOnCard) + '). Could also be: ' + String(lead.couldBeLegitimate)
       : concerns.length > 0
-        ? 'Minor observations only: ' + concerns[0].what + '.'
+        ? 'Minor observations only: ' + String(concerns[0].what) + '.'
         : 'Nothing visually inconsistent with a genuine card of this era.',
     measurements: {
       concerns: concerns.length,
       serious: serious.length,
       moderate: moderate.length,
-      observations: (data.observations || []).length,
-      inspectedBy: provider.label,
+      observations: observations.length,
+      inspectedBy: provider.label + (visionStoredModel() ? ' (' + visionStoredModel() + ')' : ''),
+      cardNamedToModel: card ? card.name : 'no — identity not confirmed',
     },
   };
+}
+
+/** What the inspection is shown and told for a result: the card the right way
+ *  up, and a name only when the identity is confirmed. */
+function visionSubject(result, chosen) {
+  const top = result.candidates && result.candidates[0];
+  const refOk = ((result.report && result.report.signals) || [])
+    .some((s) => s.id === 'reference' && s.status === 'ok');
+  const card = chosen || (top && !result.foreign && (namePick(result.candidates) || refOk) ? top.card : null);
+  return { image: result.rectified || result.rectifiedRaw, card };
 }
 
 function visionUnavailable() {
@@ -4185,6 +4645,49 @@ function visionUnavailable() {
     needsKey: true,
     whyShort: 'has not been given a key to run with',
   };
+}
+
+/** The row while the provider is being asked. Not an abstention about the
+ *  photo, and not counted as one: it is replaced when the answer lands. */
+function visionPending() {
+  return {
+    ...abstain('vision', 'Detailed visual comparison', VISION_WEIGHT, 'insufficient_data',
+      'Sent to the model — the result appears here when it answers, usually within ten or twenty ' +
+      'seconds. Nothing else on this page waits for it.'),
+    pending: true,
+    whyShort: 'is still running',
+  };
+}
+
+/** Swap one check's row in a result and redraw what depends on it — the
+ *  panel, the summary at the top and the key panel — if it is on screen. */
+function replaceSignal(result, signal) {
+  const signals = result.report.signals.map((s) => (s.id === signal.id ? signal : s));
+  result.report = buildReport(signals, result.contextLimitations || []);
+  if (LAST_RESULT !== result) return;
+  renderReport(result.report);
+  renderSummary(result, chosenCard(result));
+  if (signal.id === 'vision') renderVisionState();
+  if (signal.id === 'surface' && typeof renderSurfaceState === 'function') renderSurfaceState();
+}
+
+/**
+ * Run the visual inspection for a result already on screen, and fold it in.
+ *
+ * Only the newest run for a result may land: a pick made while one is in
+ * flight starts another, and the earlier answer — about a card no longer
+ * chosen — is dropped when it arrives.
+ */
+async function runVisionFor(result, chosen) {
+  const { image, card } = visionSubject(result, chosen);
+  if (!image) return null;
+  const run = (result.visionRun || 0) + 1;
+  result.visionRun = run;
+  replaceSignal(result, visionPending());
+  const signal = await visionSignal(image, card);
+  if (result.visionRun !== run) return null;
+  replaceSignal(result, signal);
+  return signal;
 }
 
 /* ===================================================================
@@ -4389,7 +4892,10 @@ function measureBorders(rect) {
 function measureCentering(rect, ctx) {
   const reasons = [];
 
-  if (ctx.subject !== 'card') {
+  // Only when a holder was actually SEEN. "Not established" — a frame placed
+  // by hand — is not plastic, and every hand-placed frame used to be told the
+  // card was in a sleeve.
+  if (ctx.subject === 'holder' || ctx.rigid) {
     reasons.push('The card is in a sleeve, toploader or graded holder. A holder shifts the ' +
       'apparent border by several points through its own slack and edges, which is more than ' +
       'the difference between grades.');
@@ -4637,9 +5143,15 @@ function wearFrame(source, corners, outWidth, outHeight) {
 /** Reasons wear cannot be measured on this photo at all, before looking at the card. */
 function wearGate(ctx) {
   const reasons = [];
-  if (ctx.subject !== 'card') {
+  if (ctx.subject === 'holder' || ctx.rigid) {
     reasons.push('The card is behind plastic. A sleeve or holder scatters light at exactly the ' +
       'edges this reads, and its own edge can look like a pale fringe on the card.');
+  } else if (ctx.subject !== 'card') {
+    reasons.push(ctx.userPlaced
+      ? 'The frame was placed by hand, so the card\'s own edge was never found — and wear is read ' +
+        'as a tenth of a millimetre against exactly that edge.'
+      : 'It could not be established that the outline found is the card\'s own edge, and wear is ' +
+        'read as a tenth of a millimetre against exactly that edge.');
   }
   if (ctx.tooBlurry) {
     reasons.push('The photo is too soft to place an edge to the tenth of a millimetre this needs.');
@@ -5134,31 +5646,51 @@ const MATCH_WEIGHTS = [0.22, 0.18, 0.18, 0.16, 0.08, 0.18];
  * card — improves most, 23/47 to 34/47.
  */
 /**
- * Temperature converting match similarity into a probability.
+ * Temperatures converting match similarity into a probability — three of them,
+ * because the matcher answers questions it is not equally good at.
  *
- * Fitted, not chosen. Over 336 readings — 48 cards under seven degradations,
- * with ground truth — the matcher is right 91.4% of the time, and this is the
- * softmax temperature at which the stated confidence means what it says.
+ * WHICH CARD (which Pokemon, which trainer) it separates well: a different
+ * card's artwork scores well apart. WHICH PRINTING of that card it barely
+ * separates, because reprints share the artwork — Legendary Collection against
+ * Fossil, Base against Shadowless — and differ only in the frame and text,
+ * which a crop 1–3% off or a lamp over the text decides. One softmax over all
+ * of it turned a 0.033 gap between two printings into odds of 12,000 to 1:
+ * the page printed 99% on a Legendary Collection Omanyte read as the Fossil
+ * one, selected it and priced it without a tap. Which LANGUAGE a printing is
+ * lives in the text band alone, so it is the weakest call of the three: glare
+ * over the text read an English Radiant Eternatus as the Japanese one with a
+ * 0.053 lead.
  *
- * Expected calibration error is flattest between 0.0008 and 0.005 (Brier 0.076
- * to 0.085, so calibration barely distinguishes them). What distinguishes them
- * is whether the number is any USE:
- *
- *     T        warns on a wrong answer    when it says >=90% it is right
- *     0.0016     13 of 29                   94%      <- lowest calibration error
- *     0.0035     22 of 29                   97%      <- this
- *     0.008      28 of 29                   99%      (but hedges on 55% of correct reads)
- *
- * The lowest-error setting displays 100.0% on essentially every scan, because
- * expected calibration error is minimised by a degenerate always-certain
- * predictor whenever accuracy is high — which is the display this replaces,
- * not an improvement on it. 0.0035 keeps calibration within 0.006 Brier of the
- * optimum while still telling the reader when it is unsure, and a wrong card
- * silently priced is far more expensive here than an extra second look.
+ * So the mass is split by NAME first, over the whole field, then among the
+ * printings of that name — more softly across languages. Each temperature is
+ * set where the measured errors stop. Over 315 readings — 45 cards under
+ * seven kinds of photo trouble, on the deduplicated field of 5,031 — every
+ * wrong NAME came with a lead under 0.03 over the next card, and every wrong
+ * PRINTING with a gap under 0.04 (bar that one language case). At these
+ * settings a 0.03 name lead reads 95%, a 0.04 printing gap 90% and a 0.066
+ * language gap 90%. Measured over the whole field: nothing in the sweep was
+ * named, or selected and priced by itself, as the wrong card; all 89 readings
+ * shown at 90% or more were right; and the percentages run about seven points
+ * UNDER the real hit rate rather than over it (a temperature sharp enough to
+ * close that gap — 0.007 — named and priced a wrong card). The cost is
+ * honest: a card printed more than once is usually named and then asked
+ * about, not priced unasked.
  */
-const MATCH_TEMPERATURE = 0.0035;
+const MATCH_TEMPERATURE = 0.01;
+const PRINTING_TEMPERATURE = 0.04 / Math.log(9);
+const LANGUAGE_TEMPERATURE = 0.066 / Math.log(9);
 
-/** Never print certainty. Even at its best this is right 97 times in 100. */
+/** What the page says about its own percentages, as last measured by
+ *  scripts/verify/suites/matching.mjs — which holds this claim to the
+ *  measurement, so a re-fit has to change the words with the numbers. */
+const MATCH_CALIBRATION = { readings: 315, cards: 45, shownAt90: 89, rightAt90: 89 };
+
+/** Card names compared loosely, so "Charizard ex" and "Charizard EX" are one name. */
+function nameKey(card) {
+  return String(card.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+/** Never print certainty. Even at its best this is wrong some times in 100 (MATCH_CALIBRATION). */
 const MATCH_MAX_SHOWN = 0.99;
 
 const REGION_BANDS = [
@@ -5407,12 +5939,40 @@ function matchCard(desc, limit) {
   // 5,577 rather than over the handful displayed, so the mass that belongs to
   // no listed card stays visible instead of being quietly redistributed to the
   // ones that are.
-  const T = MATCH_TEMPERATURE;
+  //
+  // In two stages — by name, then by printing within the name — for the
+  // reason given at MATCH_TEMPERATURE. Every candidate's share is its name's
+  // share times its share among that name's printings, so the list still sums
+  // to one and nameProbability says how sure the CARD is on its own.
+  const T = MATCH_TEMPERATURE, TP = PRINTING_TEMPERATURE;
   const peak = scored.length ? scored[0].score : 0;
   let mass = 0;
-  for (const s of scored) mass += Math.exp((s.score - peak) / T);
+  const groupMass = new Map(), groupPeak = new Map();
+  for (const s of scored) {
+    const w = Math.exp((s.score - peak) / T);
+    mass += w;
+    const k = nameKey(s.card);
+    groupMass.set(k, (groupMass.get(k) || 0) + w);
+    if (!groupPeak.has(k)) groupPeak.set(k, s.score);   // sorted, so the first is the best
+  }
   if (mass > 0) {
-    for (const entry of out) entry.probability = Math.exp((entry.score - peak) / T) / mass;
+    // Within a name: the printing's weight, read more softly when it is in
+    // another language from the name's best match.
+    const groupLang = new Map();
+    for (const s of scored) { const k = nameKey(s.card); if (!groupLang.has(k)) groupLang.set(k, s.card.language || 'English'); }
+    const within = (s, k) => Math.exp((s.score - groupPeak.get(k)) /
+      ((s.card.language || 'English') === groupLang.get(k) ? TP : LANGUAGE_TEMPERATURE));
+    const shownGroups = new Map();
+    for (const entry of out) shownGroups.set(nameKey(entry.card), 0);
+    for (const s of scored) {
+      const k = nameKey(s.card);
+      if (shownGroups.has(k)) shownGroups.set(k, shownGroups.get(k) + within(s, k));
+    }
+    for (const entry of out) {
+      const k = nameKey(entry.card);
+      entry.nameProbability = groupMass.get(k) / mass;
+      entry.probability = entry.nameProbability * within(entry, k) / shownGroups.get(k);
+    }
     let shown = 0;
     for (const entry of out) shown += entry.probability;
     out.otherProbability = Math.max(0, 1 - shown);
@@ -5480,6 +6040,13 @@ const CONFIDENT_MATCH_MARGIN = 0.15 * REGION_NORM;
  */
 const LAYOUT_MARGIN = 0.08;
 
+/** What a row of a text panel looks like — under this share of inked pixels,
+ *  on a ground lighter than this — and the share of a half's rows that must
+ *  look like it for the half to count as the panel. See uprightByLayout. */
+const LAYOUT_PANEL_INK = 0.25;
+const LAYOUT_PANEL_LIGHT = 90;
+const LAYOUT_PANEL_ROWS = 0.45;
+
 /**
  * Which way up the card is, read from its own layout rather than from what it
  * was matched against.
@@ -5499,11 +6066,11 @@ const LAYOUT_MARGIN = 0.08;
  * tell — which is a real answer and must not be read as either of the others.
  */
 function uprightByLayout(rect) {
-  const inkiness = (y0, y1) => {
+  const band = (y0, y1) => {
     const W = rect.width, H = rect.height, d = rect.data;
     const a = Math.round(H * y0), z = Math.round(H * y1);
     const row = new Float64Array(W);
-    let total = 0, rows = 0;
+    let total = 0, rows = 0, panelRows = 0;
     for (let y = a; y < z; y++) {
       let n = 0;
       for (let x = 1; x < W - 1; x++) {
@@ -5515,14 +6082,37 @@ function uprightByLayout(rect) {
       let dark = 0;
       for (let k = 0; k < n; k++) if (row[k] < light - 55) dark++;
       total += dark / n;
+      // A row of a text panel: a light ground with only thin glyphs on it.
+      if (dark / n < LAYOUT_PANEL_INK && light > LAYOUT_PANEL_LIGHT) panelRows++;
       rows++;
     }
-    return rows > 0 ? total / rows : 0;
+    return rows > 0 ? { ink: total / rows, panel: panelRows / rows } : { ink: 0, panel: 0 };
   };
 
-  const diff = inkiness(0.12, 0.48) - inkiness(0.56, 0.93);
+  const top = band(0.12, 0.48), bottom = band(0.56, 0.93);
+  const diff = top.ink - bottom.ink;
   if (Math.abs(diff) < LAYOUT_MARGIN) return null;
-  return diff > 0;
+  // The premise — artwork in one half, a text panel in the other — has to be
+  // SEEN before it is used. A full-art card has no panel: its subject and an
+  // overlaid text block sit low under a lighter sky, so the lower half is the
+  // inkier one, and the bare ink difference turned 3 of 16 full-art cards
+  // (and sv3pt5-201, sv8pt5-157, xy12-107, swsh45-67 whenever the match was
+  // weak) upside down — inverted, not noisy, past the margin by up to 0.08.
+  // Measured on the official images of 48 ordinary and 21 full-art cards: an
+  // ordinary card's text panel reads 0.51 to 0.93 panel rows, the other half
+  // 0.00 to 0.30; no full-art half reached 0.45 alone — the few that do at
+  // BOTH ends (basic energies, some trainers) say nothing about which way up
+  // they are. A text box in a darker tint (xy7-54's, at a ground of 141) is
+  // why the ground only has to clear 90. What this gives up: an ordinary-
+  // looking card with no clear panel (a Cosmic Eclipse secret rare, a
+  // Rainbow Energy) gets no opinion either, and if it is not in the build and
+  // photographed upside down it stays that way — the old rule bought that by
+  // turning correctly held full-art cards over.
+  const panelTop = top.panel >= LAYOUT_PANEL_ROWS, panelBottom = bottom.panel >= LAYOUT_PANEL_ROWS;
+  if (panelTop === panelBottom) return null;
+  // And the ink has to agree with where the panel is.
+  if ((diff > 0) !== panelBottom) return null;
+  return panelBottom;
 }
 
 function identify(rect, limit) {
@@ -5578,19 +6168,22 @@ const $ = (id) => document.getElementById(id);
  *  from it, because the layout gate needs the identified card. */
 let LAST_RESULT = null;
 
-const STEP_LABELS = [
+// A function, not a list: the count was taken once at load, before the
+// lazily loaded catalogue arrived, so every scan said "Matching against 2148
+// known cards" while it matched against all 5,031.
+const STEP_LABELS = () => [
   ['read', 'Reading the photo'],
   ['detect', 'Finding the card'],
   ['rectify', 'Flattening to a straight-on view'],
   ['quality', 'Measuring capture quality'],
   ['signals', 'Running authenticity checks'],
-  ['identify', 'Matching against ' + CARDS.length + ' known cards'],
+  ['identify', 'Matching against ' + CARDS.length.toLocaleString('en-US') + ' known cards'],
 ];
 
 function renderSteps(activeIndex) {
   const ol = $('steps');
   ol.innerHTML = '';
-  STEP_LABELS.forEach(([, label], i) => {
+  STEP_LABELS().forEach(([, label], i) => {
     const li = document.createElement('li');
     li.dataset.state = i < activeIndex ? 'done' : i === activeIndex ? 'running' : 'pending';
     li.innerHTML = '<span class="tick">' + (i < activeIndex ? '✓' : i === activeIndex ? '▸' : '·') +
@@ -5623,28 +6216,53 @@ const CONDITION_LABELS = {
  */
 function explainVerdict(report) {
   const meta = VERDICT_META[report.verdict];
-  if (report.verdict !== 'inconclusive') return meta.blurb;
-
   const ran = report.signals.filter((s) => s.status === 'ok' && s.score !== null);
   const missing = report.signals.filter((s) => !(s.status === 'ok' && s.score !== null));
+  const whyOf = (s) => s.label.toLowerCase() + ' ' + (s.whyShort ||
+    (s.status === 'error' ? 'did not run' : 'had nothing measurable to work with in this photo'));
+  const join = (parts) => parts.length > 1
+    ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0];
+
+  if (report.verdict === 'no_contradiction') {
+    const vision = report.signals.find((s) => s.id === 'vision');
+    return meta.blurb + (vision && !(vision.status === 'ok' && vision.score !== null)
+      ? ' The detailed visual comparison, which does read it, ' + (vision.whyShort || 'did not run') + '.'
+      : '');
+  }
+  if (report.verdict !== 'inconclusive') return meta.blurb;
+
+  // A check that RAN and scored low is the reason the verdict is open, and it
+  // is said first. The old text listed only the checks that did not run and
+  // then called the outcome "a limit of what this build can measure" — beside
+  // a row reading 20/100 that had actually decided it.
+  const low = ran.filter((s) => s.score < SCORE_THRESHOLDS.consistent).sort((a, b) => a.score - b.score);
+  const passed = ran.filter((s) => s.score >= SCORE_THRESHOLDS.consistent).map((s) => s.label.toLowerCase());
+  if (low.length) {
+    const lead = low[0];
+    return 'The verdict stays open because ' + lead.label.toLowerCase() + ' scored ' + lead.score +
+      '/100: ' + firstSentence(lead.summary) +
+      (low.length > 1 ? ' ' + join(low.slice(1).map((s) => s.label.toLowerCase() + ' scored ' + s.score)) + ' as well.' : '') +
+      (passed.length ? ' What else could be checked passed — ' + passed.join(', ') + '.' : '');
+  }
   if (!missing.length) return meta.blurb;
 
-  const why = missing.map((s) =>
-    s.whyShort ? s.label.toLowerCase() + ' ' + s.whyShort
-    : s.status === 'error'
-      ? s.label.toLowerCase() + ' cannot run in this build'
-      : s.label.toLowerCase() + ' had nothing measurable to work with in this photo');
-  const list = why.length > 1
-    ? why.slice(0, -1).join(', ') + ' and ' + why[why.length - 1]
-    : why[0];
-
-  const passed = ran.filter((s) => s.score >= 70).map((s) => s.label.toLowerCase());
-
+  // Whether "a limit of what this build can measure" is even true: a provider
+  // that was rate-limited or a key that was rejected is a limit of this RUN.
+  const runLimited = missing.some((s) => s.providerError || s.pending);
   return (
     (passed.length ? 'What could be checked passed — ' + passed.join(', ') + '. ' : '') +
-    'The verdict stays open because ' + list + '. That is a limit of what this build can ' +
-    'measure, not a finding about the card.'
+    'The verdict stays open because ' + join(missing.map(whyOf)) + '. ' +
+    (runLimited
+      ? 'That is a limit of this run, not a finding about the card.'
+      : 'That is a limit of what this build can measure, not a finding about the card.')
   );
+}
+
+/** A check's summary cut to its first sentence, for places that quote it. */
+function firstSentence(text) {
+  const s = String(text || '').trim();
+  const m = s.match(/^.*?[.!?](?=\s|$)/);
+  return m ? m[0] : s;
 }
 
 function renderReport(report) {
@@ -5800,7 +6418,9 @@ function candidateButton(entry, onPick, showSure = true) {
     // Below a tenth of a percent, "0%" beside a card that is nonetheless on the
     // list reads as a contradiction; the honest rendering is "under 1".
     const pct = Math.min(MATCH_MAX_SHOWN, entry.probability) * 100;
-    sc.firstChild.textContent = pct < 1 ? '<1%' : Math.round(pct) + '%';
+    // Rounded DOWN: 89.7% shown as "90%" sat beside a summary calling the
+    // printing unsettled and a panel saying it was below the 90% bar.
+    sc.firstChild.textContent = pct < 1 ? '<1%' : Math.floor(pct) + '%';
     sc.lastChild.textContent = 'sure';
     btn.appendChild(sc);
   } else if (entry.score != null && showSure) {
@@ -5818,16 +6438,95 @@ function candidateButton(entry, onPick, showSure = true) {
 
 let SELECT_TOKEN = 0;
 
+/** The closest printing's prices and chart, shown without selecting it, when
+ *  the card is named but its printing is not settled (see renderSingle). */
+function previewPrinting(card) {
+  renderPrices(card);
+  renderCentering(card);
+  if (!$('sec-price').hidden) {
+    $('price-as-card').textContent = 'Not settled: these are the prices of the closest match, ' +
+      card.name + (card.setName ? ' — ' + card.setName : '') +
+      (card.number ? ' #' + card.number + (card.printedTotal ? '/' + card.printedTotal : '') : '') +
+      '. Other printings of ' + card.name + ' look the same to the camera and are priced ' +
+      'differently — tap the one you hold in the list and its prices replace these.';
+  }
+  renderHistory(card);
+}
+
+/**
+ * The checks that are about a particular card, made again for the card the
+ * reader picked.
+ *
+ * The official-image comparison and the visual inspection were made against
+ * the top match and kept for the life of the result, so correcting the
+ * identification re-priced the card while the authenticity half went on
+ * describing the old one — "agrees with the official image of Blastoise"
+ * under a price for Charizard, and "Nothing looks wrong" on the strength of it.
+ *
+ * The comparison is free and is simply redone. The inspection costs money, so
+ * it is redone only when it was told a DIFFERENT card's name (an inspection
+ * told no name judged the card on its own terms and still stands), and only
+ * once the reader has stopped tapping, so browsing the list spends nothing.
+ */
+const PICK_SETTLE_MS = 1200;
+let PICK_TIMER = null;
+async function followPick(result, card) {
+  if (!result.readings || !card) return;
+  const vision = result.report.signals.find((s) => s.id === 'vision');
+  const visionStale = !!vision && !!vision.askedAbout && vision.askedAbout !== card.id;
+  clearTimeout(PICK_TIMER);
+  if (visionStale && visionKey()) {
+    // Anything still in flight is about the old card: retire it now, so it
+    // cannot land on top of the pick while the pick settles.
+    result.visionRun = (result.visionRun || 0) + 1;
+    replaceSignal(result, visionPending());
+    PICK_TIMER = setTimeout(() => {
+      if (LAST_RESULT === result && chosenCard(result) === card) runVisionFor(result, card);
+    }, PICK_SETTLE_MS);
+  }
+
+  if (result.referenceCard && result.referenceCard.id === card.id) return;
+  result.referenceCard = card;
+  let ref;
+  try {
+    // The reader's pick IS the identification, so it is compared as a sure
+    // one; whether the photo lines up with that card's image is still measured.
+    ref = await referenceSignal(result.readings, { card, score: 1 }, { subject: result.subject });
+  } catch { return; }
+  if (LAST_RESULT !== result || chosenCard(result) !== card) return;
+  // The comparison settles which way up the card is against the card itself;
+  // if the picked card's image says the other way, show it that way.
+  const flipped = ref.orientationFlipped === true;
+  if (flipped !== !!result.referenceFlipped) {
+    result.referenceFlipped = flipped;
+    result.rectified = flipped ? result.readings.alternate : result.readings.image;
+    result.halfTurned = !result.halfTurned;
+    drawRectified($('rectified'), result.rectified);
+  }
+  replaceSignal(result, ref);
+}
+
+/** The card the reader has picked (or that was picked for them when the match
+ *  settled), for the result it was picked on. Everything redrawn after the
+ *  fact — a check landing late, a surface capture — redraws for THIS card, not
+ *  for a top match the reader has already corrected. */
+const CHOSEN = { result: null, card: null };
+function chosenCard(result) {
+  return CHOSEN.result === result ? CHOSEN.card : null;
+}
+
 async function selectCard(card, btn, opts) {
   // Only the latest selection may draw. A slow history fetch for an earlier
   // tap used to land after a later one — appending the first card's chart
   // under the second's and rewriting the summary for a card no longer chosen.
   const token = ++SELECT_TOKEN;
   const result = LAST_RESULT;
+  if (result) { CHOSEN.result = result; CHOSEN.card = card; }
   document.querySelectorAll('.cand[aria-pressed=true]').forEach((b) => b.setAttribute('aria-pressed', 'false'));
   if (btn) btn.setAttribute('aria-pressed', 'true');
   renderPrices(card);
   renderCentering(card);
+  if (result) followPick(result, card);
   // The summary said "tap the card below" — once that has happened it should
   // be answering the question, not still asking it. Drawn twice on purpose:
   // once now, so the panel updates the instant the card is tapped, and again
@@ -6881,9 +7580,10 @@ const CONFIDENT_MARGIN = 0.030;
 /**
  * The bar at which this page is willing to assert a printing.
  *
- * The same 90% quoted to the reader, and for the same reason: measured over
- * 336 readings of known cards, a stated confidence at or above this is right
- * about 97 times in 100. Using the displayed number as the threshold is not a
+ * The same 90% quoted to the reader, and for the same reason: over the
+ * readings in MATCH_CALIBRATION, a stated confidence at or above this was right
+ * MATCH_CALIBRATION.rightAt90 times of MATCH_CALIBRATION.shownAt90. Using the
+ * displayed number as the threshold is not a
  * convenience — it is what stops the panel saying "98% sure" while the summary
  * says the printing is unsettled, which is a contradiction the reader has no
  * way to resolve.
@@ -6913,7 +7613,17 @@ function confidentPick(candidates) {
  */
 function namePick(candidates) {
   const top = candidates && candidates[0];
-  return !!top && top.score >= CONFIDENT_MATCH;
+  if (!top || top.score < CONFIDENT_MATCH) return false;
+  // And the CARD, not just the top printing, has to be clearly ahead. Under a
+  // lamp across the card a different card clears the score bar — a Jungle
+  // Clefable was named Kangaskhan, a Dark Dragonite Meowth — but always by a
+  // lead of a few thousandths, and at MATCH_TEMPERATURE such a name holds well
+  // under 90% of the mass. Glare itself was tried as the gate and is the wrong
+  // one: the measurement (pixels near white) misses a lamp that washes a card
+  // out without clipping it, and fires on a clean card with a lot of white —
+  // it stopped a plain Base Set Pikachu being named while catching none of the
+  // wrong names the name's own share already catches.
+  return top.nameProbability == null || top.nameProbability >= CONFIDENT_PROBABILITY;
 }
 
 /**
@@ -7011,14 +7721,14 @@ async function analyzePhoto(file, onStep, opts) {
       try { det = detectCard(source, { roi: region.roi, expect: region.expect }); } catch { det = null; }
       const fits = det && det.method === 'contour' &&
         Math.abs(det.measuredAspect - CARD_ASPECT) / CARD_ASPECT <= GROSS_DEVIATION;
-      const first = await analyzeSource(source, onStep, fits ? { ...options, corners: det.corners } : { ...options, ...region });
+      const first = await analyzeSource(source, onStep, fits ? { ...options, corners: det.corners, measured: det } : { ...options, ...region });
       const better = rescueFrame(source, first);
-      return better ? analyzeSource(source, onStep, { ...options, corners: better.corners }) : first;
+      return better ? analyzeSource(source, onStep, { ...options, corners: better.corners, measured: better.measured, framedBy: better.framedBy }) : first;
     }
   }
   const first = await analyzeSource(source, onStep, opts);
   const better = options.corners ? null : rescueFrame(source, first);
-  return better ? analyzeSource(source, onStep, { ...options, corners: better.corners }) : first;
+  return better ? analyzeSource(source, onStep, { ...options, corners: better.corners, measured: better.measured, framedBy: better.framedBy }) : first;
 }
 
 /**
@@ -7041,21 +7751,22 @@ function rescueFrame(source, result) {
   const quads = [];
   try {
     const blind = detectCard(source);
-    if (blind && blind.method === 'contour') quads.push(blind.corners);
+    if (blind && blind.method === 'contour') quads.push({ corners: blind.corners, measured: blind });
   } catch { /* nothing to offer */ }
   if (H > W && Math.abs(W / H - CARD_ASPECT) / CARD_ASPECT <= ASPECT_TOLERANCE.nominal) {
-    quads.push([{ x: 0, y: 0 }, { x: W - 1, y: 0 }, { x: W - 1, y: H - 1 }, { x: 0, y: H - 1 }]);
+    quads.push({ corners: [{ x: 0, y: 0 }, { x: W - 1, y: 0 }, { x: W - 1, y: H - 1 }, { x: 0, y: H - 1 }],
+      measured: null, framedBy: 'image' });
   }
   const was = result.sourceCorners || [];
   const diag = Math.hypot(W, H);
   let best = null;
   for (const q of quads) {
-    const moved = was.length === 4 ? q.reduce((m, c, i) => m + Math.hypot(c.x - was[i].x, c.y - was[i].y), 0) / 4 : diag;
+    const moved = was.length === 4 ? q.corners.reduce((m, c, i) => m + Math.hypot(c.x - was[i].x, c.y - was[i].y), 0) / 4 : diag;
     if (moved < diag * 0.02) continue;   // the frame already tried
     let id;
-    try { id = identify(rectifyCard(source, q, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), 3); } catch { continue; }
+    try { id = identify(rectifyCard(source, q.corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), 3); } catch { continue; }
     const score = id.candidates[0] ? id.candidates[0].score : 0;
-    if (score >= CONFIDENT_MATCH && score > top.score && (!best || score > best.score)) best = { corners: q, score };
+    if (score >= CONFIDENT_MATCH && score > top.score && (!best || score > best.score)) best = { ...q, score };
   }
   return best;
 }
@@ -7075,16 +7786,28 @@ async function analyzeSource(source, onStep, opts) {
                Math.hypot(c[2].x - c[3].x, c[2].y - c[3].y)) / 2;
     const h = (Math.hypot(c[3].x - c[0].x, c[3].y - c[0].y) +
                Math.hypot(c[2].x - c[1].x, c[2].y - c[1].y)) / 2;
+    // Where the corners came from decides what may be measured on them. A
+    // frame the user positioned says where they BELIEVE the card is, which is
+    // exactly what identification needs and exactly what a proportions
+    // measurement must not be built on ('guide'). Corners that came from a
+    // detection carry that detection's own method and confidence — they were
+    // stamped "contour, 0.8" whatever they were, including an outline the
+    // auto-framer had just declined to trust ('suggested' when it opened the
+    // aligner for it) and the bare edges of the image ('frame').
+    //
+    // Only the proportions check reads that provenance. Everything else —
+    // which side of a sleeve the outline is on, the wear and centering
+    // measurements — goes on treating an unmoved outline as the card's, as it
+    // did; the outline is still the best estimate of where the card is.
+    const measured = options.measured || null;
     detection = {
       corners: c,
-      // A frame the user positioned says where they BELIEVE the card is, which
-      // is exactly what identification needs and exactly what a proportions
-      // measurement must not be built on. Marking it 'guide' is what makes the
-      // geometry signal abstain rather than measure the user's own rectangle
-      // and report it as the card's cut.
       method: options.userPlaced ? 'guide' : 'contour',
-      confidence: options.userPlaced ? 0.5 : 0.8,
+      confidence: options.userPlaced ? 0.5 : measured ? measured.confidence : 0.8,
       measuredAspect: h > 0 ? w / h : 0,
+      provenance: options.userPlaced ? 'guide'
+        : measured ? 'detected'
+          : options.framedBy === 'image' ? 'frame' : 'suggested',
     };
   } else {
     // A live capture says where it was aiming. Detecting without that is what
@@ -7130,7 +7853,9 @@ async function analyzeSource(source, onStep, opts) {
 
   const { subject, inner, rigid } = classifySubject(source, detection);
   const slab = rigid;
-  const sleeved = subject !== 'card';
+  // Seen, not merely unestablished: a hand-placed frame is 'unknown', and it
+  // was being reported as "The card is in a sleeve or toploader".
+  const sleeved = subject === 'holder';
 
   // Inside a holder the outline found is the holder, and everything downstream
   // wants the CARD — a perceptual hash of a slab resembles other slabs far
@@ -7173,13 +7898,13 @@ async function analyzeSource(source, onStep, opts) {
     geometrySignal({
       measuredAspect: detection.measuredAspect,
       detectionConfidence: detection.confidence,
-      method: detection.method,
+      method: detection.provenance && detection.provenance !== 'detected' ? detection.provenance : detection.method,
       subject,
     }),
     // Through plastic the print signal is reading a holder's surface as much
     // as a card's, and it is the one check that can actively SUPPORT a card —
     // so it must not hand out that support on evidence it did not really see.
-    subject !== 'card'
+    subject === 'holder' || rigid
       ? abstain('print', 'Print pattern', PRINT_WEIGHT, 'not_applicable',
           'The card is inside a holder or sleeve. Plastic scatters the fine detail this check ' +
           'reads, so nothing is concluded from it either way.')
@@ -7205,14 +7930,21 @@ async function analyzeSource(source, onStep, opts) {
   // is the reading identification settled on, and comparing an upside-down
   // card against an upright reference would disagree everywhere for a reason
   // that has nothing to do with the card.
-  const [referenceCheck, visionCheck] = await Promise.all([
-    options.skipReference
-      ? Promise.resolve(referenceUnavailable())
-      : referenceSignal(id, id.candidates[0], { subject }),
-    options.skipVision
-      ? Promise.resolve(visionUnavailable())
-      : visionSignal(rectified, id.candidates[0] ? id.candidates[0].card : null),
-  ]);
+  const referenceCheck = options.skipReference
+    ? referenceUnavailable()
+    : await referenceSignal(id, id.candidates[0], { subject });
+  // The visual inspection is NOT awaited here, and does not start here.
+  //
+  // It used to run beside the comparison, and the whole report — card, price
+  // and all — waited on it: a provider that took 45 seconds held the report for
+  // 47, and one that never answered hung the scan. It also had to start before
+  // anything knew which way up the card was or whether its identity was
+  // settled, so it was sent the half-turned image and told an unconfirmed name
+  // as fact. Now the report goes on screen first and the inspection is started
+  // from there (runVisionFor), with the upright card and a name only when the
+  // name is confirmed, and folded in when it answers.
+  const visionWanted = !options.skipVision && !!visionKey();
+  const visionCheck = visionWanted ? visionPending() : visionUnavailable();
   // The surface check is listed from the first scan rather than appearing
   // later, so the panel can say what it is and what it needs. It runs on its
   // own short capture — a single photograph cannot carry it, because the whole
@@ -7263,6 +7995,7 @@ async function analyzeSource(source, onStep, opts) {
     rectifiedRaw: rectified,
     centeringContext: {
       subject,
+      rigid,
       userPlaced: !!options.userPlaced,
       tooBlurry: quality.tooBlurry,
       // Whitening needs this and centering does not: a specular highlight is
@@ -7272,6 +8005,14 @@ async function analyzeSource(source, onStep, opts) {
     },
     rectified: uprightImage,
     halfTurned,
+    // Both readings, kept so the official-image comparison can be run again
+    // against a card the reader picks instead of the top match.
+    readings: { image: id.image, alternate: id.alternate },
+    referenceFlipped: flipped,
+    // The card the comparison was made against, and whether the visual
+    // inspection is still to be started once this is on screen.
+    referenceCard: id.candidates[0] ? id.candidates[0].card : null,
+    visionWanted,
     candidates: id.candidates,
     matchBaseline: id.baseline, matchFloor: id.floor, matchField: id.field,
     matchOther: id.other,
@@ -7494,10 +8235,14 @@ function renderQuality(result) {
       note: 'under ' + (QUALITY_THRESHOLDS.glareFraction * 100) + '%',
     },
     {
+      // Against what it actually gates. It was judged against the print
+      // check's 5000, which no whole-card photo from any device reaches, so
+      // every scan — the cleanest included — was told its card width "fell
+      // short".
       k: 'Card width',
       v: String(Math.round(result.cardWidthPx)) + 'px',
-      ok: result.cardWidthPx >= RESOLUTION_TIERS.print,
-      note: RESOLUTION_TIERS.print + '+ for print check',
+      ok: result.cardWidthPx >= RESOLUTION_TIERS.compare,
+      note: RESOLUTION_TIERS.compare + '+ to compare with the official image',
     },
   ];
 
@@ -7535,19 +8280,11 @@ function renderQuality(result) {
   const advice = $('quality-advice');
   advice.innerHTML = '';
   const tips = q.warnings.slice();
-  if (result.cardWidthPx < RESOLUTION_TIERS.print) {
-    // Says what is true rather than what used to be true. Every photo is
-    // worked on at 4032 pixels along its long edge, so a card filling the
-    // frame reaches about 2,870 across whatever the camera does — the old
-    // advice to "take another photo closer in" could never succeed, and the
-    // print check's own text was corrected while this one was left saying it.
+  if (result.cardWidthPx < RESOLUTION_TIERS.compare) {
     tips.push(
-      'The card covered about ' + Math.round(result.cardWidthPx) + ' pixels across its short ' +
-      'edge, and reading the print screen needs about ' + RESOLUTION_TIERS.print + '. Moving ' +
-      'closer will not get there: photos are worked on at 4032 pixels along the long edge, so ' +
-      'a card filling the frame reaches about 2,870 however many megapixels the camera has. ' +
-      'That check needs a close-up of PART of a card, which this build does not take yet — ' +
-      'nothing is concluded from its absence.'
+      'The card covered about ' + Math.round(result.cardWidthPx) + ' pixels across, short of the ' +
+      RESOLUTION_TIERS.compare + ' the comparison with the official image works best at. Bring the ' +
+      'card closer, until it fills most of the frame — but no closer than a hand\'s width.'
     );
   }
   if (result.halfTurned) {
@@ -7808,21 +8545,62 @@ function renderSummary(result, chosen) {
   // The one place this page must not overclaim. Nothing here can prove a card
   // genuine: the checks that catch a good counterfeit need magnification and
   // lighting this app does not have, which is stated rather than implied.
+  // Built from the checks themselves, not from the verdict word alone. It used
+  // to branch on two things — how many checks ran, and whether the verdict was
+  // "red flags" — so a check that ran and scored 20 sat under "Nothing looks
+  // wrong. Everything we could measure is consistent with a genuine card".
   const ran = report.ranCount;
-  const settled = report.scoreIsMeaningful;
-  $('sum-real').innerHTML =
-    ran === 0
-      ? 'We could not check anything about this photo, so nothing is known ' +
-        'either way about whether the card is genuine.'
-      : report.verdict === 'red_flags'
-        ? 'Something about this card does not match what we expect. Read the ' +
-          'checks below before buying or selling it.'
-        : (settled ? 'Nothing looks wrong. ' : 'Too little could be measured to settle it. ') +
-          'Everything we <i>could</i> measure — ' + ran +
-          (ran === 1 ? ' check' : ' checks') + ' of ' + report.totalCount +
-          ' — is consistent with a genuine card. That is not the same as proving ' +
-          'it genuine: the things that give away a good fake need magnification ' +
-          'and lighting this app does not have, so we never claim a card is real.';
+  const sigOf = (id) => (report.signals || []).find((s) => s.id === id);
+  const ranSigs = (report.signals || []).filter((s) => s.status === 'ok' && s.score !== null);
+  const worst = ranSigs.slice().sort((a, b) => a.score - b.score)[0];
+  const visionSig = sigOf('vision') || {};
+  const visionRan = visionSig.status === 'ok' && visionSig.score !== null;
+  const referenceSig = sigOf('reference') || {};
+  const checksOf = (n) => n + (n === 1 ? ' check' : ' checks') + ' of ' + report.totalCount;
+  const notProof = ' That is not proof: nothing here can tell a careful fake from the real card, ' +
+    'so we never claim a card is genuine.';
+  // What the official-image comparison noticed and would not vouch for. These
+  // are not accusations — a lamp can do either — but they are the two things a
+  // crude copy gets wrong, and they are said where the reader is looking.
+  const refFlag = referenceSig.colourOff
+    ? ' <b>Its colours are off:</b> they differ from the official image\'s more than the lighting ' +
+      'explains. A recoloured or washed-out copy reads this way — so can a strongly coloured lamp, ' +
+      'so look at it in daylight.'
+    : referenceSig.bandOff
+      ? ' <b>Part of it does not match:</b> ' + escapeHtml(referenceSig.bandOff) + ' disagrees with ' +
+        'the official image while the rest of the card agrees. Another card\'s artwork or text pasted ' +
+        'in reads this way — so can a finger or glare over that part.'
+      : '';
+  // A check that FOUND something leads; otherwise what the comparison noticed
+  // leads, because on a crude copy it is the one thing worth reading first.
+  const lead = (body) => (refFlag ? refFlag.trim() + ' ' + body : body);
+  let real;
+  if (ran === 0) {
+    real = lead('We could not check anything about this photo, so nothing is known either way ' +
+      'about whether the card is genuine.');
+  } else if (worst && worst.score < SCORE_THRESHOLDS.concerning) {
+    real = '<b>' + escapeHtml(worst.label) + ' found a problem</b> (' + worst.score + '/100): ' +
+      escapeHtml(firstSentence(worst.summary)) + ' Read the checks below before buying or selling it' +
+      (worst.id === 'vision' && worst.identityConfirmed === false
+        ? ' — and note the card itself was not confidently identified, which that check cannot allow for'
+        : '') + '.' + refFlag;
+  } else if (worst && worst.score < SCORE_THRESHOLDS.consistent) {
+    real = lead('Not settled. ' + escapeHtml(worst.label) + ' scored ' + worst.score + '/100 — ' +
+      escapeHtml(firstSentence(worst.summary)));
+  } else if (report.verdict === 'consistent_with_genuine') {
+    real = lead('Nothing looks wrong. Every check that ran — ' + checksOf(ran) + ', including the ' +
+      'detailed visual comparison — is consistent with a genuine card.' + notProof);
+  } else if (report.verdict === 'no_contradiction') {
+    real = lead('Nothing measured contradicts a genuine card, but what ran — ' +
+      ranSigs.map((s) => s.label.toLowerCase()).join(', ') + ' — only catches a different card or ' +
+      'a crude copy. The fine print a careful fake gets wrong was not read' +
+      (visionRan ? '' : ': the detailed visual comparison ' + escapeHtml(visionSig.whyShort || 'did not run')) +
+      '.');
+  } else {
+    real = lead('Too little could be measured to settle it: ' + checksOf(ran) + ' ran, and ' +
+      (ran === 1 ? 'it is' : 'they are') + ' consistent with a genuine card so far.' + notProof);
+  }
+  $('sum-real').innerHTML = real;
 
   /* --- what to do next --- */
   //
@@ -7830,6 +8608,7 @@ function renderSummary(result, chosen) {
   // reads as advice rather than a menu.
   const sig = (id) => (report.signals || []).find((s) => s.id === id);
   const visionOff = (sig('vision') || {}).needsKey && (sig('vision') || {}).status !== 'ok';
+  const visionFailed = (sig('vision') || {}).providerError ? sig('vision') : null;
   const surfaceUncaptured = (sig('surface') || {}).whyShort === 'has not been given its own capture yet';
   const softPhoto = result.quality && result.quality.tooBlurry;
   const dear = value && value.amount >= 50;
@@ -7851,7 +8630,14 @@ function renderSummary(result, chosen) {
           ? 'Next: at around ' + money(value.amount, value.currency) + ' this is worth an expert ' +
             'opinion before you buy or sell. Nothing on this page replaces professional ' +
             'authentication, and this is exactly the value counterfeiters aim at.' +
-            (visionOff ? ' The detailed inspection below is free and worth switching on first.' : '')
+            (visionFailed
+              ? ' The detailed inspection ' + visionFailed.whyShort +
+                (visionFailed.keyRejected ? ' — replace the key in its panel below.' : ' — scan again to retry it.')
+              : visionOff ? ' The detailed inspection below is free and worth switching on first.' : '')
+          : visionFailed
+            ? (visionFailed.keyRejected
+              ? 'Next: the detailed inspection could not run because its key was rejected — replace it in the detailed visual comparison panel below.'
+              : 'Next: the detailed inspection ' + visionFailed.whyShort + '. Scan the card again to retry it; nothing about the card is concluded from that.')
           : visionOff
             ? 'Next: switch on the detailed inspection further down. It reads the fine print a measurement cannot, it runs in this page, and a free Google AI Studio key costs nothing.'
             : surfaceUncaptured
@@ -7866,6 +8652,14 @@ function escapeHtml(s) {
 
 function renderSingle(result) {
   LAST_RESULT = result;
+  CHOSEN.result = null;
+  CHOSEN.card = null;
+  // Anything still loading for the previous report — a tapped card's sales
+  // history — must not draw into this one. Measured: a slow history for a card
+  // tapped in the last scan landed under the next scan's "could not settle
+  // which card this is", chart and all.
+  ++SELECT_TOKEN;
+  ++HISTORY_TOKEN;
 
   // A new card means the surface measurement from the previous one no longer
   // applies. The panel reads its state from the report, so this just refreshes.
@@ -7988,7 +8782,7 @@ function renderSingle(result) {
       scale.textContent = 'Ranked by resemblance only. Nothing in this build scores close to your ' +
         'photo, so your card may not be in it — and then none of these is it, however alike it looks.';
     } else if (n && top && top.probability != null) {
-      const sure = Math.round(Math.min(MATCH_MAX_SHOWN, top.probability) * 100);
+      const sure = Math.floor(Math.min(MATCH_MAX_SHOWN, top.probability) * 100);
       const bits = ['These add up to 100%. Every one of the ' + n.toLocaleString() +
         ' cards in this build was scored against your photo, and the percentage beside each ' +
         'name is its share of the total — so ' + sure + '% beside ' + top.card.name +
@@ -7999,9 +8793,14 @@ function renderSingle(result) {
       }
       // Calibration is a property of the number and belongs beside it. Stated
       // as measured, including the part that is not flattering.
-      bits.push('Checked against 336 readings of known cards: when this says 90% or more it is ' +
-        'right about 97 times in 100, and it never prints more than 99% because it is never ' +
-        'certain.');
+      bits.push('Checked against ' + MATCH_CALIBRATION.readings + ' readings of ' + MATCH_CALIBRATION.cards +
+        ' known cards photographed badly on purpose: ' +
+        (MATCH_CALIBRATION.rightAt90 === MATCH_CALIBRATION.shownAt90
+          ? 'every one of the ' + MATCH_CALIBRATION.shownAt90 + ' times it said 90% or more, it was right'
+          : 'of the ' + MATCH_CALIBRATION.shownAt90 + ' times it said 90% or more, it was right ' +
+            MATCH_CALIBRATION.rightAt90) +
+        ' — and it never prints more than 99%, because a sample is not a guarantee. Two printings ' +
+        'of the same artwork are the hard case, and it says so rather than picking one.');
       if (top.probability < 0.9) {
         bits.push('This one is below that bar, so treat the list as a shortlist rather than an ' +
           'answer — the set and number under each name are what tell them apart.');
@@ -8028,7 +8827,9 @@ function renderSingle(result) {
   // chart was the one thing never on screen. The guard that mattered — a card
   // absent from the build being priced as its nearest stranger — is the score
   // gate, which separates those reads cleanly (see showSure above).
-  const settled = !!top && top.score >= CONFIDENT_MATCH && !tooAlike && !result.foreign;
+  // And the name clear of every other card's (see namePick).
+  const settled = !!top && top.score >= CONFIDENT_MATCH && !tooAlike && !result.foreign &&
+    (top.nameProbability == null || top.nameProbability >= CONFIDENT_PROBABILITY);
 
   // Unsettled, and the candidate list is the next thing to do rather than
   // machinery, so it moves out of the fold to sit right under the summary.
@@ -8042,7 +8843,24 @@ function renderSingle(result) {
   }
 
   renderVariantNotes(result);
+  // The card is known and only its PRINTING is not — two printings of the same
+  // artwork, which the camera cannot reliably tell apart. The reader asked for
+  // the price chart, so it is shown — for the closest printing, said to be
+  // exactly that and not selected — and one tap on the right printing replaces
+  // it. Pricing it as settled is what put a Fossil Omanyte's price on a
+  // Legendary Collection one with no tap.
+  const nameSettled = !!top && top.score >= CONFIDENT_MATCH && !result.foreign &&
+    (top.nameProbability == null || top.nameProbability >= CONFIDENT_PROBABILITY);
   if (settled) selectCard(top.card, list.firstElementChild, { auto: true });
+  else if (nameSettled) previewPrinting(top.card);
+
+  // The report is on screen; only now is the visual inspection started — with
+  // the card the right way up and a name only if the name is confirmed — and
+  // it is folded in when it answers.
+  if (result.visionWanted && !result.visionStarted) {
+    result.visionStarted = true;
+    runVisionFor(result, chosenCard(result));
+  }
 }
 
 /**
@@ -8318,8 +9136,12 @@ function renderBulk(rows) {
     nm.textContent = r.card ? r.card.name : 'Not identified';
     const mt = document.createElement('div');
     mt.className = 'mt';
+    // The number as the candidate list quotes it: a card that prints no
+    // total is "1", not "1/0", and one that prints no number gets none.
+    const number = r.card && r.card.number
+      ? r.card.number + (r.card.printedTotal ? '/' + r.card.printedTotal : '') : '';
     mt.textContent = r.card
-      ? r.card.setName + ' · ' + r.card.number + '/' + r.card.printedTotal +
+      ? r.card.setName + (number ? ' · ' + number : '') +
         (r.printingUnsure
           ? '  ·  printing uncertain' +
             (r.alternative && r.alternative.setName !== r.card.setName
@@ -10130,15 +10952,13 @@ async function startCamera() {
   $('cam-note').textContent =
     'Live feed ' + (settings.width || '?') + '×' + (settings.height || '?') + '. Filling the frame ' +
     'puts about ' + cardPx + ' pixels across the card' +
-    (cardPx >= RESOLUTION_TIERS.print
-      ? ', enough for every check including the print pattern.'
-      : CAM.zoomRange
-        ? ', short of the ' + RESOLUTION_TIERS.print + ' the print-pattern check needs — so the ' +
-          'camera zooms in on its own to close that gap once it can see the card. If it cannot ' +
-          'reach it, the photo button shoots at full sensor resolution.'
-        : ', short of the ' + RESOLUTION_TIERS.print + ' the print-pattern check needs. For that ' +
-          'one check, use the photo button instead — your camera app shoots at full sensor ' +
-          'resolution.');
+    (cardPx >= RESOLUTION_TIERS.compare
+      ? ', enough for every check that reads the whole card.'
+      : ', enough to identify it' + (CAM.zoomRange ? '; the camera zooms in on its own once it can see the card.' : '.')) +
+    // Said plainly, because the old note promised that zooming or the photo
+    // button would reach the print check, and neither can: every photo is
+    // worked on at 4032 pixels along its long edge.
+    ' The print-pattern check needs a close-up of part of a card, which no whole-card photo reaches.';
 
   CAM.running = true;
   CAM.firing = false;
@@ -10316,11 +11136,10 @@ function updateAlignNote() {
       : 'Drag the four corners onto the corners of the card.'
   );
   parts.push('Frame is ' + Math.round(w) + ' pixels across' +
-    (w >= RESOLUTION_TIERS.print
-      ? ' — enough for every check including the print pattern.'
+    (w >= RESOLUTION_TIERS.compare
+      ? ', enough for every check that reads the whole card.'
       : w >= RESOLUTION_TIERS.identify
-        ? ', which is enough to identify and price it but short of the ' + RESOLUTION_TIERS.print +
-          ' the print-pattern check needs.'
+        ? ', which is enough to identify and price it; closer in, it can be compared with the official image too.'
         : ' — too few to work with. Take the photo closer in.'));
   if (off > 0.12) {
     parts.push('The frame is well off a card\'s proportions right now; check the corners are on the card and not on something behind it.');
@@ -10389,6 +11208,7 @@ async function openAligner(file) {
 
   const usable = !!detection && detection.method === 'contour' && detection.confidence >= 0.45;
   ALIGN.detected = usable ? detection.corners.map((c) => ({ x: c.x, y: c.y })) : null;
+  ALIGN.detection = usable ? detection : null;
 
   // If the card's edges were found cleanly, do not make the user confirm them.
   // Dragging corners is a repair tool, not a step — asking for it on every
@@ -10450,13 +11270,19 @@ async function analyseAligned() {
   await yieldToPaint();
 
   try {
-    let result = await analyzeSource(source, renderSteps, { corners, userPlaced });
+    // Measured only when the auto-framer trusted the outline enough to go
+    // ahead without asking; an outline the aligner was opened to have checked
+    // is analysed as a suggestion, and proportions are not scored on it.
+    const measured = ALIGN.autoFramed && !userPlaced ? ALIGN.detection : null;
+    let result = await analyzeSource(source, renderSteps, { corners, userPlaced, measured });
     if (ALIGN.autoFramed && !userPlaced) {
       const better = rescueFrame(source, result);
       if (better) {
         ALIGN.corners = better.corners.map((c) => ({ x: c.x, y: c.y }));
         ALIGN.detected = better.corners.map((c) => ({ x: c.x, y: c.y }));
-        result = await analyzeSource(source, renderSteps, { corners: better.corners, userPlaced: false });
+        ALIGN.detection = better.measured;
+        result = await analyzeSource(source, renderSteps, { corners: better.corners, userPlaced: false,
+          measured: better.measured, framedBy: better.framedBy });
       }
     }
     renderSingle(result);
@@ -10827,6 +11653,17 @@ const SURFACE_TIMEOUT_MS = 30000;
 const SURFACE_NO_FRAME_MS = 4000;
 const SURFACE_SCOUT_MAX = 900;
 
+/**
+ * How alike a tilted frame and the scanned card must be to count as the same
+ * card (sameCardScore). Measured on eight cards: a correctly framed photo of
+ * the same card under glare, blur, an 18° tilt or held upside down scored
+ * 0.944 to 0.999; the most alike DIFFERENT cards — two Base Set holos, which
+ * share every part of the frame — 0.84, and the median different pair 0.60.
+ */
+const SURFACE_SAME_CARD = 0.88;
+/** Frames of another card in a row before the capture stops and says so. */
+const SURFACE_STRANGER_LIMIT = 6;
+
 function setSurfaceHint(text) { $('surface-hint').textContent = text; }
 
 function stopSurfaceCapture() {
@@ -10854,14 +11691,15 @@ function stopSurfaceCapture() {
 
 function finishSurfaceCapture() {
   const frames = SURF.frames.slice();
+  const target = SURF.result;
   stopSurfaceCapture();
 
   const signal = surfaceSignal(frames);
-  if (LAST_RESULT && LAST_RESULT.report) {
-    const signals = LAST_RESULT.report.signals.map((s) => (s.id === 'surface' ? signal : s));
-    LAST_RESULT.report = buildReport(signals, LAST_RESULT.contextLimitations || []);
-    renderReport(LAST_RESULT.report);
-  }
+  // Into the report of the card it was measured against, and only that one —
+  // and through replaceSignal, so the summary at the top is redrawn too. It
+  // used to update the panel and leave the summary describing the report as
+  // it stood before the capture.
+  if (target && target.report && target === LAST_RESULT) replaceSignal(target, signal);
   renderSurfaceState(signal);
 }
 
@@ -10927,6 +11765,27 @@ function surfaceTick() {
     }
   }
 
+  // And it has to be the card that was scanned — every frame, not just the
+  // first, so a card swapped in part-way is caught too. Nothing compared them
+  // before, and another card's relief went into this card's report.
+  if (SURF.scannedRef) {
+    const same = sameCardScore(SURF.scannedRef, rectifyCard(src, detection.corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT));
+    if (same < SURFACE_SAME_CARD) {
+      SURF.strangers++;
+      setSurfaceHint('That is not the card you scanned');
+      if (SURF.strangers >= SURFACE_STRANGER_LIMIT) {
+        const name = SURF.scannedName;
+        stopSurfaceCapture();
+        $('surface-state').textContent =
+          'The card in front of the camera is not the one you scanned' + (name ? ' (' + name + ')' : '') +
+          ', so nothing was measured — a surface reading has to come from the same card as the rest ' +
+          'of this report. Hold that card and try again.';
+      }
+      return;
+    }
+    SURF.strangers = 0;
+  }
+
   SURF.frames.push(luma);
   setSurfaceHint(SURF.frames.length + ' of ' + SURFACE_FRAMES + ' captured');
   if (SURF.frames.length >= SURFACE_FRAMES) finishSurfaceCapture();
@@ -10949,6 +11808,16 @@ async function startSurfaceCapture() {
   SURF.frames = [];
   SURF.started = Date.now();
   SURF.sawFrame = false;
+  // What the frames are checked against: the scanned card, upright, at the
+  // matcher's own descriptor. Settled once here, not per frame.
+  SURF.result = LAST_RESULT;
+  SURF.scannedRef = LAST_RESULT && LAST_RESULT.rectified ? rankDescriptors(LAST_RESULT.rectified, 0.022) : null;
+  SURF.scannedName = (() => {
+    const c = LAST_RESULT && (chosenCard(LAST_RESULT) ||
+      (namePick(LAST_RESULT.candidates) ? LAST_RESULT.candidates[0].card : null));
+    return c ? c.name : '';
+  })();
+  SURF.strangers = 0;
   if (!SURF.canvas) {
     SURF.canvas = document.createElement('canvas');
     SURF.ctx = SURF.canvas.getContext('2d', { willReadFrequently: true });
@@ -10997,21 +11866,44 @@ $('btn-surface-cancel').addEventListener('click', () => {
 
 /* --- the visual-comparison key ---------------------------------------- */
 
+/** Set by the Enable handler while it is working, so a redraw from a check
+ *  landing meanwhile does not wipe the "Checking…" line. */
+let VISION_STATE_NOTE = '';
+
 function renderVisionState() {
   const key = visionKey();
   const provider = key ? visionProvider(key) : null;
   const has = !!key;
   const model = visionStoredModel();
-  $('vision-state').textContent = !has
-    ? 'Not enabled. The other three checks still run — this is the one that reads the fine print.'
+  // What the check did on the card on screen, said here, because "It runs on
+  // the next scan" printed under a check that had just run on this one.
+  const current = LAST_RESULT && LAST_RESULT.report
+    ? LAST_RESULT.report.signals.find((s) => s.id === 'vision') : null;
+  const onThis = !current || !has ? ''
+    : current.pending ? ' Checking the card above now…'
+      : current.status === 'ok' ? ' It has checked the card above, and checks each new scan'
+        : current.providerError ? ' On the card above it ' + current.whyShort + '.'
+          : '';
+  const where = keyOnSharedHost()
+    ? ' This address serves other people’s projects too, so the key is kept for this tab only ' +
+      'and is forgotten when the tab closes — saved here for longer, their pages could read it. ' +
+      'Served from an address of its own (GitHub Pages, for one), the page can remember it.'
+    : '';
+  const moved = KEY_MOVED_FROM_SHARED
+    ? ' A key saved here earlier was kept where other projects’ pages on this address could ' +
+      'read it; it has been moved to this tab and the shared copy deleted. If it is a paid key, ' +
+      'replacing it at your provider is the safe course.'
+    : '';
+  const cost = (p) => (onThis && onThis.startsWith(' It has') ? ', at ' + p.cost + '.' : ' It runs on each scan, at ' + p.cost + '.');
+  $('vision-state').textContent = VISION_STATE_NOTE || (!has
+    ? 'Not enabled. The other checks still run — this is the one that reads the fine print.' + where
     : !provider
       ? 'That is not something this page recognises. Remove it and paste a provider key or the ' +
         'address of your own model server.'
       : provider.id === 'local'
-        ? 'Enabled' + (model ? ', using ' + model : '') + ' on your own server. It runs on the ' +
-          'next scan, at ' + provider.cost + '.'
-        : 'Enabled with your ' + provider.label + ' key' + (model ? ', using ' + model : '') +
-          '. It runs on the next scan, at ' + provider.cost + '.';
+        ? 'Enabled' + (model ? ', using ' + model : '') + ' on your own server.' + onThis + cost(provider) + moved
+        : 'Enabled with your ' + provider.label + ' key' + (model ? ', using ' + model : '') + '.' +
+          onThis + cost(provider) + where + moved);
   $('vision-key').value = '';
   $('vision-key').hidden = has;
   $('btn-vision-save').hidden = has;
@@ -11038,10 +11930,12 @@ $('btn-goto-vision').addEventListener('click', () => {
 
 $('btn-not-this').addEventListener('click', () => revealSection('sec-identify'));
 
-$('btn-vision-save').addEventListener('click', async () => {
-  const v = $('vision-key').value.trim();
-  if (!v) return;
+function sayVisionState(text) {
+  VISION_STATE_NOTE = text;
+  $('vision-state').textContent = text;
+}
 
+async function enableVisionKey(v) {
   // Check the key before accepting it, and say what went wrong if it fails.
   //
   // Storing an unusable key and letting the next scan discover that is the
@@ -11049,14 +11943,13 @@ $('btn-vision-save').addEventListener('click', async () => {
   // card, and reads as the scanner being broken rather than the key being
   // wrong. One request at this point answers three questions at once — is the
   // key real, does it belong to a provider this page speaks, and which model
-  // will it actually be asked for.
+  // will it actually be asked for. Anthropic keys were the exception, and any
+  // "sk-ant-" string was stored and announced as enabled.
   const provider = visionProvider(v);
   if (!provider) {
-    $('vision-state').textContent =
-      'That is not something this page recognises. It takes an Anthropic key (sk-ant-…), a ' +
+    return 'That is not something this page recognises. It takes an Anthropic key (sk-ant-…), a ' +
       'Google AI Studio key (AIza…, free), a Groq key (gsk_…), an OpenRouter key (sk-or-…), or ' +
       'the address of a model server you run yourself (http://…).';
-    return;
   }
 
   // The one failure nobody could diagnose from the outside.
@@ -11072,28 +11965,30 @@ $('btn-vision-save').addEventListener('click', async () => {
   if (provider.id === 'local' && location.protocol === 'https:' &&
       /^http:\/\//i.test(provider.endpoint) &&
       !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/)/i.test(provider.endpoint)) {
-    $('vision-state').textContent =
-      'This page is loaded over https, and a browser will not let it call a plain http address ' +
+    return 'This page is loaded over https, and a browser will not let it call a plain http address ' +
       'on another machine — the request is blocked before it is sent. Either open this page on ' +
       'the machine running the model and use http://localhost:11434, or give that server an ' +
       'https address (a Tailscale or Cloudflare tunnel does this) and paste that instead.';
-    return;
   }
-  $('vision-state').textContent = provider.id === 'local'
-    ? 'Checking that address…' : 'Checking the key with ' + provider.label + '…';
+  sayVisionState(provider.id === 'local'
+    ? 'Checking that address…' : 'Checking the key with ' + provider.label + '…');
   const found = await visionDiscoverModel(provider, v);
-  if (found.detail) {
-    $('vision-state').textContent = provider.id === 'local'
-      ? 'That address did not answer: ' + found.detail + '. Nothing has been saved.'
-      : 'That ' + provider.label + ' key was not accepted: ' + found.detail + '. Nothing has ' +
-        'been saved.';
-    return;
+  // Anthropic's model list may not answer a browser at all. That says
+  // nothing about the key, so the key is held on trial: the run on the card on
+  // screen (or the next scan) is its check, and a rejection there removes it.
+  const onTrial = provider.id === 'anthropic' && found.unchecked;
+  if (found.detail && !onTrial) {
+    return found.unchecked
+      ? 'Could not check that ' + (provider.id === 'local' ? 'address' : provider.label + ' key') + ': ' +
+        found.detail + '. Nothing was checked and nothing has been saved — try again once it can be reached.'
+      : provider.id === 'local'
+        ? 'That address did not work: ' + found.detail + '. Nothing has been saved.'
+        : 'That ' + provider.label + ' key was not accepted: ' + found.detail + '. Nothing has been saved.';
   }
 
-  try {
-    localStorage.setItem(VISION_KEY_STORE, v);
-    localStorage.setItem(VISION_MODEL_STORE, found.model);
-  } catch {}
+  keyWrite(VISION_KEY_STORE, v);
+  keyWrite(VISION_MODEL_STORE, found.model || provider.models[0]);
+  VISION_STATE_NOTE = '';
   renderVisionState();
 
   // Run it on the card already on screen.
@@ -11102,25 +11997,46 @@ $('btn-vision-save').addEventListener('click', async () => {
   // dead end: the reader has done the one thing the page asked for and nothing
   // has changed, which reads as the feature not working. Nothing needs
   // re-photographing — the flattened card from the last scan is still here, and
-  // that is exactly what the check looks at.
-  if (!LAST_RESULT || !LAST_RESULT.rectifiedRaw) return;
-  const btn = $('btn-vision-save');
-  $('vision-state').textContent = 'Enabled. Running the check on the card already scanned…';
+  // that is exactly what the check looks at. It goes through the same path as
+  // a scan, so the summary at the top is redrawn with it.
+  const result = LAST_RESULT;
+  if (!result || !(result.rectified || result.rectifiedRaw)) {
+    return onTrial
+      ? 'Saved, but not yet checked: Anthropic could not be asked from this browser (' + found.detail +
+        '). The first scan will tell — if the key is rejected then, it is removed.'
+      : '';
+  }
+  result.visionStarted = true;
+  const signal = await runVisionFor(result, chosenCard(result));
+  if (signal && signal.keyRejected) {
+    // Not kept: the key was refused the first time it was used.
+    keyForget(VISION_KEY_STORE);
+    keyForget(VISION_MODEL_STORE);
+    return 'That ' + provider.label + ' key was rejected the first time it was used — ' +
+      (signal.detail || 'the key was rejected') + '. Nothing has been saved.';
+  }
+  return '';
+}
+
+$('btn-vision-save').addEventListener('click', async () => {
+  const v = $('vision-key').value.trim();
+  if (!v) return;
+  let message = '';
   try {
-    const card = LAST_RESULT.candidates && LAST_RESULT.candidates[0] ? LAST_RESULT.candidates[0].card : null;
-    const signal = await visionSignal(LAST_RESULT.rectifiedRaw, card);
-    const signals = LAST_RESULT.report.signals.map((s) => (s.id === 'vision' ? signal : s));
-    LAST_RESULT.report = buildReport(signals, LAST_RESULT.contextLimitations || []);
-    renderReport(LAST_RESULT.report);
-  } catch { /* the signal reports its own failures; nothing to add here */ }
+    message = await enableVisionKey(v);
+  } catch (err) {
+    message = 'Something went wrong checking that key (' + ((err && err.message) || 'unknown error') +
+      ').' + (visionKey() === v ? ' The key is saved; the next scan will try it.' : ' Nothing has been saved.');
+  }
+  VISION_STATE_NOTE = '';
   renderVisionState();
+  if (message) $('vision-state').textContent = message;
 });
 
 $('btn-vision-clear').addEventListener('click', () => {
-  try {
-    localStorage.removeItem(VISION_KEY_STORE);
-    localStorage.removeItem(VISION_MODEL_STORE);
-  } catch {}
+  keyForget(VISION_KEY_STORE);
+  keyForget(VISION_MODEL_STORE);
+  VISION_STATE_NOTE = '';
   renderVisionState();
 });
 

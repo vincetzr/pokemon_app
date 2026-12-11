@@ -36,7 +36,8 @@ try {
   const r1 = await scan(page, await photo('base1-4'));
   await page.waitForFunction(() => !document.getElementById('sec-price').hidden, null, { timeout: 15000 }).catch(() => {});
   await page.waitForFunction(() => !document.getElementById('sec-history').hidden, null, { timeout: 30000 }).catch(() => {});
-  s.check('the card is named confidently', r1.summary && r1.summary.top[0].id === 'base1-4', r1.summary && r1.summary.top[0].probability);
+  s.check('the card is named at once', r1.summary && r1.summary.top[0].id === 'base1-4' &&
+    /Charizard/.test(await textOf(page, '#sum-worth')), r1.summary && r1.summary.top[0].probability);
   s.check('its price opens by itself, without a tap', await vis(page, '#sec-price'), await textOf(page, '#price-as-card'));
   s.check('and so does its price chart', await vis(page, '#sec-history') && await page.evaluate(() => !!document.querySelector('#history-panel svg')),
     (await textOf(page, '#history-panel') || '').slice(0, 60));
@@ -46,7 +47,22 @@ try {
     order.summary < order.price && order.price < order.history && order.history < order.verdict, JSON.stringify(order));
   const worth = await textOf(page, '#sum-worth');
   s.check('the summary no longer points at a tap that is not there', !/Tap it below/.test(worth), worth.slice(0, 90));
-  s.check('the candidate list stays folded away as working', await inDetails(page, '#candidates') && !(await page.evaluate(() => document.getElementById('report-details').open)));
+  // Base and Shadowless are the same picture, so this card is named and its
+  // printing asked: the printings to choose between are the next thing to do,
+  // and sit right under the summary rather than folded away.
+  const placed = await page.evaluate(() => ({
+    afterSummary: document.getElementById('sec-summary').nextElementSibling === document.getElementById('sec-identify'),
+    asks: /not which PRINTING/.test(document.getElementById('sum-worth').textContent),
+  }));
+  s.check('a printing in doubt puts the printings to choose between right under the summary',
+    placed.asks && placed.afterSummary && !(await inDetails(page, '#candidates')), JSON.stringify(placed));
+  const settledScan = await scan(page, await photo('swsh45-18'));
+  await page.waitForFunction(() => !document.getElementById('sec-price').hidden, null, { timeout: 15000 }).catch(() => {});
+  s.check('a card settled outright keeps the candidate list folded away as working',
+    settledScan.summary && settledScan.summary.top[0].id === 'swsh45-18' && await inDetails(page, '#candidates') &&
+      !(await page.evaluate(() => document.getElementById('report-details').open)),
+    settledScan.summary && settledScan.summary.top[0].id + ' ' + settledScan.summary.top[0].probability.toFixed(3));
+  await scan(page, await photo('base1-4'));
   s.check('the frame offer is not shown once the official image confirmed it',
     await page.evaluate(() => {
       const ok = (LAST_RESULT.report.signals || []).some((x) => x.id === 'reference' && x.status === 'ok');

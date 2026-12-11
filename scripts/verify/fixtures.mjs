@@ -333,6 +333,111 @@ export async function wornCard(id, { grade = null, seed = 1, sides = ['top', 'bo
 /* Camera feeds                                                               */
 /* ------------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------------ */
+/* Simulated counterfeits                                                     */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * A crude copy of a card, as a flattened card image the same size as the
+ * official one (alpha and rounded corners kept), to be placed in a scene with
+ * photo(id, { source }). These are the copies a check that "rules out a crude
+ * copy" has to rule out:
+ *
+ *   hue        the whole card hue-rotated by `deg` (a green Charizard)
+ *   washed     desaturated and lifted, like a cheap inkjet reprint
+ *   shifttext  the attack/text block moved down by `dy` of the card height
+ *   artswap    another card's artwork pasted into this card's art window
+ *   textswap   this card's artwork inside another card's frame and text
+ *
+ * And two that it is NOT expected to catch, kept so the limit stays measured:
+ *
+ *   lowres     downsampled by `k` and blown back up (a reprint from a scan)
+ *   blursharp  blurred and resharpened
+ */
+export async function counterfeit(id, kind, opts = {}) {
+  return cached(keyOf('fake-' + id + '-' + kind, { ...opts, v: 1 }) + '.png', async (out) => {
+    const src = cardImage(id);
+    const meta = await sharp(src).metadata();
+    const alpha = await sharp(src).ensureAlpha().extractChannel(3).raw().toBuffer();
+    const W = meta.width, H = meta.height;
+    const withAlpha = async (rgb) => {
+      const { data, info } = await rgb.removeAlpha().resize({ width: W, height: H, fit: 'fill' })
+        .raw().toBuffer({ resolveWithObject: true });
+      const px = Buffer.alloc(W * H * 4);
+      for (let i = 0, j = 0, k = 0; i < W * H; i++, j += info.channels, k += 4) {
+        px[k] = data[j]; px[k + 1] = data[j + 1]; px[k + 2] = data[j + 2]; px[k + 3] = alpha[i];
+      }
+      await sharp(px, { raw: { width: W, height: H, channels: 4 } }).png().toFile(out);
+    };
+    const box = { x: 0.09, y: 0.11, w: 0.82, h: 0.42 };   // the art window, as a share of the card
+    switch (kind) {
+      case 'hue': return withAlpha(sharp(src).modulate({ hue: opts.deg ?? 60 }));
+      case 'washed': return withAlpha(sharp(src).modulate({ saturation: 0.45, brightness: 1.12 }).linear(0.75, 45));
+      case 'blursharp': return withAlpha(sharp(src).blur(2.5).sharpen({ sigma: 2, m1: 2, m2: 4 }));
+      case 'lowres': {
+        const small = await sharp(src).removeAlpha().resize({ width: Math.round(W / (opts.k ?? 5)) }).png().toBuffer();
+        return withAlpha(sharp(small));
+      }
+      case 'shifttext': {
+        const { data } = await sharp(src).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+        const px = Buffer.from(data);
+        const yA = Math.round(H * 0.56), yB = Math.round(H * 0.86), dy = Math.round(H * (opts.dy ?? 0.03));
+        for (let y = yA; y < yB; y++) {
+          for (let x = Math.round(W * 0.06); x < Math.round(W * 0.94); x++) {
+            const sy = y - dy;
+            if (sy < yA) continue;
+            const o = (y * W + x) * 4, s = (sy * W + x) * 4;
+            px[o] = data[s]; px[o + 1] = data[s + 1]; px[o + 2] = data[s + 2];
+          }
+        }
+        return sharp(px, { raw: { width: W, height: H, channels: 4 } }).png().toFile(out);
+      }
+      case 'artswap':
+      case 'textswap': {
+        // artswap: this card, the other's art. textswap: the other card, this art.
+        const [base, art] = kind === 'artswap' ? [src, cardImage(opts.other)] : [cardImage(opts.other), src];
+        const { data } = await sharp(base).ensureAlpha().resize({ width: W, height: H, fit: 'fill' }).raw()
+          .toBuffer({ resolveWithObject: true });
+        const am = await sharp(art).metadata();
+        const bx = Math.round(W * box.x), by = Math.round(H * box.y), bw = Math.round(W * box.w), bh = Math.round(H * box.h);
+        const crop = await sharp(art).removeAlpha()
+          .extract({ left: Math.round(am.width * box.x), top: Math.round(am.height * box.y),
+            width: Math.round(am.width * box.w), height: Math.round(am.height * box.h) })
+          .resize({ width: bw, height: bh, fit: 'fill' }).raw().toBuffer();
+        const px = Buffer.from(data);
+        for (let y = 0; y < bh; y++) {
+          for (let x = 0; x < bw; x++) {
+            const o = ((by + y) * W + (bx + x)) * 4, s = (y * bw + x) * 3;
+            px[o] = crop[s]; px[o + 1] = crop[s + 1]; px[o + 2] = crop[s + 2]; px[o + 3] = alpha[(by + y) * W + bx + x];
+          }
+        }
+        return sharp(px, { raw: { width: W, height: H, channels: 4 } }).png().toFile(out);
+      }
+      default: throw new Error('unknown counterfeit ' + kind);
+    }
+  });
+}
+
+/**
+ * A genuine card under different light, as a whole photo: the scene is
+ * re-lit after it is composed, as a camera's white balance or a lamp would.
+ */
+export async function relit(id, light, opts = {}) {
+  const base = await photo(id, opts);
+  return cached(keyOf('relit-' + id + '-' + light, { ...opts, v: 1 }) + '.jpg', async (out) => {
+    const s = sharp(base);
+    const lit = light === 'warm' ? s.linear([1.18, 1.0, 0.78], [0, 0, 0])
+      : light === 'cool' ? s.linear([0.82, 1.0, 1.2], [0, 0, 0])
+        : light === 'vivid' ? s.modulate({ saturation: 1.3 })
+          : light === 'muted' ? s.modulate({ saturation: 0.75 })
+            : light === 'hdr' ? s.linear(1.25, -30)
+              : light === 'dim' ? s.linear(0.75, 0)
+                : null;
+    if (!lit) throw new Error('unknown light ' + light);
+    await lit.jpeg({ quality: 90 }).toFile(out);
+  });
+}
+
 /**
  * A .y4m writer for Chromium's fake camera (--use-file-for-fake-video-capture),
  * which plays the file on a loop. Frames are packed RGB; converted to 4:2:0

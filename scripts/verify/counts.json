@@ -1,9 +1,14 @@
 {
+  "authenticity": 78,
   "camera-fixes": 11,
+  "cardtext": 37,
   "catalogue": 9,
   "framing": 8,
   "grading": 34,
+  "matching": 22,
+  "orientation": 16,
   "pricing": 19,
-  "report-flow": 20,
-  "smoke": 8
+  "report-flow": 21,
+  "smoke": 8,
+  "summary": 37
 }
