@@ -286,14 +286,24 @@
     pointer-events: none;
   }
 
+  /* Wraps rather than ellipsing. It was one line with an ellipsis, and at
+     390px the hint after a capture read "READ — TAP SCAN ANOTHER CARD FOR T…"
+     (387px of text in a 313px box) — the instruction was the part cut off.
+     Centred with auto margins between left and right, not left: 50% plus a
+     transform: an absolutely placed box with only left set may use just the
+     half of the viewfinder to its right, so a wrapped hint would break at half
+     the width. A rounded box rather than a pill, which turns two lines into a
+     lozenge. */
   .hint {
     position: absolute;
-    left: 50%;
+    left: 0;
+    right: 0;
     bottom: 12px;
-    transform: translateX(-50%);
+    margin: 0 auto;
+    width: max-content;
     max-width: 88%;
     padding: 7px 14px;
-    border-radius: 999px;
+    border-radius: 12px;
     background: rgba(8, 9, 13, 0.82);
     border: 1px solid var(--ink-700);
     color: var(--ink-100);
@@ -303,9 +313,8 @@
     font-size: 11.5px;
     line-height: 1.4;
     text-align: center;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    text-wrap: balance;
   }
   .hint[data-tone=ready] { color: var(--bolt); border-color: var(--bolt-600); }
   .hint[data-tone=locked] { color: var(--good); border-color: var(--good); }
@@ -596,14 +605,29 @@
      Full-screen because the whole point is pixels: a card examined inside a
      108px thumbnail cannot answer "is this cut off", which is the question
      it exists to answer. */
+  /* Opaque, and the page behind it held still. Its background was var(--bg),
+     a token never defined, which CSS resolves to transparent: measured on every
+     viewport the dialog, its bar and its note all painted rgba(0, 0, 0, 0), so
+     the report showed through and the note was printed on top of report text.
+     And the page kept scrolling underneath — on an iPad Pro 11, two wheels over
+     its bar and note moved the report 1,400px — so closing it landed the reader
+     somewhere else.
+     touch-action: none covers the whole overlay, not only the stage, because a
+     drag that starts on the bar or the note is the one that scrolled the page;
+     the stage still pans and pinches through its own pointer handlers. */
   #inspector {
-    position: fixed; inset: 0; z-index: 60; background: var(--bg);
+    position: fixed; inset: 0; z-index: 60; background: var(--ink-950);
     display: flex; flex-direction: column;
+    overscroll-behavior: contain; touch-action: none;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+             env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
   #inspector[hidden] { display: none; }
+  html.inspecting, html.inspecting body { overflow: hidden; }
   #inspect-bar {
     display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
     padding: 10px 12px; border-bottom: 1px solid var(--ink-800);
+    background: var(--ink-900);
   }
   #inspect-stage {
     flex: 1; min-height: 0; overflow: hidden; position: relative;
@@ -614,11 +638,13 @@
   #inspect-note {
     padding: 9px 12px; border-top: 1px solid var(--ink-800);
     font-size: 12px; color: var(--ink-300); margin: 0;
+    background: var(--ink-900);
   }
   .seg { display: inline-flex; border: 1px solid var(--ink-700); border-radius: 7px; overflow: hidden; }
+  /* A finger's height, like every other control here: these two were 31px. */
   .seg button {
     background: none; border: 0; color: var(--ink-300); font: inherit; font-size: 12px;
-    padding: 6px 10px; cursor: pointer;
+    min-height: 44px; padding: 6px 12px; cursor: pointer;
   }
   .seg button[aria-pressed="true"] { background: var(--ink-800); color: var(--ink-050); }
 
@@ -637,6 +663,23 @@
     text-underline-offset: 2px; cursor: pointer;
   }
   .inline-link:hover { color: var(--ink-050); }
+
+  /* Inline text that is a control still needs a finger's worth of target.
+     "Not this card?" — the one control that corrects which card a price is
+     for — measured 82x20px, and the TCGplayer link 15px. The padding grows what
+     a finger can hit to 44px; the equal negative margin keeps the line the
+     control sits in the height of the text around it, so nothing moves. Only
+     for controls with no other control within 12px above or below them, since
+     the grown area overlaps that much of the neighbouring lines. */
+  .tap {
+    display: inline-flex; align-items: center;
+    min-height: 44px; padding-top: 12px; padding-bottom: 12px;
+    margin-top: -12px; margin-bottom: -12px;
+    vertical-align: baseline;
+  }
+
+  /* A disclosure line is a control too, and was 20px tall. */
+  details > summary.note { padding: 12px 0; }
 
   /* The folded-away half. */
   #report-details > summary {
@@ -677,13 +720,25 @@
   <header>
     <div class="mark"><b>⚡</b> Pokémon card scanner</div>
     <h1>Photograph a card. Get a real reading.</h1>
-    <p class="standfirst">
-      The recognition, the flattening and every measurement run on your device. The prices are
-      real figures captured from live TCGplayer listings and frozen into the file, so nothing is
-      invented to fill a gap. Point it at a card and it recognises the card by itself; hand it a
-      pile of photos and it ranks them by what each one is worth. Two things reach the network,
-      both off unless you turn them on: extra card data sitting beside this page, and the
-      detailed visual comparison, which goes to Anthropic with a key you supply.
+    <!-- What reaches the network, said as it is. This used to read "Two things
+         reach the network, both off unless you turn them on", while with nothing
+         switched on the page fetched its card catalogue at load, the matched
+         card's official image from a third-party image site on every scan (the
+         address names the card), and a price-history file whenever a chart
+         opened — and the visual comparison goes to whichever of four providers
+         the key belongs to, not only Anthropic. Every fetch in this file is one
+         of: loadExtraCards (corpus/), loadHistory (history/), loadReferenceImage
+         (cardReferenceUrl: images.pokemontcg.io or tcgplayer-cdn.tcgplayer.com),
+         and, only with a key, fetchWithin to the key's provider. Kept to the
+         length it had: every line here pushes the viewfinder further down an
+         iPad's first screen. -->
+    <p class="standfirst" id="standfirst">
+      The recognition, the flattening and every measurement run on your device, against real
+      TCGplayer prices frozen into these files. It recognises a card by itself, or ranks a pile by
+      worth. Unasked, it fetches only card data and price histories from beside this page, and
+      each matched card's official image from pokemontcg.io or TCGplayer — so they learn which
+      card you scanned. Your photo leaves the device only for the detailed visual comparison, if
+      you turn it on, and only to the provider of your key or to your own model server.
     </p>
   </header>
 
@@ -815,6 +870,16 @@
       </div>
     </section>
 
+    <!-- Above the price and outside the fold, because both notes here change
+         what the price means: a graded slab is priced as the raw card inside
+         it, and a printing this build does not carry has no price here at all.
+         Folded away below the prices, with the fold closed on a settled match,
+         neither was seen while the summary quoted the raw Near Mint figure. -->
+    <section id="sec-variant" hidden>
+      <div class="eyebrow">What this card is</div>
+      <div class="panel" id="variant-notes"></div>
+    </section>
+
     <section id="sec-price" hidden>
       <div class="eyebrow">Price by condition</div>
       <div class="panel">
@@ -824,7 +889,7 @@
              that fixes it has to stay where the price is. -->
         <p class="note" id="price-as" style="margin:0 0 10px">
           <span id="price-as-card"></span>
-          <button id="btn-not-this" type="button" class="inline-link">Not this card?</button>
+          <button id="btn-not-this" type="button" class="inline-link tap">Not this card?</button>
         </p>
         <p class="note" id="price-intro" style="margin:0 0 10px"></p>
         <div id="price-chart"></div>
@@ -985,16 +1050,11 @@
         <div class="cand-list" id="search-results" style="margin-top:8px"></div>
         <!-- The boundary of what can ever be recognised. A card from outside it
              still produces a ranked list, so the list has to say what it covers. -->
-        <details style="margin-top:12px">
+        <details>
           <summary class="note" style="cursor:pointer">Which sets are in this build</summary>
           <p class="note" style="margin:8px 0 0">__SETLIST__</p>
         </details>
       </div>
-    </section>
-
-    <section id="sec-variant" hidden>
-      <div class="eyebrow">What this card is</div>
-      <div class="panel" id="variant-notes"></div>
     </section>
 
     <section id="sec-vision">
@@ -6440,15 +6500,16 @@ let SELECT_TOKEN = 0;
 
 /** The closest printing's prices and chart, shown without selecting it, when
  *  the card is named but its printing is not settled (see renderSingle). */
-function previewPrinting(card) {
-  renderPrices(card);
+function previewPrinting(card, result) {
+  renderPrices(card, result);
   renderCentering(card);
   if (!$('sec-price').hidden) {
     $('price-as-card').textContent = 'Not settled: these are the prices of the closest match, ' +
       card.name + (card.setName ? ' — ' + card.setName : '') +
       (card.number ? ' #' + card.number + (card.printedTotal ? '/' + card.printedTotal : '') : '') +
       '. Other printings of ' + card.name + ' look the same to the camera and are priced ' +
-      'differently — tap the one you hold in the list and its prices replace these.';
+      'differently — tap the one you hold in the list and its prices replace these.' +
+      priceCaveatNote(result);
   }
   renderHistory(card);
 }
@@ -6524,7 +6585,7 @@ async function selectCard(card, btn, opts) {
   if (result) { CHOSEN.result = result; CHOSEN.card = card; }
   document.querySelectorAll('.cand[aria-pressed=true]').forEach((b) => b.setAttribute('aria-pressed', 'false'));
   if (btn) btn.setAttribute('aria-pressed', 'true');
-  renderPrices(card);
+  renderPrices(card, result);
   renderCentering(card);
   if (result) followPick(result, card);
   // The summary said "tap the card below" — once that has happened it should
@@ -6857,7 +6918,19 @@ function centeringChart(m) {
   return svg;
 }
 
-function renderPrices(card) {
+/** The price panel's caveat for the card object (see priceCaveat), or ''. */
+function priceCaveatNote(result) {
+  const caveat = priceCaveat(result);
+  return caveat === 'foreign'
+    ? ' For comparison only: the card in the photo looks like a printing this build does not ' +
+      'carry (see the note above), so these are the English printing\'s prices, not its own.'
+    : caveat === 'slab'
+      ? ' These are prices for the card out of its holder; a graded copy sells as a different ' +
+        'product, for a different price (see the note above).'
+      : '';
+}
+
+function renderPrices(card, result) {
   const sec = $('sec-price');
   if (!card.conditions || card.conditions.rows.length === 0) {
     sec.hidden = true;
@@ -6871,7 +6944,8 @@ function renderPrices(card) {
   $('price-as-card').textContent = 'Priced as ' + card.name +
     (card.setName ? ' — ' + card.setName : '') +
     (card.number ? ' #' + card.number + (card.printedTotal ? '/' + card.printedTotal : '') : '') +
-    (card.language && card.language !== 'English' ? ' (' + card.language + ')' : '') + '.';
+    (card.language && card.language !== 'English' ? ' (' + card.language + ')' : '') + '.' +
+    priceCaveatNote(result);
 
   $('price-intro').textContent =
     'What sellers were asking on TCGplayer for ' + card.name + ' (' +
@@ -6963,6 +7037,7 @@ function renderPrices(card) {
     a.href = 'https://www.tcgplayer.com/product/' + pid;
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
+    a.className = 'tap';   // the one action in this footnote: a finger's height (it was 15px)
     a.textContent = 'See the current listings on TCGplayer';
     $('price-foot').appendChild(a);
     $('price-foot').appendChild(document.createTextNode('.'));
@@ -7972,6 +8047,16 @@ async function analyzeSource(source, onStep, opts) {
       'The outline measured has the proportions of a grading holder. A slab covers the card\'s ' +
       'edges and surface behind plastic, so several checks cannot see what they need to.'
     );
+  } else if (sleeved) {
+    // Said here rather than as a note above the price (see renderVariantNotes):
+    // the plastic changes which checks can run, not what the card is worth.
+    contextLimitations.push(
+      'The card is in a sleeve or toploader: a second, card-shaped edge sits inside the outline ' +
+      'this photo found, so the outer edge belongs to the plastic rather than the card. A ' +
+      'toploader measures about 5% off a bare card\'s proportions, close enough to read as a ' +
+      'trimmed card if nothing noticed it, so the proportions and print checks stand down, and ' +
+      'the card inside was cropped out for identification.'
+    );
   }
 
   const foreign = foreignPrinting(id.candidates[0]);
@@ -8193,12 +8278,27 @@ function openInspector(view) {
   // toggle is disabled rather than offering a view that would come back blank.
   $('btn-view-photo').disabled = !LAST_RESULT.sourceImage;
   $('inspector').hidden = false;
+  // The page under it holds still while it is open (see #inspector's CSS), and
+  // it is a place Back can close (see navPush).
+  document.documentElement.classList.add('inspecting');
+  navPush('inspector');
   $('inspect-note').textContent = inspectNote();
   inspectPaint();
   inspectFit();
 }
 
-function closeInspector() { $('inspector').hidden = true; }
+/** Close it from its own Close button or Escape, and take back the history
+ *  entry opening it added, so the next Back goes where it would have before. */
+function closeInspector() {
+  hideInspector();
+  if (navView() === 'inspector') navBack();
+}
+
+/** Close it without touching history: what Back itself does. */
+function hideInspector() {
+  $('inspector').hidden = true;
+  document.documentElement.classList.remove('inspecting');
+}
 
 function drawRectified(canvas, rectified) {
   const dctx = canvas.getContext('2d');
@@ -8422,6 +8522,24 @@ function priceAgeText(value, paid) {
   return text;
 }
 
+/**
+ * What the card OBJECT does to any price quoted for it — a graded slab, or a
+ * printing this build does not carry — decided once, so the summary, the price
+ * panel and the note above the price (renderVariantNotes) cannot disagree.
+ *
+ * The note used to be the only place it was said, folded away below the price:
+ * on a slab the summary quoted the raw Near Mint figure as the card's worth,
+ * and on a card the note called "not the English printing — no price is quoted
+ * for it", a tap put that card's English price at the top with nothing to say
+ * it was for comparison only.
+ */
+function priceCaveat(result) {
+  if (!result) return null;
+  if (result.foreign) return 'foreign';
+  if (result.slab) return 'slab';
+  return null;
+}
+
 function renderSummary(result, chosen) {
   const report = result.report;
   const top = result.candidates && result.candidates[0];
@@ -8476,7 +8594,14 @@ function renderSummary(result, chosen) {
     money(row.median, 'USD') + ' — too few to call a price.';
 
   let worth;
-  if (!named) {
+  if (!named && result.foreign) {
+    worth = 'We could not settle which card this is: the artwork matches <b>' +
+      escapeHtml(result.foreign.name) + '</b>, but the rest of the card does not, which points to a ' +
+      'printing this build does not carry — another language, or a reprint from a set outside it. ' +
+      'No price is given, because every figure here is an English-market price and for another ' +
+      'printing it would be the wrong number. If yours is among the matches listed just below, tap ' +
+      'the one you are holding.';
+  } else if (!named) {
     worth = 'We could not settle which card this is, so there is no price to give. ' +
       'The closest matches are listed just below — tap the one you are holding and its price ' +
       'and chart open under the list.';
@@ -8535,6 +8660,19 @@ function renderSummary(result, chosen) {
         : ' A 1st Edition copy — with the stamp beside the artwork — has been selling for about <b>' +
           money(other.amount, other.currency) + '</b>.';
     }
+  }
+  // What the card object does to that figure (priceCaveat), said in the
+  // sentence that quotes it and not only in the note further down. Worded to
+  // hold whether or not a figure was found for the card.
+  const caveat = named ? priceCaveat(result) : null;
+  if (caveat === 'foreign') {
+    worth = '<b>For comparison only:</b> the card in the photo looks like a printing this build ' +
+      'does not carry (see the note below), so any price here is the English printing\'s, not ' +
+      'yours. ' + worth;
+  } else if (caveat === 'slab') {
+    worth += ' Any price here is for the card out of its holder: this one looks graded, and a ' +
+      'graded copy sells as a different product — often for several times more at the top ' +
+      'grades — which this page has no prices for.';
   }
   const age = named ? priceAgeText(value, paid) : '';
   if (age) worth += ' <span style="color:var(--ink-400)">' + escapeHtml(age) + '</span>';
@@ -8621,7 +8759,10 @@ function renderSummary(result, chosen) {
     softPhoto
       ? 'Next: retake the photo with the card flat, filling the frame and in focus — this one was too soft for several checks to read.'
       : !named
-        ? 'Next: tap the card you are holding from the list below, or search for it by name.'
+        ? (result.foreign
+          ? 'Next: tap the card you are holding if it is in the list below — but if yours is a ' +
+            'different printing, the prices that open are the English printing\'s, for comparison only.'
+          : 'Next: tap the card you are holding from the list below, or search for it by name.')
         : printingUnsure
           ? 'Next: settle which printing you have, from the list below — the set symbol and the ' +
             'number under each name are what separate them. Every price on this page depends on ' +
@@ -8650,6 +8791,28 @@ function escapeHtml(s) {
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+/**
+ * The frame offer's words, with "above" and "below" read off the page as it
+ * stands once the report is laid out.
+ *
+ * They were fixed — "if the match below looks wrong, or the flattened card
+ * above is cut off" — and both pointed the wrong way: this long note shows only
+ * when the match is unsettled, which is exactly when the candidate list moves
+ * up under the summary, ABOVE the offer, while the flattened card lives in the
+ * Authenticity panel BELOW it. Read from the document rather than re-fixed the
+ * other way round, so moving a section cannot turn them around again.
+ */
+function writeReframeNote(result) {
+  const offer = $('sec-reframe');
+  const where = (el) =>
+    (offer.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING ? 'above' : 'below');
+  $('reframe-note').textContent = confidentPick(result.candidates)
+    ? 'The card\'s edges were found automatically.'
+    : 'The card\'s edges were found automatically — if none of the matches ' + where($('candidates')) +
+      ' is your card, or the flattened card ' + where($('rectified')) + ' looks cut off, the frame ' +
+      'is the usual reason. Adjust it and scan again.';
+}
+
 function renderSingle(result) {
   LAST_RESULT = result;
   CHOSEN.result = null;
@@ -8660,6 +8823,13 @@ function renderSingle(result) {
   // which card this is", chart and all.
   ++SELECT_TOKEN;
   ++HISTORY_TOKEN;
+  // Nor may a search typed on the previous card. Only the photo path's "Scan
+  // another card" cleared it, so after the viewfinder's own button the next
+  // card's report still listed the last query's results — measured: eight
+  // Pikachus under a new Charizard's candidates, any of which, tapped, priced
+  // that card for this scan. Every path into a report comes through here.
+  $('search').value = '';
+  $('search-results').innerHTML = '';
 
   // A new card means the surface measurement from the previous one no longer
   // applies. The panel reads its state from the report, so this just refreshes.
@@ -8682,15 +8852,8 @@ function renderSingle(result) {
   // standing between the reader and the price.
   const canReframe = !!(ALIGN.source && !ALIGN.moved) && !refConfirmed;
   $('sec-reframe').hidden = !canReframe;
-  if (canReframe) {
-    $('reframe-note').textContent = refConfirmed
-      ? 'The card\'s edges were found automatically, and the flattened card matched the official ' +
-        'image — so the frame is right.'
-      : confidentPick(result.candidates)
-        ? 'The card\'s edges were found automatically.'
-        : 'The card\'s edges were found automatically — if the match below looks wrong, or the ' +
-          'flattened card above is cut off, the frame is the usual reason. Adjust it and scan again.';
-  }
+  // Its words are written further down, once the candidate list has been put
+  // where this report keeps it (writeReframeNote).
   drawRectified($('rectified'), result.rectified);
   renderSummary(result, null);
   renderReport(result.report);
@@ -8753,6 +8916,16 @@ function renderSingle(result) {
   // stranger took 90 to 99% "sure". There they are not shown at all.
   const showSure = !nothingClose && !result.foreign;
 
+  // Not even the NAME is settled: the top match clears the score bar, but its
+  // name holds under 90% of the share and nothing confirmed it against the
+  // official image (see namePick). The summary already says it could not
+  // settle which card this is; this panel used to say "The artwork is matched,
+  // but these printings score within a whisker of each other" — measured on an
+  // XY card this build does not carry, under a lamp, beside a Clefairy and a
+  // Ninetales: two different Pokemon, not two printings of one picture.
+  const nameUnsure = !nothingClose && !confirmedByReference && !result.foreign &&
+    !namePick(candidates);
+
   $('id-intro').textContent = result.foreign
     ? 'The artwork matches ' + result.foreign.name + ', but the rest of the card does not — see ' +
       'the note below before trusting any price here.'
@@ -8766,6 +8939,12 @@ function renderSingle(result) {
           'PRINTING you have — the same picture is reissued across sets and they are worth ' +
           'very different money. Pick the one your card actually is — the set and number under ' +
           'each name are what separate them — and its prices and chart open below.'
+      : nameUnsure
+        ? 'Not settled: the closest matches are different cards and none is clearly ahead. Glare ' +
+          'or a soft photo can do that, and so can a card from a set this build does not carry ' +
+          '(the sets it covers are listed below). If yours is among them, tap it to see its prices ' +
+          'and chart; if not, retake the photo flat and away from any lamp before concluding it ' +
+          'is not here.'
       : tooAlike
         ? 'The artwork is matched, but these printings score within a whisker of each other and ' +
           'can be worth very different money. Pick the one your card actually is — the set and ' +
@@ -8841,6 +9020,7 @@ function renderSingle(result) {
     details.open = false;
     $('report-details-summary').textContent = 'How this was worked out';
   }
+  if (canReframe) writeReframeNote(result);
 
   renderVariantNotes(result);
   // The card is known and only its PRINTING is not — two printings of the same
@@ -8852,7 +9032,7 @@ function renderSingle(result) {
   const nameSettled = !!top && top.score >= CONFIDENT_MATCH && !result.foreign &&
     (top.nameProbability == null || top.nameProbability >= CONFIDENT_PROBABILITY);
   if (settled) selectCard(top.card, list.firstElementChild, { auto: true });
-  else if (nameSettled) previewPrinting(top.card);
+  else if (nameSettled) previewPrinting(top.card, result);
 
   // The report is on screen; only now is the visual inspection started — with
   // the card the right way up and a name only if the name is confirmed — and
@@ -8861,6 +9041,10 @@ function renderSingle(result) {
     result.visionStarted = true;
     runVisionFor(result, chosenCard(result));
   }
+
+  // A report is a place Back can leave without leaving the page (see navPush).
+  // Last, so a report that failed to draw adds no entry.
+  navPush('report');
 }
 
 /**
@@ -8869,26 +9053,22 @@ function renderSingle(result) {
  * Both findings here change what a price means, which is why they sit above
  * the prices rather than in the footnotes: a graded copy and a raw copy of the
  * same card are different products at different money, and an English price is
- * simply the wrong number for a Japanese printing.
+ * simply the wrong number for a Japanese printing. The section had drifted into
+ * the folded-away half, below the prices it qualifies; it is back above them,
+ * and the summary and the price panel now carry the same caveat themselves
+ * (priceCaveat), so neither can quote a figure the note says is not this card's.
+ *
+ * A sleeve or toploader is not here any more: it changes which checks can run,
+ * not what the price means, and a warning panel above the price on every
+ * sleeved card pushed the chart down for nothing the price depends on. The
+ * proportions and print checks each say, on their own row, that they stood down
+ * for the plastic, and the full explanation is in "What this cannot tell you".
  */
 function renderVariantNotes(result) {
   const sec = $('sec-variant');
   const box = $('variant-notes');
   box.innerHTML = '';
   const notes = [];
-
-  if (!result.slab && result.sleeved) {
-    notes.push({
-      tone: 'warn',
-      title: 'The card is in a sleeve or toploader',
-      body:
-        'A second, card-shaped edge sits inside the outline this photo found, which means the ' +
-        'outer edge belongs to something the card is in rather than to the card. That matters: ' +
-        'a toploader measures about 5% off a bare card\'s proportions, close enough to be read ' +
-        'as a trimmed card if nothing noticed the plastic. The proportions and print checks ' +
-        'stand down instead, and the card inside has been cropped out for identification.',
-    });
-  }
 
   if (result.slab) {
     notes.push({
@@ -10821,6 +11001,7 @@ async function fireCapture(how) {
     $('sec-error').hidden = false;
     $('error-text').textContent = (err && err.message) || String(err);
   }
+  revealLiveReport();
 
   // The camera stays on, but it does not scan again on its own. Reading card
   // after card untouched is the right behaviour for a stack and the wrong one
@@ -10844,6 +11025,26 @@ async function fireCapture(how) {
   CAM.running = true;
   CAM.firing = false;
   setHint('scanned');
+}
+
+/**
+ * Put a live capture's report on screen, together with the control that
+ * starts the next card.
+ *
+ * Both photo paths scroll to their report; this one never did, and the
+ * viewfinder fills an iPad's screen. Measured on an iPad Pro 11 after a
+ * capture: the viewfinder ran from 412 to 1196px of a 1194px screen, "Scan
+ * another card" sat at 1208 and the summary at 1348 — neither on screen, and
+ * the only cue was a hint naming a button the reader could not see. On the
+ * owner's main path. So the camera's own row of controls is brought to the top
+ * of the screen: "Scan another card" first, the summary directly under it, the
+ * viewfinder (which reads nothing more until that button is pressed) scrolled
+ * away above. That button scrolls back up to the viewfinder.
+ */
+function revealLiveReport() {
+  const row = $('btn-scan-next').parentElement;
+  const top = row.getBoundingClientRect().top + window.scrollY - 8;
+  window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
 }
 
 function stopCamera() {
@@ -11592,7 +11793,7 @@ $('file-bulk').addEventListener('change', (e) => {
  * for no reason: the camera never stopped, it was only told not to read
  * anything else until asked.
  */
-$('btn-scan-next').addEventListener('click', () => {
+function scanNextLive() {
   $('btn-scan-next').hidden = true;
   $('btn-shutter').hidden = false;
   $('results').hidden = true;
@@ -11610,9 +11811,15 @@ $('btn-scan-next').addEventListener('click', () => {
   CAM.lastState = '';
   CAM.running = true;
   window.scrollTo({ top: 0, behavior: 'smooth' });
-});
+  // Pressed rather than reached by Back: the report's history entry is
+  // retired with it, or the next Back would land on the report's entry with
+  // nothing on screen changing (see navPush).
+  if (navView() === 'report') navBack();
+}
 
-$('btn-reset').addEventListener('click', async () => {
+$('btn-scan-next').addEventListener('click', scanNextLive);
+
+async function resetToCapture() {
   $('results').hidden = true;
   $('sec-bulk').hidden = true;
   $('sec-align').hidden = true;
@@ -11624,12 +11831,102 @@ $('btn-reset').addEventListener('click', async () => {
   $('search').value = '';
   $('search-results').innerHTML = '';
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (navView() === 'report') navBack();
 
   // Go straight back to the viewfinder when that is how the last card was
   // captured — scanning a stack means doing this over and over, and a tap
   // between each one is a tap too many.
   if (cameraWorked) await startCamera();
   else $('capture-target').focus();
+}
+
+$('btn-reset').addEventListener('click', resetToCapture);
+
+/* ===================================================================
+   Back, and the iPad's edge swipe.
+
+   Neither the full-screen inspector nor the report added a history entry, so
+   Back — or a swipe in from the left edge of an iPad, which is easy to make by
+   accident — left the scanner altogether. Measured with the inspector open:
+   Back went to the previous page, and Forward reloaded an empty scanner with
+   the report gone. Now each adds one entry and Back undoes the last thing
+   opened: the inspector first, then the report, which goes back to the scanner
+   exactly as "Scan another card" would — the report kept in memory, so Forward
+   puts it back. A new report REPLACES the report entry rather than stacking
+   another: forty cards scanned is not forty presses of Back to leave.
+
+   Every call is guarded: history can refuse (a sandboxed frame, or Safari's
+   limit on how often a page may push), and losing Back's help is no reason to
+   lose the report with it. And an entry counts only if THIS load of the page
+   made it: history survives a reload, a report does not, and the one thing
+   worse than Back leaving the page is "Scan another card" doing it — which a
+   history.back() over an entry left by an earlier load could.
+   =================================================================== */
+
+const NAV_LOAD = Math.random().toString(36).slice(2);
+
+/** Which of the scanner's own places the current history entry is, or null. */
+function navView() {
+  try {
+    const s = history.state;
+    return (s && s.pcsLoad === NAV_LOAD && s.pcsView) || null;
+  } catch { return null; }
+}
+
+function navPush(view) {
+  try {
+    const now = navView();
+    if (now === view) return;
+    const state = { pcsView: view, pcsLoad: NAV_LOAD };
+    // A report replacing a report keeps one entry; anything else adds one.
+    if (view === 'report' && now === 'report') history.replaceState(state, '');
+    else history.pushState(state, '');
+  } catch { /* see above */ }
+}
+
+function navBack() {
+  try { history.back(); } catch { /* see above */ }
+}
+
+/** The report kept in memory, back on screen as it was left (Forward). */
+function reshowReport() {
+  if (!LAST_RESULT) return;
+  if (CAM.stream) {
+    // Back re-armed the viewfinder; a report on screen disarms it again, by
+    // the same "one card per press" rule as after a capture.
+    CAM.armed = false;
+    $('btn-scan-next').hidden = false;
+    $('btn-shutter').hidden = true;
+    setHint('scanned');
+  }
+  $('sec-align').hidden = true;
+  $('sec-error').hidden = true;
+  $('sec-bulk').hidden = true;
+  $('sec-progress').hidden = true;
+  $('results').hidden = false;
+  collapseCapture();
+  if (CAM.stream) revealLiveReport();
+  else $('results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+window.addEventListener('popstate', () => {
+  const view = navView();
+  if (view !== 'inspector' && !$('inspector').hidden) hideInspector();
+  if (view === 'report' || view === 'inspector') {
+    if ($('results').hidden) reshowReport();
+    if (view === 'inspector' && $('inspector').hidden && LAST_RESULT && !$('results').hidden) {
+      openInspector(INSPECT.view);
+    }
+  } else if (['results', 'sec-align', 'sec-error', 'sec-bulk'].some((id) => !$(id).hidden)) {
+    // Back from a report: to the scanner, by the same path as the button the
+    // reader would otherwise have pressed. The entry is already gone, so
+    // neither retires another one. The same if what is on screen replaced the
+    // report without a step of its own — the frame reopened from it, a photo
+    // that could not be read, a pile — or Back would land here and change
+    // nothing; the report stays in memory, and Forward still brings it back.
+    if (CAM.stream && !$('btn-scan-next').hidden) scanNextLive();
+    else resetToCapture();
+  }
 });
 
 /* --- the surface capture ------------------------------------------------ */
