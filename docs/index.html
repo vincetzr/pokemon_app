@@ -829,6 +829,10 @@
   }
   footer b { color: var(--ink-300); font-weight: 600; }
 
+  a { color: var(--info); }
+  a:hover { color: var(--ink-050); }
+  #report-details { margin-top: 26px; }
+
   [hidden] { display: none !important; }
 
   :focus-visible { outline: 2px solid var(--bolt); outline-offset: 2px; }
@@ -1198,7 +1202,7 @@
       <a href="https://tcgdex.dev" target="_blank" rel="noopener">TCGdex</a> card database; the chart is from the
       <a href="https://tcgcsv.com" target="_blank" rel="noopener">TCGCSV</a> archive, to <span id="history-through">its last day</span>.
       The Near Mint figure is a market price. Prices for worn copies are estimates, from asking prices read
-      in 11 August 2026.
+      on 11 August 2026.
     </p>
     <p>
       <b>Is it real?</b> A photo can show that the print is not the official one. It cannot show that a card
@@ -1253,6 +1257,8 @@ function tidyName(card) {
     card.finish = finish;
     break;
   }
+  // "Base" is the catalogue's name for what everyone else calls Base Set.
+  if (card.setName === 'Base') card.setName = 'Base Set';
   // The number and the set size, where they came along too ("Bulbasaur 001 165").
   card.name = name.replace(/(?:\s+\d{2,3}){2,}$/, '');
   return card;
@@ -3828,11 +3834,18 @@ function layWords(check) {
   return !(text.kept !== null && text.kept < LOOK.textKept && name.kept !== null && name.kept < LOOK.nameKept);
 }
 
-/** Is the number along the bottom the picture's, and the text the same wording? False for a printing the build does not carry. */
+/** Is the attack text the picture's? False for a printing with other wording, and for a card whose text was set again. */
+function layWording(check) {
+  return !(check.text.kept !== null && check.text.kept < LOOK.textKept);
+}
+
+/**
+ * Is this the picture's printing, by the number along the bottom? Where a lamp
+ * has taken the number, other wording says it is not.
+ */
 function layNumber(check) {
-  const { strip, text } = check;
-  return !(strip.digits && strip.digits.v < LOOK.number && strip.digits.kept < LOOK.numberKept) &&
-    !(text.kept !== null && text.kept < LOOK.textKept);
+  const { strip } = check;
+  return strip.digits ? !(strip.digits.v < LOOK.number && strip.digits.kept < LOOK.numberKept) : layWording(check);
 }
 
 /** One tile's brightness: its mean, and how much it varies. */
@@ -4095,7 +4108,7 @@ async function lookCloser(id, limit) {
 
   const { reading, best, ties, unseen } = found, c = best.check;
   // The same picture under other words is another language's printing.
-  const words = layWords(c), number = layNumber(c);
+  const words = layWords(c), number = layNumber(c), wording = layWording(c);
 
   // The list again, in the order the pictures put it.
   const same = [best, ...ties].map((x) => x.entry);
@@ -4121,16 +4134,16 @@ async function lookCloser(id, limit) {
     [id.image, id.alternate] = [id.alternate, id.image];
     id.halfTurned = reading.turned;
   }
-  return { confirmed: true, words, number, check: c, layer: best.layer, photo: found.photo, card: best.entry.card,
+  return { confirmed: true, words, number, wording, check: c, layer: best.layer, photo: found.photo, card: best.entry.card,
     ties: ties.map((x) => x.entry.card), rivals: found.laid.filter((x) => x.lost).map((x) => ({ card: x.entry.card, ...x.lost })), asked, fetched };
 }
 
 /** The parts of a card, as the report lists them and as a sentence names them. */
 const PARTS = {
   art: { label: 'Artwork', words: 'the artwork' },
-  name: { label: 'Name and HP', words: 'the name and HP line' },
-  text: { label: 'Attacks and text', words: 'the attacks and text' },
-  strip: { label: 'Number and set symbol', words: 'the bottom line, with the number and set symbol' },
+  name: { label: 'Name and HP', words: 'the name line' },
+  text: { label: 'Attacks and text', words: 'the attack text' },
+  strip: { label: 'Number and set symbol', words: 'the number line' },
 };
 /**
  * When a part as a whole is not the official print: less than this much of it
@@ -6977,6 +6990,10 @@ function money(amount, currency) {
     maximumFractionDigits: amount >= 100 ? 0 : 2,
   }).format(amount);
 }
+/** An estimate says so, and does not claim the cents. */
+function moneyAbout(amount, currency) {
+  return '≈ ' + new Intl.NumberFormat('en-US', { style: 'currency', currency, maximumFractionDigits: amount >= 10 ? 0 : 2 }).format(amount);
+}
 
 function candidateButton(entry, onPick, showSure = true) {
   const c = entry.card;
@@ -7686,7 +7703,7 @@ function buildOffers(card, versions, archived, live) {
   for (const o of priced) {
     const said = PRINTING_SAID[o.printing] || '';
     const first = /^1st Edition/.test(o.printing || '');
-    o.said = !o.label ? said : o.label === 'Shadowless' ? (first ? '1st Edition' : 'Shadowless')
+    o.said = !o.label ? (said === 'Holo' || said === 'Normal') && priced.some((x) => x.label === 'Shadowless') ? 'Unlimited' : said : o.label === 'Shadowless' ? (first ? '1st Edition' : 'Shadowless')
       : o.label.replace(/ \(separate release\)$/, ', separate release') +
         (priced.some((x) => x !== o && x.label === o.label && x.product === o.product) && said ? ' · ' + said : '');
   }
@@ -7898,7 +7915,7 @@ function renderWorth(result) {
   }
 
   const c = WORTH.condition, worth = worthIn(o, c);
-  $('price-now').textContent = (c === 'NM' ? '' : '≈ ') + money(worth, o.currency);
+  $('price-now').textContent = c === 'NM' ? money(worth, o.currency) : moneyAbout(worth, o.currency);
   $('price-what').textContent = CONDITION_LABELS[c] + (o.said ? ' · ' + o.said : '');
   const month = movedOver(o, 30), year = movedOver(o, 365);
   const move = $('price-move');
@@ -7907,7 +7924,7 @@ function renderWorth(result) {
     if (share === null) continue;
     const s = document.createElement('span'), pct = Math.round(share * 100);
     s.className = 'move ' + (pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat');
-    s.textContent = (pct > 0 ? '▲ ' : pct < 0 ? '▼ ' : '') + (pct ? Math.abs(pct) + '%' : 'level') + ' in ' + over;
+    s.textContent = pct ? (pct > 0 ? '▲ ' : '▼ ') + Math.abs(pct) + '% in ' + over : 'steady over ' + over;
     move.appendChild(s);
   }
 
@@ -7927,7 +7944,7 @@ function renderWorth(result) {
   const shape = $('price-conditions');
   shape.innerHTML = '';
   for (const k of CONDITIONS) {
-    shape.appendChild(chip(CONDITION_LABELS[k], (k === 'NM' ? '' : '≈ ') + money(worthIn(o, k), o.currency), k === c, () => { WORTH.condition = k; redrawWorth(result); }));
+    shape.appendChild(chip(CONDITION_LABELS[k], k === 'NM' ? money(o.amount, o.currency) : moneyAbout(worthIn(o, k), o.currency), k === c, () => { WORTH.condition = k; redrawWorth(result); }));
   }
   $('price-looks').textContent = CONDITION_LOOKS[c];
 
@@ -8034,9 +8051,9 @@ function rollingMedian(values, window) {
 /** Round numbers for an axis from `min` to `max`, about `count` of them. */
 function axisSteps(min, max, count) {
   const raw = (max - min) / count, unit = Math.pow(10, Math.floor(Math.log10(raw)));
-  const step = [1, 2, 2.5, 5, 10].map((k) => k * unit).find((s) => s >= raw);
+  const step = [1, 2, 5, 10].map((k) => k * unit).find((s) => s >= raw);
   const out = [];
-  for (let v = Math.ceil(min / step) * step; v <= max + step * 1e-6; v += step) out.push(v);
+  for (let k = Math.ceil(min / step); k * step <= max; k++) out.push(Math.round(k * step * 1e4) / 1e4);
   return out;
 }
 
@@ -8130,8 +8147,8 @@ function priceChart(o) {
     for (const v of axisSteps(min, max, 4)) {
       add('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: 'grid' });
       add('text', { x: L - 7, y: y(v) + 3.5, 'text-anchor': 'end', class: 'tick' },
-        new Intl.NumberFormat('en-US', { style: 'currency', currency: o.currency, minimumFractionDigits: 0,
-          maximumFractionDigits: max < 10 ? 2 : 0, ...(max >= 10000 ? { notation: 'compact' } : {}) }).format(v));
+        new Intl.NumberFormat('en-US', { style: 'currency', currency: o.currency, minimumFractionDigits: v % 1 ? 2 : 0,
+          maximumFractionDigits: v % 1 ? 2 : 0, ...(max >= 10000 ? { notation: 'compact' } : {}) }).format(v));
     }
     // Months while there is room for them, years when there is not.
     const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -8799,7 +8816,7 @@ async function analyzeSource(source, onStep, opts) {
     readings: { image: id.image, alternate: id.alternate },
     referenceFlipped: flipped,
     // What the official pictures settled (lookCloser), without the pixels.
-    look: look && { confirmed: look.confirmed, words: look.words, number: look.number, card: look.card,
+    look: look && { confirmed: look.confirmed, words: look.words, number: look.number, wording: look.wording, card: look.card,
       ties: look.ties || [], rivals: look.rivals || [], asked: look.asked, fetched: look.fetched },
     // The card the comparison was made against, and whether the visual
     // inspection is still to be started once this is on screen.
@@ -9173,7 +9190,8 @@ function renderIdentity(result, chosen) {
   } else if (!auto) {
     what = 'You picked this one.' + (referenceOf(result).status === 'ok' && !referenceOf(result).flag ? ' Your photo matches its official picture.' : '');
   } else if (sure && top.confirmed) {
-    what = 'Checked against the official picture: the artwork, the wording and the number are this card\'s.';
+    what = look && !look.wording ? 'The artwork, the name and the number are this card\'s. The attack text is not: see “Is it real?”.'
+      : 'Checked against the official picture: the artwork, the wording and the number are this card\'s.';
   } else if (sure) {
     what = 'Matched by its artwork. The official picture could not be fetched to check it against.';
   } else if (top.confirmed && look && look.ties && look.ties.length) {
@@ -9229,12 +9247,12 @@ function renderSummary(result, chosen) {
     const c = WORTH.condition, amount = worthIn(o, c), month = movedOver(o, 30), pct = month === null ? 0 : Math.round(month * 100);
     const several = WORTH.offers.length > 1;
     const first = !/^1st Edition/.test(o.printing || '') && WORTH.offers.find((x) => /^1st Edition/.test(x.printing || ''));
-    worth = '<b class="big">' + escapeHtml((c === 'NM' ? '' : '≈ ') + money(amount, o.currency)) + '</b>' +
+    worth = '<b class="big">' + escapeHtml(c === 'NM' ? money(amount, o.currency) : moneyAbout(amount, o.currency)) + '</b>' +
       '<span class="say">' + escapeHtml(CONDITION_LABELS[c] + (several && o.said ? ', ' + o.said.toLowerCase().replace(/^1st edition/, '1st Edition') : '')) +
       (pct ? ' <span class="move ' + (pct > 0 ? 'up' : 'down') + '">' + (pct > 0 ? '▲ ' : '▼ ') + Math.abs(pct) + '% in 30 days</span>' : '') + '</span>' +
       '<span class="say small">' + escapeHtml(
-        (c === 'NM' ? 'A lightly played copy is nearer ' + money(worthIn(o, 'LP'), o.currency) + '.' : 'An estimate: near mint it is ' + money(o.amount, o.currency) + '.') +
-        (first ? ' With the 1st Edition stamp, ' + money(first.amount, first.currency) + '.' : '') +
+        (c === 'NM' ? 'A lightly played copy is nearer ' + moneyAbout(worthIn(o, 'LP'), o.currency).slice(2) + '.' : 'An estimate: near mint it is ' + money(o.amount, o.currency) + '.') +
+        (first ? ' With the 1st Edition stamp, about ' + money(first.amount, first.currency) + '.' : '') +
         (caveat === 'slab' ? ' For the card out of its holder: a graded one sells as something else, often for far more.' : '') +
         (o.basis === 'live' ? '' : o.date ? ' As of ' + asOf(o.date).label + '.' : '')) + '</span>';
   }
@@ -9249,7 +9267,8 @@ function renderSummary(result, chosen) {
   $('sum-next').textContent =
     quality.tooBlurry ? 'Next: take the photo again, flat, filling the frame and in focus. This one is too soft for some of the checks.'
       : !card ? ''
-        : flagged ? 'Next: tap “Compare with the official card” below and look at the outlined places.'
+        : flagged ? (referenceOf(result).flag === 'colour' ? 'Next: look at it in daylight, beside the official picture: tap “Compare with the official card” below.'
+          : 'Next: tap “Compare with the official card” below and look at the outlined places.')
           : !settledMatch(result) && !chosen ? 'Next: tap the printing you are holding. The price depends on it.'
             : dear && !handsDone(result) ? 'Next: at this price, do the tests by hand below before you buy or sell, and have it looked at by an expert if anything seems off.'
               : '';
@@ -9422,25 +9441,26 @@ async function checkBack(source) {
   } catch { /* said below */ }
   if (!corners) return unread('The edges of the card were not found in that photo. Lay it on something plain and dark, or light, and fill the frame.');
   const rect = rectifyCard(source, corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT);
-  let best = null;
+  // Both ways up, always: the two halves of the design are close to alike, and
+  // a back read upside down agrees well enough to be taken for a poor copy.
+  const ways = [];
   for (const image of [rect, rotate180(rect)]) {
-    const photo = layPhoto(image);
+    const photo = layPhoto(image), way = { kept: 0, differences: null, off: Infinity, colours: [] };
     for (const picture of pictures) {
       const layer = layOver(photo, picture), check = layer && layCheck(photo, layer);
       if (!check || !check.gain) continue;
       let there = 0, own = 0;
       for (const t of check.tiles) { own += t.shared.own; there += t.v >= 0.85 ? t.shared.own : t.shared.both / check.gain; }
-      const kept = there / own, differences = printDifferences(photo, layer, check), colour = printColour(photo, layer, check);
-      const off = differences.reduce((n, d) => n + d.tiles, 0);
-      const mine = { kept, differences, off, colours: colour ? [colour] : [], read: check.tiles.length };
-      if (!best || kept > best.kept) best = { ...mine, colours: [...(best ? best.colours : []), ...mine.colours] };
-      else best.colours.push(...mine.colours);
-      if (off < best.off && kept >= BACK_KEPT) Object.assign(best, { differences, off });
+      const differences = printDifferences(photo, layer, check), off = differences.reduce((n, d) => n + d.tiles, 0), colour = printColour(photo, layer, check);
+      way.kept = Math.max(way.kept, there / own);
+      if (off < way.off) Object.assign(way, { off, differences });
+      if (colour) way.colours.push(colour);
     }
-    if (best && best.kept >= BACK_KEPT) break;      // the right way up
+    ways.push(way);
     await yieldToPaint();
   }
-  if (!best || best.kept < BACK_KEPT) {
+  const best = ways[1].kept > ways[0].kept ? ways[1] : ways[0];
+  if (best.kept < BACK_KEPT) {
     return unread('That does not look like the back of an English Pokémon card. Japanese cards have a back of their own; otherwise take the ' +
       'photo again, flat and filling the frame.');
   }
