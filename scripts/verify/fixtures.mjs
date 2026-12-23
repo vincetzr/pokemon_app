@@ -484,9 +484,19 @@ export function y4mWriter(path, width, height, fps = 15) {
  *   blur     sigma over the whole frame — a lens that cannot resolve (0)
  *   bg       background (cloth)
  *   width, height, frames, fps   (1080 x 1440, 60 frames, 15 fps)
+ *
+ * And, for the viewfinder's own timing, three options that only enter the
+ * file's hash when given (so every feed made before them keeps its file):
+ *
+ *   lead     frames of the empty surface before the card arrives (0). The
+ *            camera plays the file on a loop, so the card ARRIVES once per loop.
+ *   slide    the card slides back and forth by this many pixels a frame (0),
+ *            across +-span of the frame's width (span, 0.08)
+ *   jitter   'px1' — the one-pixel tremor above (default) — or 'none'
  */
 export async function feed(id, opts = {}) {
   const p = { fill: 0.6, blur: 0, bg: 'cloth', width: 1080, height: 1440, frames: 60, fps: 15, angle: 0, seed: 11, ...opts };
+  const lead = p.lead || 0, slide = p.slide || 0, span = p.span ?? 0.08, jitter = p.jitter || 'px1';
   return cached(keyOf('feed-' + (id || 'empty'), { ...p, v: 1 }) + '.y4m', async (out) => {
     const bg = background(p.bg, p.width, p.height, p.seed);
     let card = null, cm = null;
@@ -495,12 +505,20 @@ export async function feed(id, opts = {}) {
       if (p.angle) card = await sharp(card).rotate(p.angle, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
       cm = await sharp(card).metadata();
     }
+    const amplitude = Math.round(p.width * span);
+    const period = slide ? Math.max(2, Math.round((4 * amplitude) / slide)) : 0;
     const w = y4mWriter(out, p.width, p.height, p.fps);
     try {
-      for (let i = 0; i < p.frames; i++) {
+      for (let i = 0; i < lead + p.frames; i++) {
         let img = sharp(bg, { raw: { width: p.width, height: p.height, channels: 3 } });
-        if (card) {
-          const dx = (i % 3) - 1, dy = i % 2;
+        if (card && i >= lead) {
+          const k = i - lead;
+          let dx = jitter === 'px1' ? (k % 3) - 1 : 0;
+          const dy = jitter === 'px1' ? k % 2 : 0;
+          if (slide) {
+            const t = (k % period) / period;
+            dx += Math.round((t < 0.5 ? 4 * t - 1 : 3 - 4 * t) * amplitude);   // a triangle wave, -1..1..-1
+          }
           img = img.composite([{ input: card, left: Math.round((p.width - cm.width) / 2 + dx), top: Math.round((p.height - cm.height) / 2 + dy) }]);
         }
         let buf = await img.png().toBuffer();
