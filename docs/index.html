@@ -756,6 +756,7 @@
     .chips.even .chip:nth-child(n + 4) { grid-column: span 3; }
   }
   #price-looks, #price-why { margin: 0 0 16px; color: var(--ink-300); }
+  #price-wear { margin: -10px 0 16px; }
   #price-why { margin-top: -8px; }
 
   ul.facts { list-style: none; margin: 12px 0 0; padding: 0; font-size: 13px; color: var(--ink-300); }
@@ -1039,6 +1040,7 @@
           <div class="ask">What shape is it in?</div>
           <div class="chips even" id="price-conditions" role="group" aria-label="What shape is it in"></div>
           <p class="note" id="price-looks"></p>
+          <p class="note" id="price-wear" hidden></p>
           <div id="history-panel"></div>
           <ul class="facts" id="price-facts"></ul>
           <p class="note" id="price-note"></p>
@@ -7337,6 +7339,7 @@ function renderCentering(card) {
   $('grading-limits').textContent = '';
 
   const state = LAST_RESULT;
+  if (state) state.wear = null;
   if (!state || !state.rectifiedRaw) { sec.hidden = true; return; }
 
   let measured;
@@ -7449,6 +7452,7 @@ function renderWhitening(card, state, centering) {
       ? { status: 'abstained', reasons }
       : measureWear(wearFrame(state.sourceImage, state.sourceCorners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT));
   } catch { return; }
+  state.wear = w;
 
   block.hidden = false;
   const note = (text, colour) => {
@@ -8020,6 +8024,26 @@ function wornShares(o) {
   return out;
 }
 
+/**
+ * What the photo shows of the card's shape, for beside the choice of it:
+ * { worn, at, where } or null when its edges were not read. `at` is the best
+ * condition so much white allows.
+ *
+ * Only ever evidence against Near Mint. White along an edge rules that out; no
+ * white does not rule it in, because a photo cannot see scratches and dents.
+ * One speck does not count: Near Mint is allowed one.
+ */
+function wearSeen(result) {
+  const w = result && result.wear;
+  if (!w || w.status !== 'ok') return null;
+  const off = w.notable, edges = off.filter((x) => x.kind === 'edge'), corners = off.filter((x) => x.kind !== 'edge');
+  if (off.length < 2 && !off.some((x) => x.mm >= 0.25)) return w.edges.every((e) => e.status === 'ok') ? { worn: false } : null;
+  const places = (list, noun) => (list.length === 4 ? 'all four ' + noun + 's' : list.length > 2 ? 'three ' + noun + 's'
+    : list.length ? 'the ' + listed(list.map((x) => x.where.replace('-', ' '))) + ' ' + noun + (list.length > 1 ? 's' : '') : '');
+  const plain = edges.filter((x) => x.mm >= 0.35).length >= 3 || corners.some((x) => x.mm >= 0.6);
+  return { worn: true, at: plain ? 'MP' : 'LP', where: listed([places(edges, 'edge'), places(corners, 'corner')].filter(Boolean)) };
+}
+
 /** What this printing is worth in one condition. Near Mint is a price; the rest are estimates, and rounded like estimates. */
 function worthIn(o, condition) {
   if (condition === 'NM' && !o.rough) return o.amount;
@@ -8165,6 +8189,12 @@ function renderWorth(result) {
     shape.appendChild(chip(CONDITION_LABELS[k], worthSaid(o, k), k === c, () => { WORTH.condition = k; redrawWorth(result); }));
   }
   $('price-looks').textContent = CONDITION_LOOKS[c];
+  const wear = preview || caveat ? null : wearSeen(result);
+  $('price-wear').textContent = !wear ? '' : wear.worn
+    ? 'Your photo shows white at ' + wear.where + '. If the card has it too, it is ' + CONDITION_LABELS[wear.at] + ' at best.'
+    : 'No white shows at its edges in your photo. Look for scratches and creases yourself: a photo hides them.';
+  $('price-wear').className = 'note' + (wear && wear.worn ? ' warn' : '');
+  $('price-wear').hidden = !wear;
 
   const notes = ['The Near Mint figure is ' + (o.basis === 'live' || o.basis === 'archive' ? 'the ' : '') + priceBasis(o) +
     (o.basis === 'live' ? ', worked out from completed sales.' : o.basis === 'archive' ? ', from the archive' + (WORTH.pending ? '; checking today\'s…' : WORTH.live ? ': today\'s list has no price for this printing.' : ': today\'s could not be fetched.') : '.')];
@@ -9480,7 +9510,7 @@ function renderSummary(result, chosen) {
     worth = '<span class="say">' + (WORTH.pending || WORTH.card !== card ? 'Looking up today\'s price…'
       : 'No price is recorded for this card, here or in today\'s listings.') + '</span>';
   } else {
-    const c = WORTH.condition, month = movedOver(o, 30), pct = month === null ? 0 : Math.round(month * 100);
+    const c = WORTH.condition, worn = caveat ? null : (wearSeen(result) || {}).at, month = movedOver(o, 30), pct = month === null ? 0 : Math.round(month * 100);
     const several = WORTH.offers.length > 1;
     const stamp = result.look && family(result.look.card || card) === family(card) ? result.look.stamp : null;
     const first = stamp !== 'no' && !/^1st Edition/.test(o.printing || '') && WORTH.offers.find((x) => /^1st Edition/.test(x.printing || ''));
@@ -9489,7 +9519,9 @@ function renderSummary(result, chosen) {
       (pct ? ' <span class="move ' + (pct > 0 ? 'up' : 'down') + '">' + (pct > 0 ? '▲ ' : '▼ ') + Math.abs(pct) + '% in 30 days</span>' : '') + '</span>' +
       '<span class="say small">' + escapeHtml(
         (o.swing ? 'A rough figure: it has been anywhere from ' + money(o.swing.from, o.currency) + ' to ' + money(o.swing.to, o.currency) + ' since ' + asOf(o.swing.since).label + '. ' : '') +
-        (c === 'NM' ? 'A lightly played copy is nearer ' + worthSaid(o, 'LP').slice(2) + '.' : 'An estimate: near mint it is ' + worthSaid(o, 'NM') + '.') +
+        (c !== 'NM' ? 'An estimate: near mint it is ' + worthSaid(o, 'NM') + '.'
+          : !worn ? 'A lightly played copy is nearer ' + worthSaid(o, 'LP').slice(2) + '.'
+            : 'Your photo shows white along its edges. If the card has it too, ' + worthSaid(o, worn).slice(2) + ' is nearer.') +
         (first ? ' With the 1st Edition stamp, about ' + worthSaid(first, 'NM').replace(/^≈ /, '') + '.' : '') +
         (caveat === 'slab' ? ' For the card out of its holder: a graded one sells as something else, often for far more.' : '') +
         (o.basis === 'live' ? '' : o.date ? ' As of ' + asOf(o.date).label + '.' : '')) + '</span>';
