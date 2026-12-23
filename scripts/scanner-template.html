@@ -3941,8 +3941,10 @@ const LAMP_LIFT = 18;
  *
  * One poor tile is a speck of dust or a badly scanned corner of the official
  * picture, and a patch the print still shows through is light on a foil. What
- * is left is something printed differently — or a finger or a sticker, which is
- * why this only ever says where to look.
+ * is left is something printed differently, or something lying on the card. A
+ * patch that is the rim of such a thing is `covered` (see layCover); a sticker
+ * in the middle of the card cannot be told from other print, which is why this
+ * only ever says where to look.
  */
 function printDifferences(photo, layer, check, stamped) {
   if (!check.gain) return [];
@@ -3950,7 +3952,7 @@ function printDifferences(photo, layer, check, stamped) {
   // stamp it has and the reader's card has not is no difference in the print.
   const atStamp = (t) => stamped && STAMP_AT.some(([x, y]) => Math.abs(t.x + LAY_TILE / 2 - x) < 40 && Math.abs(t.y + LAY_TILE / 2 - y) < 34);
   const poor = new Map(check.tiles.filter((t) => t.v < PRINT.poor && !atStamp(t)).map((t) => [t.x + ',' + t.y, t]));
-  const patches = [];
+  const patches = [], covers = layCover(photo, layer, check);
   while (poor.size) {
     const [first] = poor.keys(), queue = [poor.get(first)], patch = [];
     poor.delete(first);
@@ -3968,9 +3970,54 @@ function printDifferences(photo, layer, check, stamped) {
     const x0 = Math.min(...patch.map((t) => t.x)), x1 = Math.max(...patch.map((t) => t.x)) + LAY_TILE;
     const y0 = Math.min(...patch.map((t) => t.y)), y1 = Math.max(...patch.map((t) => t.y)) + LAY_TILE;
     patches.push({ tiles: patch.length, x: x0 / LAY_W, y: y0 / LAY_H, w: (x1 - x0) / LAY_W, h: (y1 - y0) / LAY_H,
-      down: patch.reduce((sum, t) => sum + t.down, 0) / patch.length, kept: under.kept });
+      down: patch.reduce((sum, t) => sum + t.down, 0) / patch.length, kept: under.kept, covered: covers(patch), at: patch });
   }
   return patches.sort((p, q) => q.tiles - p.tiles);
+}
+
+/**
+ * Tells whether a patch is the rim of something lying over the card: the finger
+ * that holds it, a lamp's reflection, a sleeve's flap.
+ *
+ * Such a thing hides the print altogether, so beside its rim there are tiles
+ * with nothing on them where the official card has something; and it comes in
+ * over the card's edge. Print that was altered is still print, and the frame
+ * round it is still there. A finger over the edge made one genuine card in five
+ * look altered before this was asked, and none of 34 since; of the same cards
+ * with their text moved, set tighter or another number line it lets none go.
+ */
+function layCover(photo, layer, check) {
+  const T = LAY_TILE, key = (x, y) => x + ',' + y, read = new Map(check.tiles.map((t) => [key(t.x, t.y), t]));
+  const last = [8 + Math.floor((LAY_W - 16 - T) / T) * T, 8 + Math.floor((LAY_H - 16 - T) / T) * T];
+  const rim = (x, y) => x <= 8 || y <= 8 || x >= last[0] || y >= last[1];
+  // Nothing there where the picture has something: not read, and not for want of print.
+  const bare = new Map();
+  const isBare = (x, y) => {
+    const k = key(x, y);
+    if (!bare.has(k)) bare.set(k, !read.has(k) && layCovered(layer, x, y) && tileLight(layer.luma, x, y).spread >= 8);
+    return bare.get(k);
+  };
+  return (patch) => {
+    const seen = new Set(patch.map((t) => key(t.x, t.y))), queue = patch.map((t) => [t.x, t.y]), blank = [];
+    let edge = patch.some((t) => rim(t.x, t.y));
+    while (queue.length) {
+      const [x, y] = queue.pop();
+      for (const [dx, dy] of [[T, 0], [-T, 0], [0, T], [0, -T]]) {
+        const nx = x + dx, ny = y + dy, k = key(nx, ny);
+        if (nx < 8 || ny < 8 || nx > last[0] || ny > last[1] || seen.has(k)) continue;
+        const t = read.get(k), poor = !!t && t.v < PRINT.poor, empty = isBare(nx, ny);
+        if (!poor && !empty) continue;
+        seen.add(k);
+        queue.push([nx, ny]);
+        if (empty) blank.push([nx, ny]);
+        if (rim(nx, ny)) edge = true;
+      }
+    }
+    // A fingertip is a centimetre across: somewhere it hides a square of four
+    // tiles whole, and it does not keep to the number line, which another card's
+    // could leave as bare. Lines of print that are gone leave rows of single tiles.
+    return edge && blank.length >= PRINT.blank && blank.some(([, y]) => (y + T / 2) / LAY_H < LAY_STRIP) && blank.some(([x, y]) => [[T, 0], [0, T], [T, T]].every(([dx, dy]) => seen.has(key(x + dx, y + dy)) && !read.has(key(x + dx, y + dy))));
+  };
 }
 /**
  * When a patch is a difference: a tile this poor disagrees; this many of them
@@ -3980,8 +4027,9 @@ function printDifferences(photo, layer, check, stamped) {
  * On 909 photos of genuine cards under simulated foil, 1.4% — two cards, whose
  * official pictures differ from one publisher to the next — against 73 to 96%
  * of cards with the text squeezed or moved, the strip or the artwork swapped.
+ * And how many tiles with nothing on them make a patch the rim of a cover.
  */
-const PRINT = { poor: 0.6, patch: 4, print: 12, kept: 0.35 };
+const PRINT = { poor: 0.6, patch: 4, print: 12, kept: 0.35, blank: 3 };
 
 /**
  * The card's colours against the official ones, with the light taken out.
@@ -4385,13 +4433,21 @@ function comparePrint(photo, picture, laid, stamped) {
   const check = laid ? laid.check : layCheck(photo, layer);
   if (!layAccepted(check)) return null;
   const words = layWords(check), all = printDifferences(photo, layer, check, stamped);
-  const differences = words ? all : all.filter((d) => partAt(d.down) === 'art');
+  // What lies on the card hides it; it does not change it. Its rim is left out.
+  const covers = all.filter((d) => d.covered), under = new Set(covers.flatMap((d) => d.at));
+  const differences = all.filter((d) => !d.covered && (words || partAt(d.down) === 'art'));
   const parts = Object.keys(PARTS).map((part) => {
     const c = check[part], here = differences.filter((d) => partAt(d.down) === part);
     const seen = c.of ? Math.min(1, c.n / c.of) : 0;
-    const readable = c.n >= PART_READ.tiles && seen >= PART_READ.share;
-    const missing = c.kept !== null && c.n >= PART_READ.tiles && c.kept < PART_KEPT[part];
-    return { part, seen, kept: c.kept, where: here,
+    const readable = c.n >= PART_READ.tiles && seen >= PART_READ.share, covered = covers.some((d) => partAt(d.down) === part);
+    let kept = c.kept;
+    if (covered && kept !== null) {
+      let there = 0, own = 0;
+      for (const t of check.tiles) if (partAt(t.down) === part && !under.has(t)) { own += t.shared.own; there += t.v >= 0.85 ? t.shared.own : t.shared.both / check.gain; }
+      if (own > 0) kept = there / own;
+    }
+    const missing = kept !== null && c.n >= PART_READ.tiles && kept < PART_KEPT[part];
+    return { part, seen, kept, where: here, covered,
       state: !words && part !== 'art' ? 'other' : here.length || missing ? 'differs'
         // The strip is mostly bare card: it matches when its number does.
         : readable && (part !== 'strip' || (c.digits && layNumber(check))) ? 'match' : 'hidden' };
@@ -4528,7 +4584,7 @@ async function referenceSignal(readings, candidate, ctx) {
   const share = Math.min(1, read / Math.max(1, printed));
   const base = {
     id: ID, label: LABEL, weight: REFERENCE_WEIGHT, orientationFlipped: flip,
-    parts: parts.map(({ part, state, seen, where }) => ({ part, state, seen, where })), colour: colourState, colourOff, words, opinions,
+    parts: parts.map(({ part, state, seen, where, covered }) => ({ part, state, seen, where, covered })), colour: colourState, colourOff, words, opinions,
     laid: { picture: layer.picture, map: layer.map },
     outliers: differs.flatMap((p) => p.where.map((w) => ({ ...w, where: PARTS[p.part].words }))),
     measurements: {
@@ -9908,7 +9964,10 @@ function checkRows(result) {
   const add = (label, state, say) => rows.push({ label, state, say });
   if (ref.parts) {
     const said = { match: 'Matches the official card', differs: 'Does not match the official card', hidden: 'Hidden by glare or blur', other: 'In another language, so not compared' };
-    for (const p of ref.parts) add(PARTS[p.part].label, { match: 'good', differs: 'warn' }[p.state] || 'none', said[p.state]);
+    for (const p of ref.parts) {
+      add(PARTS[p.part].label, { match: 'good', differs: 'warn' }[p.state] || 'none', p.covered && p.state === 'match' ? 'Matches where nothing covers it'
+        : p.covered && p.state === 'hidden' ? 'Something covers it: a finger, or a reflection' : said[p.state]);
+    }
     if (ref.words !== false) {
       add('Colours', { match: 'good', differs: 'warn' }[ref.colour] || 'none',
         ref.colour === 'match' ? 'Match, allowing for the light' : ref.colour === 'hidden' ? 'The light is too uneven to judge them'
