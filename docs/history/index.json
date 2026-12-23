@@ -1,7 +1,7 @@
 {
  "buckets": 64,
  "catalogueBuckets": 128,
- "catalogueCards": 17310,
+ "catalogueCards": 18093,
  "cards": 4956,
  "points": 510883,
  "firstDay": "2024-02-08",
@@ -9,5 +9,5 @@
  "englishFrom": "2024-02-08",
  "japaneseFrom": "2025-01-07",
  "source": "TCGplayer, via the TCGCSV daily archive",
- "builtAt": "2026-12-23T05:52:36.182Z"
+ "builtAt": "2026-12-23T11:23:58.972Z"
 }

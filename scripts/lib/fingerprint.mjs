@@ -78,3 +78,16 @@ export async function fingerprint(input) {
   hash.set(hashFull); hash.set(hashArt, 8);
   return { hash, sig, full, art, coarse };
 }
+
+/** Bytes two to one, at sixteen levels. Returns where the next would go. */
+export function nibbles(bytes, out, at) {
+  for (let i = 0; i < bytes.length; i += 2) out[at + (i >> 1)] = (Math.round(bytes[i] / 17) << 4) | Math.round(bytes[i + 1] / 17);
+  return at + (bytes.length >> 1);
+}
+
+/** A card's row in docs/catalogue/part-N.bin: the two rank grids the page compares. */
+export function catalogueRow(f) {
+  const row = new Uint8Array((BYTES.full + BYTES.art) / 2);
+  nibbles(f.art, row, nibbles(f.full, row, 0));
+  return row;
+}

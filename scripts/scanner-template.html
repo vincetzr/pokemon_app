@@ -1397,7 +1397,7 @@ async function loadExtraCards() {
  */
 const CATALOGUE_DIR = 'catalogue/';
 /** Bump whenever docs/catalogue is rewritten — the files are fetched force-cache. */
-const CATALOGUE_VERSION = '2026-12-23';
+const CATALOGUE_VERSION = '2026-12-23.2';
 const catalogueUrl = (name) => new URL(CATALOGUE_DIR + name + '?v=' + encodeURIComponent(CATALOGUE_VERSION), location.href).href;
 
 /** Which card database entry each card already in the build is, for its live price. */
@@ -7909,6 +7909,26 @@ async function archivedPrices(card) {
 
 /* --- putting them together ----------------------------------------------- */
 
+const SOLD_AS = { cards: 0, by: new Map() };
+/**
+ * Is this TCGplayer product another card's? The database gives a few cards the
+ * product of their namesake in the same set, and with it its price: every
+ * product here was checked against TCGplayer's own lists
+ * (scripts/match-products.mjs), so a price for one is refused to the other.
+ */
+function anothersProduct(product, card) {
+  if (SOLD_AS.cards !== CARDS.length) {
+    SOLD_AS.cards = CARDS.length;
+    SOLD_AS.by.clear();
+    for (const c of CARDS) {
+      const p = productOf(c);
+      if (p) SOLD_AS.by.set(p, (SOLD_AS.by.get(p) || []).concat(family(c)));
+    }
+  }
+  const owners = SOLD_AS.by.get(product);
+  return !!owners && !owners.includes(family(card));
+}
+
 /**
  * Every printing of one card, each with what is known of its price.
  *
@@ -7921,6 +7941,7 @@ function buildOffers(card, versions, archived, live) {
   const offers = [];
   archived.forEach((rows, i) => { for (const r of rows || []) offers.push({ ...r, card: versions[i], live: null, asked: null }); });
   for (const l of live ? live.offers : []) {
+    if (l.product && anothersProduct(l.product, card)) continue;
     const had = offers.find((o) => o.printing === l.printing && o.product && o.product === l.product) ||
       offers.find((o) => (o.printing === null || o.printing === l.printing) && o.label === l.label);
     if (had) had.live = l;
