@@ -675,6 +675,9 @@
     vertical-align: baseline;
   }
 
+  /* Two of them: when they do not fit on one line, far enough apart that their targets meet and do not overlap. */
+  #price-foot { display: flex; flex-wrap: wrap; gap: 24px 22px; }
+
   /* A disclosure line is a control too, and was 20px tall. */
   details > summary.note { padding: 12px 0; }
 
@@ -7863,8 +7866,12 @@ function buildOffers(card, versions, archived, live) {
   return priced;
 }
 
-/** Weeks a price has to have stood still to be said to, and how far today's may be from its usual to be believed. */
-const STILL_WEEKS = 8, JUMP = 1.8;
+/**
+ * Weeks a price has to have stood still to be said to; how far today's may be
+ * from its usual to be believed; and the readings, a week apart, that a price
+ * is called unsettled over.
+ */
+const STILL_WEEKS = 8, JUMP = 1.8, SWING_WEEKS = 13;
 
 /**
  * What a printing sells for, from today's figure and its own recent past.
@@ -7875,6 +7882,10 @@ const STILL_WEEKS = 8, JUMP = 1.8;
  * printings it was more than 1.8 times away from the middle of its last five
  * readings on 1 in 250 — and then the middle is the better answer. It is said
  * when that happens, and so is a price no sale has moved in two months.
+ *
+ * One printing in 23 has swung by as much within three months, leaving its
+ * highest and lowest few readings out. No single figure is right for those:
+ * they are rounded, marked as rough, and the range is given beside them.
  */
 function settlePrice(o) {
   const points = o.points.slice(), live = o.live;
@@ -7883,7 +7894,7 @@ function settlePrice(o) {
     else points.push({ date: live.date, amount: live.market, low: live.low });
   }
   o.points = points;
-  Object.assign(o, { amount: null, currency: 'USD', date: null, basis: null, jumped: null, still: null, low: live ? live.low : null });
+  Object.assign(o, { amount: null, currency: 'USD', date: null, basis: null, jumped: null, still: null, swing: null, rough: false, low: live ? live.low : null });
   const last = points[points.length - 1];
   if (last) {
     Object.assign(o, { amount: last.amount, date: last.date, basis: live && live.market !== null ? 'live' : 'archive' });
@@ -7893,6 +7904,11 @@ function settlePrice(o) {
       const usual = medianOf(recent);
       if (last.amount > usual * JUMP || last.amount < usual / JUMP) { o.jumped = last.amount; o.amount = usual; }
     }
+    const lately = points.slice(-SWING_WEEKS).map((p) => p.amount).sort((a, b) => a - b), n = lately.length;
+    if (n >= 8 && lately[n - 1] >= 5 && lately[Math.floor(0.8 * n)] >= lately[Math.floor(0.2 * n)] * JUMP) {
+      o.swing = { from: lately[0], to: lately[n - 1], since: points[points.length - n].date };
+    }
+    o.rough = o.jumped !== null || !!o.swing;
     let from = points.length - 1;
     while (from > 0 && points[from - 1].amount === last.amount) from--;
     if (points.length - from >= STILL_WEEKS && last.amount >= 5) o.still = points[from].date;
@@ -7992,16 +8008,21 @@ function wornShares(o) {
 
 /** What this printing is worth in one condition. Near Mint is a price; the rest are estimates, and rounded like estimates. */
 function worthIn(o, condition) {
-  if (condition === 'NM') return o.amount;
+  if (condition === 'NM' && !o.rough) return o.amount;
   const v = o.amount * wornShares(o)[condition];
   const step = v >= 1000 ? 50 : v >= 200 ? 10 : v >= 50 ? 5 : v >= 10 ? 1 : v >= 1 ? 0.1 : 0.01;
   return Math.max(0.01, Math.round(v / step) * step);
 }
 
+/** The same, as it is written: to the cent where it is a price, about where it is an estimate. */
+function worthSaid(o, condition) {
+  return (condition === 'NM' && !o.rough ? money : moneyAbout)(worthIn(o, condition), o.currency);
+}
+
 /** How the price has moved over about this many days: a share, or null when the archive does not reach. */
 function movedOver(o, days) {
   const points = o.points, last = points[points.length - 1];
-  if (!last || points.length < 3 || o.jumped !== null) return null;
+  if (!last || points.length < 3 || o.rough) return null;
   const when = (d) => Date.parse(d + 'T00:00:00Z') / 86400000, target = when(last.date) - days;
   let near = null;
   for (const p of points) if (p !== last && (!near || Math.abs(when(p.date) - target) < Math.abs(when(near.date) - target))) near = p;
@@ -8095,8 +8116,8 @@ function renderWorth(result) {
     return;
   }
 
-  const c = WORTH.condition, worth = worthIn(o, c);
-  $('price-now').textContent = c === 'NM' ? money(worth, o.currency) : moneyAbout(worth, o.currency);
+  const c = WORTH.condition;
+  $('price-now').textContent = worthSaid(o, c);
   $('price-what').textContent = CONDITION_LABELS[c] + (o.said ? ' · ' + o.said : '');
   const month = movedOver(o, 30), year = movedOver(o, 365);
   const move = $('price-move');
@@ -8116,7 +8137,7 @@ function renderWorth(result) {
   const SHOWN = 5, many = WORTH.offers.length > SHOWN + 1 && !WORTH.all;
   WORTH.offers.forEach((x, i) => {
     if (many && i >= SHOWN && i !== WORTH.at) return;
-    chips.appendChild(chip(x.said || 'This printing', money(x.amount, x.currency), i === WORTH.at, () => { WORTH.at = i; redrawWorth(result); }));
+    chips.appendChild(chip(x.said || 'This printing', worthSaid(x, 'NM'), i === WORTH.at, () => { WORTH.at = i; redrawWorth(result); }));
   });
   if (many) chips.appendChild(chip((WORTH.offers.length - SHOWN) + ' more', '', false, () => { WORTH.all = true; redrawWorth(result); }));
   $('price-which').hidden = WORTH.offers.length < 2;
@@ -8127,16 +8148,20 @@ function renderWorth(result) {
   const shape = $('price-conditions');
   shape.innerHTML = '';
   for (const k of CONDITIONS) {
-    shape.appendChild(chip(CONDITION_LABELS[k], k === 'NM' ? money(o.amount, o.currency) : moneyAbout(worthIn(o, k), o.currency), k === c, () => { WORTH.condition = k; redrawWorth(result); }));
+    shape.appendChild(chip(CONDITION_LABELS[k], worthSaid(o, k), k === c, () => { WORTH.condition = k; redrawWorth(result); }));
   }
   $('price-looks').textContent = CONDITION_LOOKS[c];
 
   const notes = ['The Near Mint figure is ' + (o.basis === 'live' || o.basis === 'archive' ? 'the ' : '') + priceBasis(o) +
     (o.basis === 'live' ? ', worked out from completed sales.' : o.basis === 'archive' ? ', from the archive' + (WORTH.pending ? '; checking today\'s…' : WORTH.live ? ': today\'s list has no price for this printing.' : ': today\'s could not be fetched.') : '.')];
   if (o.jumped !== null) {
-    notes.push('TCGplayer shows ' + money(o.jumped, o.currency) + ' today, far from its usual level. This is the middle of its last five readings, which is the safer figure.');
+    notes.push('TCGplayer\'s latest figure, ' + money(o.jumped, o.currency) + ', is far from its usual level, so this is the middle of the last five.');
   }
-  if (o.still) notes.push('It has not moved since ' + asOf(o.still).label + ', so few copies are selling: treat it as rough.');
+  if (o.swing) {
+    notes.push('It has been anywhere from ' + money(o.swing.from, o.currency) + ' to ' + money(o.swing.to, o.currency) + ' since ' + asOf(o.swing.since).label +
+      ', because so few copies sell: treat it as rough, and look at what copies sold for.');
+  }
+  if (o.still && !o.swing) notes.push('It has not moved since ' + asOf(o.still).label + ', so few copies are selling: treat it as rough.');
   notes.push('Worn copies are estimates, from what sellers of ' + (parseInt(String(o.card.releaseDate || ''), 10) <= 2003 ? 'cards this old' : 'similar cards') + ' ask by condition.');
   $('price-note').textContent = notes.join(' ');
 
@@ -8160,15 +8185,29 @@ function renderWorth(result) {
   renderAsked(o);
   const foot = $('price-foot');
   foot.textContent = '';
-  if (o.product && /^\d+$/.test(o.product)) {
+  const link = (href, text) => {
     const a = document.createElement('a');
-    a.href = 'https://www.tcgplayer.com/product/' + o.product;
+    a.href = href;
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
     a.className = 'tap';
-    a.textContent = 'See what is for sale now on TCGplayer';
+    a.textContent = text;
     foot.appendChild(a);
-  }
+  };
+  if (o.product && /^\d+$/.test(o.product)) link('https://www.tcgplayer.com/product/' + o.product, 'For sale now on TCGplayer');
+  link(soldUrl(o, caveat === 'slab'), caveat === 'slab' ? 'Graded copies sold on eBay' : 'Copies sold on eBay');
+}
+
+/**
+ * eBay's list of finished sales for a printing. Nothing free says what a graded
+ * card or one that sells twice a year is worth; what copies went for does. The
+ * page only links to it, so eBay hears of a card when the reader taps.
+ */
+function soldUrl(o, graded) {
+  const c = o.card, printing = o.printing || '';
+  const words = [c.name, String(c.setName || '').replace(/\s*\(Shadowless\)/, ''), c.number ? c.number + (c.printedTotal ? '/' + c.printedTotal : '') : '',
+    /^1st Edition/.test(printing) ? '1st edition' : o.label === 'Shadowless' ? 'shadowless' : /Reverse/.test(printing) ? 'reverse holo' : '', graded ? 'PSA' : ''];
+  return 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(words.filter(Boolean).join(' ')) + '&LH_Sold=1&LH_Complete=1';
 }
 
 function redrawWorth(result) {
@@ -8302,7 +8341,7 @@ function priceChart(o) {
   const say = (i) => {
     read.textContent = '';
     const b = document.createElement('b'), s = document.createElement('span');
-    b.textContent = money(lineAll[i], o.currency);
+    b.textContent = i === points.length - 1 ? worthSaid(o, 'NM') : money(lineAll[i], o.currency);
     s.textContent = asOf(points[i].date).label;
     read.appendChild(b);
     read.appendChild(s);
@@ -8353,7 +8392,7 @@ function priceChart(o) {
     marks = { hair: add('line', { y1: T, y2: H - B, class: 'hair' }), dot: add('circle', { r: 5, class: 'dot' }) };
     place = { x, y, shown };
     svg.setAttribute('aria-label', 'Price of ' + o.card.name + (o.said ? ', ' + o.said : '') + ', from ' + money(lineAll[first], o.currency) + ' on ' +
-      asOf(points[first].date).label + ' to ' + money(o.amount, o.currency) + ' on ' + asOf(last.date).label + '. Use the arrow keys to read each day.');
+      asOf(points[first].date).label + ' to ' + worthSaid(o, 'NM') + ' on ' + asOf(last.date).label + '. Use the arrow keys to read each day.');
     show(points.length - 1, false);
   }
   function show(i, pointing) {
@@ -9427,16 +9466,17 @@ function renderSummary(result, chosen) {
     worth = '<span class="say">' + (WORTH.pending || WORTH.card !== card ? 'Looking up today\'s price…'
       : 'No price is recorded for this card, here or in today\'s listings.') + '</span>';
   } else {
-    const c = WORTH.condition, amount = worthIn(o, c), month = movedOver(o, 30), pct = month === null ? 0 : Math.round(month * 100);
+    const c = WORTH.condition, month = movedOver(o, 30), pct = month === null ? 0 : Math.round(month * 100);
     const several = WORTH.offers.length > 1;
     const stamp = result.look && family(result.look.card || card) === family(card) ? result.look.stamp : null;
     const first = stamp !== 'no' && !/^1st Edition/.test(o.printing || '') && WORTH.offers.find((x) => /^1st Edition/.test(x.printing || ''));
-    worth = '<b class="big">' + escapeHtml(c === 'NM' ? money(amount, o.currency) : moneyAbout(amount, o.currency)) + '</b>' +
+    worth = '<b class="big">' + escapeHtml(worthSaid(o, c)) + '</b>' +
       '<span class="say">' + escapeHtml(CONDITION_LABELS[c] + (several && o.said ? ', ' + o.said.toLowerCase().replace(/^1st edition/, '1st Edition') : '')) +
       (pct ? ' <span class="move ' + (pct > 0 ? 'up' : 'down') + '">' + (pct > 0 ? '▲ ' : '▼ ') + Math.abs(pct) + '% in 30 days</span>' : '') + '</span>' +
       '<span class="say small">' + escapeHtml(
-        (c === 'NM' ? 'A lightly played copy is nearer ' + moneyAbout(worthIn(o, 'LP'), o.currency).slice(2) + '.' : 'An estimate: near mint it is ' + money(o.amount, o.currency) + '.') +
-        (first ? ' With the 1st Edition stamp, about ' + money(first.amount, first.currency) + '.' : '') +
+        (o.swing ? 'A rough figure: it has been anywhere from ' + money(o.swing.from, o.currency) + ' to ' + money(o.swing.to, o.currency) + ' since ' + asOf(o.swing.since).label + '. ' : '') +
+        (c === 'NM' ? 'A lightly played copy is nearer ' + worthSaid(o, 'LP').slice(2) + '.' : 'An estimate: near mint it is ' + worthSaid(o, 'NM') + '.') +
+        (first ? ' With the 1st Edition stamp, about ' + worthSaid(first, 'NM').replace(/^≈ /, '') + '.' : '') +
         (caveat === 'slab' ? ' For the card out of its holder: a graded one sells as something else, often for far more.' : '') +
         (o.basis === 'live' ? '' : o.date ? ' As of ' + asOf(o.date).label + '.' : '')) + '</span>';
   }
