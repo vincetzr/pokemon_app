@@ -4047,6 +4047,27 @@ function twinsOf(card) {
 }
 
 /**
+ * Of several pictures that all lie on the photo, the one it is of — found by
+ * asking which of two until one is left — and those it could as well be.
+ */
+function pickLaid(photo, laid) {
+  let best = laid[0];
+  for (const other of laid.slice(1)) if (tellApart(photo, best.layer, other.layer).margin < 0) best = other;
+  const ties = [], sold = productOf(best.entry.card);
+  for (const other of laid) {
+    if (other === best) continue;
+    const r = tellApart(photo, best.layer, other.layer);
+    other.lost = r;
+    other.clear = r.margin >= LOOK.margin && r.weight >= LOOK.weight;
+    // Two prints of one card are not two cards: only which print it is stays
+    // open. Nor are two numbers sold as one product, as in the Trainer Kits.
+    const same = family(other.entry.card) === family(best.entry.card) || (sold && productOf(other.entry.card) === sold);
+    if (!other.clear && !same && !ties.some((t) => family(t.entry.card) === family(other.entry.card))) ties.push(other);
+  }
+  return { best, ties, laid };
+}
+
+/**
  * Settle the match against the official pictures themselves.
  *
  * Fetches the shortlist's pictures — one to three as a rule, five when the
@@ -4115,20 +4136,32 @@ async function lookCloser(id, limit) {
       await lay(group, await fetchAll(group));
     }
 
-    // The best of them, by asking which of two the photo is of until one is left.
-    let best = laid[0];
-    for (const other of laid.slice(1)) if (tellApart(photo, best.layer, other.layer).margin < 0) best = other;
-    const ties = [];
-    for (const other of laid) {
-      if (other === best) continue;
-      const r = tellApart(photo, best.layer, other.layer);
-      other.lost = r;
-      other.clear = r.margin >= LOOK.margin && r.weight >= LOOK.weight;
-      // Two prints of one card are not two cards: only which print it is stays open.
-      if (!other.clear && family(other.entry.card) !== family(best.entry.card) &&
-          !ties.some((t) => family(t.entry.card) === family(other.entry.card))) ties.push(other);
+    let settled = pickLaid(photo, laid);
+    // Not settled, or something on the card is not what the picture shows: the
+    // other publishers' pictures are asked before that is believed. The card
+    // database has the odd picture that belongs to another printing, and its
+    // scans of the first EX sets are of cards without the code along the bottom.
+    const c = settled.best.check;
+    if (settled.ties.length || !layWords(c) || !layNumber(c) || !layWording(c)) {
+      const again = [];
+      for (const x of [settled.best, ...settled.ties].slice(0, LOOK.printings)) {
+        for await (const picture of otherPictures(x.print, x.layer.picture)) {
+          asked++; fetched++;
+          const layer = layOver(photo, picture), check = layer && layCheck(photo, layer);
+          await yieldToPaint();
+          if (!check || !layAccepted(check)) continue;
+          again.push({ ...x, layer, check, lost: undefined, clear: undefined });
+          break;
+        }
+      }
+      // Believed over the first pictures when it settles what they did not.
+      const second = again.length === 1 + settled.ties.length ? pickLaid(photo, again) : null, d = second && second.best.check;
+      if (second && !second.ties.length && layWords(d) && layNumber(d) && layWording(d)) {
+        const f = family(second.best.entry.card);
+        settled = { ...second, laid: [...second.laid, ...laid.filter((x) => family(x.entry.card) !== f && !second.laid.some((y) => y.print === x.print))] };
+      }
     }
-    found = { reading, photo, best, ties, laid, unseen };
+    found = { reading, photo, ...settled, unseen };
     break;
   }
   if (!found) return { confirmed: false, asked, fetched };
@@ -4267,12 +4300,12 @@ const PART_KEPT = { art: 0.6, name: 0.84, text: 0.86, strip: 0.8 };
 const PART_READ = { tiles: 8, share: 0.45 };
 /**
  * How far colours may be from the official ones once the light is taken out:
- * degrees turned, how weak or strong beside the official, and how unalike the
- * lift the light seems to have given red, green and blue — a lamp does not
- * raise one by a hundred and leave another. Over 404 photos of genuine cards
- * under seven lights, against another publisher's picture, none was past any
- * of them but one card whose publishers disagree. Only judged on this many
- * tiles, on a card with colour to judge, and not through heavy haze.
+ * degrees turned — half as many will do when the light seems to have lifted
+ * red, green and blue by amounts no lamp would — and how weak or strong beside
+ * the official. Over 404 photos of genuine cards under seven lights, against
+ * another publisher's picture, none was past any of them but one card whose
+ * publishers disagree. Only judged on this many tiles, on a card with colour to
+ * judge, and not through heavy haze.
  */
 const COLOUR_OFF = { turn: 9, weak: 0.72, strong: 1.45, uneven: 100, tiles: 200, vivid: 12, haze: 60 };
 
@@ -4307,7 +4340,7 @@ function comparePrint(photo, picture, laid, stamped) {
   const lifts = colour ? colour.light.map((l) => l[1]) : [];
   const fair = colour && colour.tiles >= COLOUR_OFF.tiles && colour.vivid >= COLOUR_OFF.vivid && Math.min(...lifts) <= COLOUR_OFF.haze;
   const colourOff = !fair ? null
-    : Math.abs(colour.turn) > COLOUR_OFF.turn || Math.max(...lifts) - Math.min(...lifts) > COLOUR_OFF.uneven ? 'turned'
+    : Math.abs(colour.turn) > COLOUR_OFF.turn || (Math.abs(colour.turn) > COLOUR_OFF.turn / 2 && Math.max(...lifts) - Math.min(...lifts) > COLOUR_OFF.uneven) ? 'turned'
       : colour.strength < COLOUR_OFF.weak ? 'weak' : colour.strength > COLOUR_OFF.strong ? 'strong' : null;
   return { photo, layer, check, words, parts, colour, colourState: !fair ? 'hidden' : colourOff ? 'differs' : 'match', colourOff };
 }
