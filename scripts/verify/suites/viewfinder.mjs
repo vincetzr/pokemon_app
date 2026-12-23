@@ -26,12 +26,15 @@
  *    the viewfinder reopened offering "Scan another card" instead of a shutter;
  *  - the zoom give-up note worked once per page.
  *
+ * And what a capture is for: the report it opens gives all three answers, and a
+ * card's back held up first is read as a back, then goes with its front.
+ *
  * Every interaction is allowed to fail without aborting the run (tryClick,
  * until), so a regression shows as the checks it breaks rather than as a crash
  * that hides every check after it.
  */
 import { launch, openApp, scan, serve, suite, isVisible, textOf } from '../lib.mjs';
-import { feed, photo } from '../fixtures.mjs';
+import { cardBack, cardImage, feed, photo, swapFeed } from '../fixtures.mjs';
 
 const s = suite('viewfinder');
 const server = await serve();
@@ -89,6 +92,29 @@ async function openAndTap(browser, instrument) {
   await tryClick(app.page, '#capture-target');
   await cameraOn(app.page);
   return app;
+}
+/**
+ * Start the surface check the way a reader does: open the report's "Go deeper"
+ * fold, then tap the button in it. False when the button could not be tapped.
+ */
+async function startSurfaceCheck(page) {
+  if (!(await page.evaluate(() => document.getElementById('deeper').open))) await tryClick(page, '#deeper > summary');
+  return tryClick(page, '#btn-surface-start');
+}
+/** The report on screen, as its reader gets it, once the last figure of its price is in. */
+async function answers(page) {
+  await until(page, () => document.getElementById('sec-price').hidden || document.getElementById('sec-price').dataset.state !== 'pending', null, 30000);
+  return page.evaluate(() => {
+    const el = (id) => document.getElementById(id), shown = (n) => !!n && n.getClientRects().length > 0;
+    const said = (n) => (shown(n) ? n.textContent.replace(/\s+/g, ' ').trim() : '');
+    return {
+      name: said(el('sum-name')), set: said(el('sum-set')), what: said(el('sum-what')), next: said(el('sum-next')),
+      big: said(document.querySelector('#sum-worth .big')), worth: said(el('sum-worth')), now: said(el('price-now')), state: el('sec-price').dataset.state,
+      label: said(document.querySelector('#sum-real b')), real: said(el('sum-real')),
+      top: LAST_RESULT.candidates[0] ? LAST_RESULT.candidates[0].card.id : null, shownBack: !!LAST_RESULT.shownBack,
+      back: LAST_RESULT.back ? { state: LAST_RESULT.back.state, say: LAST_RESULT.back.say } : null,
+    };
+  });
 }
 /** Per-tick states and the coarse-plane change, recorded from the page's own functions. */
 function recordTicks() {
@@ -172,8 +198,7 @@ try {
     });
     const p3 = app3.page;
     await scan(p3, await photo('base1-4'));
-    await p3.evaluate(() => { const d = document.getElementById('report-details'); if (d) d.open = true; });
-    await tryClick(p3, '#btn-surface-start');
+    const started = await startSurfaceCheck(p3);
     const asked = await p3.evaluate(() => performance.now());
     const r3 = await scan(p3, await photo('base1-58')).catch((e) => ({ outcome: 'crash ' + e.message }));
     await until(p3, (t) => performance.now() - t > 4000, asked);   // until the late camera has certainly answered
@@ -181,7 +206,8 @@ try {
     const st3 = await p3.evaluate(() => ({ surf: SURF.running, stream: !!SURF.stream, view: !document.getElementById('surface-view').hidden }));
     const left3 = await liveTracks(p3);
     s.check('a photo picked while the surface check is still opening its camera puts that check down too',
-      r3.outcome === 'report' && !st3.surf && !st3.stream && !st3.view && left3 === 0, JSON.stringify(st3) + ', ' + left3 + ' live track(s)');
+      started && r3.outcome === 'report' && !st3.surf && !st3.stream && !st3.view && left3 === 0,
+      (started ? '' : 'the check could not be started; ') + JSON.stringify(st3) + ', ' + left3 + ' live track(s)');
     await app3.close();
   });
 
@@ -196,8 +222,7 @@ try {
     const { page } = app;
     await until(page, () => CAM.running);
     const r = await scan(page, await photo('base1-4'));
-    await page.evaluate(() => { const d = document.getElementById('report-details'); if (d) d.open = true; });
-    await tryClick(page, '#btn-surface-start');
+    await startSurfaceCheck(page);
     await until(page, () => SURF.running, null, 15000);
     await sleep(1500);
     const runningBefore = await page.evaluate(() => SURF.running && SURF.frames.length > 0);
@@ -239,6 +264,13 @@ try {
     s.check('the empty view is told to line a card up — never to centre or fit one that is not there',
       ticks.length >= 10 && states.searching === ticks.length && [...hints].every((h) => /Line the card up/.test(h)),
       JSON.stringify(states) + ' ' + [...hints].join(' | '));
+    // What the note under the viewfinder has to tell somebody who has not done
+    // this before. The guide has a card's shape and fits inside the frame, so
+    // the figure for this 1080 x 1440 feed can be neither wider nor taller.
+    const note = (await textOf(page, '#cam-note')) || '', across = +((/(\d+) pixels/.exec(note) || [])[1] || 0);
+    s.check('the note under it says how to lay the card, that the picture is taken by itself, and what this camera gives',
+      await isVisible(page, '#cam-note') && /flat/i.test(note) && /glare/i.test(note) && /by itself/i.test(note) &&
+      across >= 540 && across <= 1080 && across * 88 / 63 <= 1440, note);
     s.check('and not one of its ticks counts as a card being held', held === 0 && ticks.every((t) => !t.seen),
       'held ' + held + ', seen on ' + ticks.filter((t) => t.seen).length + ' tick(s)');
     await app.close();
@@ -411,6 +443,16 @@ try {
     s.check('and the viewfinder flashes once, as a shutter does', !!flash && flash.t - grabAt <= 300,
       flash ? Math.round(flash.t - grabAt) + 'ms after the grab' : 'no flash');
 
+    // A capture opens the same report a photo does: which card, what it is
+    // worth, and whether anything looks wrong with it.
+    const got = await answers(page);
+    s.check('the report that follows says which card it is', got.name === 'Charizard' && /Base Set/.test(got.set) && /\b4\b/.test(got.set) && !!got.what,
+      got.name + ' | ' + got.set + ' | ' + got.what);
+    s.check('what it is worth, the same figure at the top as beside the chart',
+      ['live', 'archive'].includes(got.state) && /\$\s?[\d,]{3,}/.test(got.big) && got.now.includes(got.big.replace(/^≈ /, '')), got.state + ': ' + got.big + ' | ' + got.now);
+    s.check('and whether it is real: the official picture was compared, and nothing is held against a genuine card',
+      /^(Consistent with genuine|Nothing looks wrong)\.?$/.test(got.label) && /match/i.test(got.real), got.real);
+
     // "Scan another card" with the card just read still under the lens.
     await sleep(800);
     const tapAt = await page.evaluate(() => performance.now());
@@ -453,6 +495,46 @@ try {
     const reopened = { shutter: await isVisible(page, '#btn-shutter'), scanNext: await isVisible(page, '#btn-scan-next') };
     s.check('and the viewfinder reopened offers its shutter, not the last session\'s "Scan another card"',
       reopened.shutter && !reopened.scanNext, JSON.stringify(reopened));
+    s.check('no page errors', app.errors.length === 0, app.errors[0]);
+    await app.close();
+  });
+
+  /* ==================================================================== */
+  // The back held up first, then the card turned over. The feed goes round, so
+  // the back comes past again too, but the first card a new camera session
+  // sees is the back, and the card just read is never taken twice by itself:
+  // what is captured after the tap is the front, whenever the tap falls.
+  const bothSides = cardBack().then((back) => swapFeed([{ source: back, frames: 60 }, { frames: 5 }, { source: cardImage('base1-58'), frames: 35 }]));
+  await onFeed('the back of a card, then its front', bothSides, async (browser) => {
+    const app = await openAndTap(browser, () => {
+      window.__fires = [];
+      const fire = fireCapture;
+      window.fireCapture = function (how) { window.__fires.push(how); return fire(how); };
+    });
+    const { page } = app;
+    // A front held like this is taken at the eighth or ninth tick. When 25 have
+    // gone by with nothing taken the shutter is pressed, with the back still in
+    // view, so that what follows is seen whether or not the page took it itself.
+    await until(page, () => window.__fires.length > 0 || CAM.framesSeen >= 25);
+    const byItself = await page.evaluate(() => window.__fires.length === 1 && window.__fires[0] === 'auto');
+    const waited = byItself ? '' : await hint(page);
+    s.check('a card\'s back held in the frame is captured by itself, as a front is', byItself,
+      byItself ? 'auto' : 'nothing taken in 25 ticks, under the words "' + waited + '"');
+    if (!byItself) await tryClick(page, '#btn-shutter');
+    const taken = await until(page, () => LAST_RESULT && !document.getElementById('results').hidden && !CAM.firing, null, 30000);
+    if (!taken) throw new Error('no report on the back: "' + await hint(page) + '"');
+    const first = await answers(page);
+    s.check('it is called the back of a card, with no card named and no price', first.shownBack && /back of a card/i.test(first.name) && !first.set && !/[$€]\s?\d/.test(first.worth),
+      first.name + ' | ' + first.set + ' | ' + first.worth);
+    s.check('which says to scan the front next, with "Scan another card" there to do it',
+      /scan its front/i.test(first.next) && await isVisible(page, '#btn-scan-next'), first.next);
+    await page.evaluate(() => { window.__first = LAST_RESULT; });
+    const tapped = await tryClick(page, '#btn-scan-next');
+    const turned = tapped && await until(page, () => LAST_RESULT !== window.__first && !document.getElementById('results').hidden && !CAM.firing, null, 30000);
+    const then = await answers(page);
+    s.check('the front is captured after that, and named', turned && !then.shownBack && then.top === 'base1-58' && then.name === 'Pikachu', then.name + ' | ' + then.set);
+    s.check('and its report has the back in it, from the photo before', turned && !!then.back && then.back.state === 'match' && /photo before/i.test(then.back.say) && /front and back/i.test(then.real),
+      (then.back ? then.back.say : 'no back') + ' | ' + then.real);
     s.check('no page errors', app.errors.length === 0, app.errors[0]);
     await app.close();
   });
