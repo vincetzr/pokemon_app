@@ -14,11 +14,13 @@ const browser = await launch();
 try {
   const app = await openApp(browser, server, { shards: true });
   const info = await app.page.evaluate(() => ({
-    cards: CARDS.length, extra: CORPUS.extraLoaded, bakedAt: CORPUS.bakedAt || null,
+    own: CORPUS.cards0, extra: CORPUS.extraLoaded, catalogue: CATALOGUE.cards, cards: CARDS.length,
   }));
   s.section('the page');
-  s.check('the corpus island parses', info.cards > 2000, info.cards + ' cards');
+  s.check('the corpus island parses', info.own > 2000, info.own + ' cards');
   s.check('the lazy shards load from the served folder', info.extra > 0, '+' + info.extra);
+  s.check('and so does the rest of the English catalogue', info.catalogue > 15000 && info.cards === info.own + info.extra + info.catalogue,
+    '+' + info.catalogue + ', ' + info.cards + ' in all');
 
   s.section('a scan, end to end');
   const r = await scan(app.page, await photo('base1-4'));
