@@ -3978,8 +3978,8 @@ function layCheck(photo, layer) {
   // clearly brighter than the rest of the photo says it should be.
   const kept = tiles.map((t) => t.contrast).sort((a, b) => a - b)[tiles.length >> 1] || 1;
   const usual = lightLine(tiles.filter((t) => t.v >= 0.85));
-  const read = tiles.filter((t) => t.v >= 0.7 ||
-    (t.contrast >= kept / 3 && !(usual && t.light - (usual.gain * t.own + usual.lift) > LAMP_LIFT)));
+  for (const t of tiles) t.lit = usual ? t.light - (usual.gain * t.own + usual.lift) : 0;
+  const read = tiles.filter((t) => t.v >= 0.7 || (t.contrast >= kept / 3 && t.lit <= LAMP_LIFT));
   for (const [part, from, to] of LAY_REGIONS) {
     const v = read.filter((t) => t.down >= from && t.down < to).map((t) => t.v).sort((a, b) => a - b), n = v.length;
     out[part] = { n, median: n ? v[n >> 1] : null, low: n ? v[Math.floor(n * 0.1)] : null,
@@ -4013,6 +4013,96 @@ function lightLine(tiles) {
 /** Brighter than its exposure explains by this much, on a scale of 255, and there is a lamp on it. */
 const LAMP_LIFT = 18;
 
+/**
+ * The places where the print itself is not the official print: patches of
+ * touching tiles that disagree, largest first.
+ *
+ * One poor tile is a speck of dust or a badly scanned corner of the official
+ * picture. A patch of them is something printed differently — or a finger, or a
+ * foil catching the light, which is why this only ever says where to look.
+ */
+function printDifferences(check) {
+  const poor = new Map(check.tiles.filter((t) => t.v < PRINT_POOR).map((t) => [t.x + ',' + t.y, t]));
+  const patches = [];
+  while (poor.size) {
+    const [first] = poor.keys(), queue = [poor.get(first)], patch = [];
+    poor.delete(first);
+    while (queue.length) {
+      const t = queue.pop();
+      patch.push(t);
+      for (const [dx, dy] of [[LAY_TILE, 0], [-LAY_TILE, 0], [0, LAY_TILE], [0, -LAY_TILE]]) {
+        const k = (t.x + dx) + ',' + (t.y + dy);
+        if (poor.has(k)) { queue.push(poor.get(k)); poor.delete(k); }
+      }
+    }
+    if (patch.length < PRINT_PATCH) continue;
+    const x0 = Math.min(...patch.map((t) => t.x)), x1 = Math.max(...patch.map((t) => t.x)) + LAY_TILE;
+    const y0 = Math.min(...patch.map((t) => t.y)), y1 = Math.max(...patch.map((t) => t.y)) + LAY_TILE;
+    patches.push({ tiles: patch.length, x: x0 / LAY_W, y: y0 / LAY_H, w: (x1 - x0) / LAY_W, h: (y1 - y0) / LAY_H,
+      agreement: patch.reduce((sum, t) => sum + t.v, 0) / patch.length });
+  }
+  return patches.sort((a, b) => b.tiles - a.tiles);
+}
+/** A tile this poor disagrees, and this many of them touching are a difference in the print. */
+const PRINT_POOR = 0.6, PRINT_PATCH = 5;
+
+/**
+ * The card's colours against the official ones, with the light taken out.
+ *
+ * Any lamp, white balance or haze multiplies and lifts each channel, the same
+ * all over the card; that much is fitted and removed. What it cannot do is turn
+ * the hues, or drain the colour while leaving the light and dark alone. So two
+ * figures are left that mean something in words: how many degrees the colours
+ * are turned, and how strong they are beside the official ones.
+ */
+function printColour(photo, layer, check) {
+  const points = [];
+  for (const t of check.tiles) {
+    if (t.v < 0.6 || Math.abs(t.lit) > LAMP_LIFT * 0.6) continue;
+    const mine = [0, 0, 0], own = [0, 0, 0];
+    for (let y = t.y; y < t.y + LAY_TILE; y++) {
+      for (let x = t.x, i = (y * LAY_W + t.x) * 3; x < t.x + LAY_TILE; x++, i += 3) {
+        for (let k = 0; k < 3; k++) { mine[k] += photo.rgb[i + k]; own[k] += layer.rgb[i + k]; }
+      }
+    }
+    points.push({ mine: mine.map((v) => v / (LAY_TILE * LAY_TILE)), own: own.map((v) => v / (LAY_TILE * LAY_TILE)) });
+  }
+  if (points.length < 60) return null;
+  const argued = (off) => {
+    const usual = off.slice().sort((a, b) => a - b)[off.length >> 1], loose = Math.max(3, 2 * usual);
+    return off.map((v) => 1 / (1 + (v / loose) * (v / loose)));
+  };
+  // One gain and one lift a channel.
+  const light = [0, 1, 2].map((k) => {
+    let w = points.map(() => 1), gain = 1, lift = 0;
+    for (let round = 0; round < 8; round++) {
+      let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+      points.forEach((p, i) => { const q = w[i]; n += q; sx += q * p.own[k]; sy += q * p.mine[k]; sxx += q * p.own[k] * p.own[k]; sxy += q * p.own[k] * p.mine[k]; });
+      const d = n * sxx - sx * sx;
+      gain = d > 1 ? (n * sxy - sx * sy) / d : 1;
+      lift = (sy - gain * sx) / n;
+      w = argued(points.map((p) => Math.abs(p.mine[k] - gain * p.own[k] - lift)));
+    }
+    return { gain, lift };
+  });
+  // Colour as a point on a wheel: how far from grey, and in which direction.
+  const wheel = (c) => [c[0] - (c[1] + c[2]) / 2, (c[1] - c[2]) * 0.866];
+  const pairs = points.map((p) => [wheel(p.mine.map((v, k) => (v - light[k].lift) / Math.max(0.08, light[k].gain))), wheel(p.own)]);
+  let w = pairs.map(() => 1), re = 1, im = 0, own = 1;
+  for (let round = 0; round < 8; round++) {
+    re = im = own = 0;
+    pairs.forEach(([a, b], i) => {
+      re += w[i] * (b[0] * a[0] + b[1] * a[1]); im += w[i] * (b[0] * a[1] - b[1] * a[0]); own += w[i] * (b[0] * b[0] + b[1] * b[1]);
+    });
+    if (!(own > 0)) return null;
+    w = argued(pairs.map(([a, b]) => Math.hypot(a[0] - (re * b[0] - im * b[1]) / own, a[1] - (im * b[0] + re * b[1]) / own)));
+  }
+  // A card with hardly any colour on it cannot be asked what colour it is.
+  const vivid = Math.sqrt(pairs.reduce((sum, [, b]) => sum + b[0] * b[0] + b[1] * b[1], 0) / pairs.length);
+  return { turn: Math.atan2(im, re) * 180 / Math.PI, strength: Math.hypot(re, im) / own, vivid, tiles: points.length,
+    light: light.map((l) => [l.gain, l.lift]) };
+}
+
 /** What a picture has to agree on to be believed (see layCheck for the measurements). */
 const LOOK = {
   /**
@@ -4030,12 +4120,12 @@ const LOOK = {
   margin: 0.03, weight: 0.02,
   /** The poor tiles of the text, below which the wording is not this printing's at all. */
   wording: 0.5,
-  /** When the name is already sure: which of its printings are worth fetching. The true one was within 0.05 of the best in 99.7%. */
-  within: 0.06, printings: 5,
+  /** When the name is already sure: how close behind the best a printing must be to be worth fetching, and how many. */
+  within: 0.06, printings: 3,
+  /** When it is not: how many cards, the way up that matched better and then the other. The right one was first or second on every one of 1,212 photos. */
+  cards: 5, turned: 2,
   /** How alike two cards' own artwork must be, in the build's fingerprints, to be the same picture reprinted — and how many such to fetch. */
   twin: 0.8, twins: 8,
-  /** When it is not: how many cards, the way up that matched better and then the other. */
-  cards: 8, turned: 4,
 };
 
 /**
@@ -4075,7 +4165,7 @@ function twinsOf(card) {
 /**
  * Settle the match against the official pictures themselves.
  *
- * Fetches the shortlist's pictures — one to three as a rule, eight when the
+ * Fetches the shortlist's pictures — one to three as a rule, five when the
  * fingerprint could not even name the card — and lays the photo over each.
  * Three things come out that the fingerprint could not say: that this IS that
  * picture, whatever a lamp did to the score; which of several printings of one
@@ -4158,13 +4248,13 @@ async function lookCloser(id, limit) {
   // A printing whose picture could not be fetched has not been ruled out.
   const open = unseen.reduce((sum, e) => sum + (nameKey(e.card) === nameKey(best.entry.card) ? Math.max(0.12, e.probability || 0) : 0), 0);
   // Nor has one this build does not carry, when the number is not this one's.
-  const held = Math.max(0, 0.995 - open) * (number && words ? 1 : 0.5);
+  const held = Math.max(0, MATCH_MAX_SHOWN - open) * (number && words ? 1 : 0.5);
   const order = [...same, ...reading.list.filter((e) => !same.includes(e))];
   const rest = 1 - held, restAll = order.slice(same.length).reduce((sum, e) => sum + (e.probability || 0), 0) || 1;
   const candidates = order.map((e, i) => ({
     ...e,
     confirmed: i < same.length,
-    nameProbability: nameKey(e.card) === nameKey(best.entry.card) ? 0.995 : 0.005,
+    nameProbability: nameKey(e.card) === nameKey(best.entry.card) ? MATCH_MAX_SHOWN : 1 - MATCH_MAX_SHOWN,
     probability: i < same.length ? held * shares[i] / all : (number && words ? rest * (e.probability || 0) / restAll : Math.min(e.probability || 0, rest / 4)),
   }));
   candidates.sort((a, b) => (b.confirmed - a.confirmed) || b.probability - a.probability || b.score - a.score);
