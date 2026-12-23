@@ -1,5 +1,5 @@
 {
- "version": "2026-12-23",
+ "version": "2026-12-23.2",
  "source": "TCGdex cards-database ec9cef5d 2026-12-22",
  "cards": 18115,
  "sets": 183,
@@ -27,5 +27,6 @@
   }
  ],
  "meta": "cards.json",
- "alias": "alias.json"
+ "alias": "alias.json",
+ "products": "TCGplayer, via TCGCSV, 2026-12-23"
 }

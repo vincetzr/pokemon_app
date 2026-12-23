@@ -40,7 +40,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { transformSync } from 'esbuild';
-import { BYTES, fingerprint } from './lib/fingerprint.mjs';
+import { BYTES, fingerprint, nibbles } from './lib/fingerprint.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (name, fallback) => { const i = process.argv.indexOf('--' + name); return i > 0 ? process.argv[i + 1] : fallback; };
@@ -226,10 +226,6 @@ function aliases(existing, cards, sets) {
 
 /* ------------------------------------------------------------------------ */
 
-const nibbles = (bytes, out, at) => {
-  for (let i = 0; i < bytes.length; i += 2) out[at + (i >> 1)] = (Math.round(bytes[i] / 17) << 4) | Math.round(bytes[i + 1] / 17);
-  return at + (bytes.length >> 1);
-};
 /** What the cache keeps of each image: every part any version of the matcher has used. */
 const PACKED = BYTES.hash + BYTES.sig + (BYTES.full + BYTES.art + BYTES.coarse) / 2;
 /** What is shipped: the two rank grids out of the middle of it. */
@@ -318,4 +314,4 @@ writeFileSync(join(OUT, 'index.json'), JSON.stringify({
 const size = (f) => statSync(join(OUT, f)).size;
 log('wrote docs/catalogue:', ready.length, 'cards from', usedSets.length, 'sets,',
   (parts.reduce((s, p) => s + size(p.file), 0) / 1e6).toFixed(1) + ' MB of fingerprints,', (size('cards.json') / 1e6).toFixed(2) + ' MB of names,', (size('alias.json') / 1e3).toFixed(0) + ' kB of aliases');
-log('now set CATALOGUE_VERSION in scripts/scanner-template.html to', stamp);
+log('now run scripts/match-products.mjs, which checks the product numbers against TCGplayer\'s own lists, and then set CATALOGUE_VERSION in scripts/scanner-template.html');

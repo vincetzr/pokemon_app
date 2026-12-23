@@ -1074,9 +1074,16 @@
         <p class="note" id="back-state" hidden style="margin:10px 0 0" aria-live="polite"></p>
         <input type="file" id="file-back" accept="image/*" capture="environment">
 
-        <h3>Test it by hand</h3>
-        <p class="note">The paper is what copies get wrong, and no photo shows it. These take a minute and do the card no harm. Tap what you find.</p>
-        <ol class="hands" id="hands"></ol>
+        <div id="by-hand">
+          <h3>Test it by hand</h3>
+          <p class="note">The paper is what copies get wrong, and no photo shows it. These take a minute and do the card no harm. Tap what you find.</p>
+          <ol class="hands" id="hands"></ol>
+        </div>
+        <div id="by-label" hidden>
+          <h3>Test it by its label</h3>
+          <p class="note">In a sealed holder the card cannot be tested by hand. Look up the number on the label on the website of the company that
+            graded it: it says which card that holder is for, and often shows it. Holders are copied too, so compare the picture with yours.</p>
+        </div>
 
         <!-- Two more checks that need something of the reader: a few seconds
              of video, and a key. Folded, because the four above settle more. -->
@@ -1390,7 +1397,7 @@ async function loadExtraCards() {
  */
 const CATALOGUE_DIR = 'catalogue/';
 /** Bump whenever docs/catalogue is rewritten — the files are fetched force-cache. */
-const CATALOGUE_VERSION = '2026-12-23';
+const CATALOGUE_VERSION = '2026-12-23.2';
 const catalogueUrl = (name) => new URL(CATALOGUE_DIR + name + '?v=' + encodeURIComponent(CATALOGUE_VERSION), location.href).href;
 
 /** Which card database entry each card already in the build is, for its live price. */
@@ -2779,6 +2786,9 @@ function geometrySignal(input) {
           ? 'The outline was offered for you to check because it was not found confidently, and ' +
             'it was analysed as offered. That is not a measurement of the card\'s edge, so its ' +
             'proportions are not scored. Identification and pricing are unaffected.'
+          : input.method === 'picture'
+            ? 'The outline found in the photo was not quite the card\'s, and was put right by laying the official picture over it. ' +
+              'That says where the card is, not what shape it is, so its proportions are not scored.'
           : input.method === 'frame'
             ? 'The card was framed by the edges of the image itself, so the proportions are the ' +
               'image\'s rather than a measurement of the card.'
@@ -3632,6 +3642,27 @@ const LAY_STRIP = 0.895;
 /** What the strip has to say, and how clearly, to be believed over the rest of the card. */
 const LAY_STRIP_SAYS = { weight: 0.02, margin: 0.12 };
 
+/** How much brighter this tile of the photo is than this picture says it should be, in the light layCheck measured. */
+function layLit(layer, x, y) {
+  return layer.light ? tileLight(layer.photo, x, y).mean - (layer.light.gain * tileLight(layer.luma, x, y).mean + layer.light.lift) : 0;
+}
+
+/** Has a lamp washed this tile out, by this picture's account of it: too bright, or with too little of its contrast left? As in layCheck. */
+function layWashed(layer, x, y) {
+  return !!layer.light && (layLit(layer, x, y) > LAMP_LIFT ||
+    tileLight(layer.photo, x, y).spread / Math.max(1, tileLight(layer.luma, x, y).spread) < layer.light.kept / 3);
+}
+
+/** Is there a lamp on this tile or on one next to it: next to white, and by both pictures' account not so by itself? */
+function layNearLamp(A, B, x, y) {
+  for (let yy = Math.max(0, y - LAY_TILE); yy <= Math.min(LAY_H - LAY_TILE, y + LAY_TILE); yy += LAY_TILE) {
+    for (let xx = Math.max(0, x - LAY_TILE); xx <= Math.min(LAY_W - LAY_TILE, x + LAY_TILE); xx += LAY_TILE) {
+      if (tileLight(A.photo, xx, yy).mean > 225 && layLit(A, xx, yy) > LAMP_LIFT && layLit(B, xx, yy) > LAMP_LIFT) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Which of two pictures the photo is of, asked only where they differ.
  *
@@ -3673,6 +3704,13 @@ function tellApart(photo, A, B) {
     if (v === null || v >= alike) return;
     const a = layAgreement(photo, A, x, y), b = layAgreement(photo, B, x, y);
     if (a === null || b === null) return;
+    // A tile half in a lamp agrees a little with either, and by chance more
+    // with one: enough of those had settled a card whose number was under it.
+    if (Math.max(a, b) < 0.7 && layWashed(A, x, y) && layWashed(B, x, y)) return;
+    // And beside a lamp, print that is not to be seen may be there all the
+    // same: the pale foot of a Japanese card agreed with the lamp's soft edge,
+    // and the English card it lay on, whose foot is dark with text, lost by it.
+    if (layWashed(a >= b ? B : A, x, y) && layNearLamp(A, B, x, y)) return;
     const g = (alike - v) * (alike - v) * Math.max(0, Math.max(a, b) - 0.3);
     if (g <= 0) return;
     const down = (y + LAY_TILE / 2) / LAY_H, t = down >= LAY_STRIP ? strip : rest;
@@ -3805,6 +3843,7 @@ function layCheck(photo, layer) {
   // clearly brighter than the rest of the photo says it should be.
   const kept = tiles.map((t) => t.contrast).sort((a, b) => a - b)[tiles.length >> 1] || 1;
   const usual = lightLine(tiles.filter((t) => t.v >= 0.85));
+  layer.light = usual && { ...usual, kept };
   for (const t of tiles) t.lit = usual ? t.light - (usual.gain * t.own + usual.lift) : 0;
   const read = tiles.filter((t) => t.v >= 0.7 || (t.contrast >= kept / 3 && t.lit <= LAMP_LIFT));
   // How much of the picture's light and dark this photo keeps where they agree.
@@ -4014,10 +4053,21 @@ const LOOK = {
    * printing against the English picture 98% kept less than 0.8 of the text.
    */
   textKept: 0.8, nameKept: 0.88,
-  /** The number: its three worst tiles, and how much of the official print is there under them. */
-  number: 0.65, numberKept: 0.7,
+  /**
+   * The number: its three worst tiles, and how much of the official print is
+   * there under them. Of 1,300 readings none of the right printing was below
+   * both, plain or under foil; of other printings of the picture 55% were.
+   */
+  number: 0.7, numberKept: 0.7,
   /** Between two printings: how far ahead, and on how much. Of 477 readings, none past both was wrong. */
   margin: 0.03, weight: 0.02,
+  /**
+   * The same, by other publishers' pictures, whose scans differ in small ways
+   * that say nothing about the printing. A number told apart by them stands at
+   * 0.55 on 1.0; the scans' own differences, with that number under a lamp, at
+   * 0.09 on 0.02.
+   */
+  second: { margin: 0.12, weight: 0.1 },
   /** When the name is already sure: how close behind the best a printing must be to be worth fetching, and how many. */
   within: 0.06, printings: 3,
   /** When it is not: how many cards, the way up that matched better and then the other. The right one was first or second on every one of 1,212 photos. */
@@ -4035,7 +4085,7 @@ const LOOK = {
  * with nothing to tell it from, the Fossil one was settled on.
  */
 function twinsOf(card) {
-  const n = FP_BYTES.art, name = nameId(card), mine = family(card), at = fieldSlot(card) * n;
+  const n = FP_BYTES.art, name = nameId(card), mine = family(card);
   const centred = (from) => {
     let mean = 0;
     for (let i = 0; i < n; i++) mean += FIELD.art[from + i];
@@ -4047,24 +4097,29 @@ function twinsOf(card) {
     for (let i = 0; i < n; i++) v[i] /= q;
     return v;
   };
-  const a = centred(at), found = new Map();
+  // Any record of the card will do: the common Base Set print is known by a
+  // small dark picture of its own, and its reprints are more like the scans of
+  // the Shadowless one.
+  const own = versionsOf(card).map((c) => centred(fieldSlot(c) * n)), found = new Map();
   for (const c of CARDS) {
     if (nameId(c) !== name || family(c) === mine) continue;
     const b = centred(fieldSlot(c) * n);
-    let r = 0;
-    for (let i = 0; i < n; i++) r += a[i] * b[i];
+    let r = -1;
+    for (const a of own) { let q = 0; for (let i = 0; i < n; i++) q += a[i] * b[i]; r = Math.max(r, q); }
     if (r < LOOK.twin) continue;
     const f = family(c), had = found.get(f);
-    if (!had || (particularVersion(had.card) && !particularVersion(c))) found.set(f, { card: c, alike: had ? Math.max(r, had.alike) : r });
+    if (!had || r > had.alike) found.set(f, { card: c, alike: r });
   }
-  return [...found.values()].sort((p, q) => q.alike - p.alike).map((x) => x.card);
+  return [...found.values()].sort((p, q) => q.alike - p.alike).map((x) => versionsOf(x.card)[0]);
 }
 
 /**
  * Of several pictures that all lie on the photo, the one it is of — found by
  * asking which of two until one is left — and those it could as well be.
+ * `bar` is how far ahead it has to be, when not the usual (LOOK).
  */
-function pickLaid(photo, laid) {
+function pickLaid(photo, laid, bar) {
+  const { margin, weight } = bar || LOOK;
   let best = laid[0];
   for (const other of laid.slice(1)) if (tellApart(photo, best.layer, other.layer).margin < 0) best = other;
   const ties = [], sold = productOf(best.entry.card);
@@ -4072,7 +4127,7 @@ function pickLaid(photo, laid) {
     if (other === best) continue;
     const r = tellApart(photo, best.layer, other.layer);
     other.lost = r;
-    other.clear = r.margin >= LOOK.margin && r.weight >= LOOK.weight;
+    other.clear = r.margin >= margin && r.weight >= weight;
     // Two prints of one card are not two cards: only which print it is stays
     // open. Nor are two numbers sold as one product, as in the Trainer Kits.
     const same = family(other.entry.card) === family(best.entry.card) || (sold && productOf(other.entry.card) === sold);
@@ -4169,7 +4224,7 @@ async function lookCloser(id, limit) {
         }
       }
       // Believed over the first pictures when it settles what they did not.
-      const second = again.length === 1 + settled.ties.length ? pickLaid(photo, again) : null, d = second && second.best.check;
+      const second = again.length === 1 + settled.ties.length ? pickLaid(photo, again, LOOK.second) : null, d = second && second.best.check;
       if (second && !second.ties.length && layWords(d) && layNumber(d) && layWording(d)) {
         const f = family(second.best.entry.card);
         settled = { ...second, laid: [...second.laid, ...laid.filter((x) => family(x.entry.card) !== f && !second.laid.some((y) => y.print === x.print))] };
@@ -4337,7 +4392,9 @@ function comparePrint(photo, picture, laid, stamped) {
     const readable = c.n >= PART_READ.tiles && seen >= PART_READ.share;
     const missing = c.kept !== null && c.n >= PART_READ.tiles && c.kept < PART_KEPT[part];
     return { part, seen, kept: c.kept, where: here,
-      state: !words && part !== 'art' ? 'other' : here.length || missing ? 'differs' : readable ? 'match' : 'hidden' };
+      state: !words && part !== 'art' ? 'other' : here.length || missing ? 'differs'
+        // The strip is mostly bare card: it matches when its number does.
+        : readable && (part !== 'strip' || (c.digits && layNumber(check))) ? 'match' : 'hidden' };
   });
   // A part that is not there as a whole, with no one patch to point at: point
   // at the tiles in it that agree least.
@@ -4389,6 +4446,11 @@ const REFERENCE_WEIGHT = 1.0;
  * "genuine", and a difference is somewhere to look and never "fake": a finger,
  * a sticker and a scratch print nothing, but they do cover print.
  */
+/** Is it sure enough which card this is to hold the photo against its picture? */
+function comparable(candidate) {
+  return !!candidate && !!(candidate.confirmed || candidate.picked || namePick([candidate]));
+}
+
 async function referenceSignal(readings, candidate, ctx) {
   const ID = 'reference', LABEL = 'Comparison with the official picture';
   const stand = (status, reason, whyShort, extra) =>
@@ -4398,7 +4460,7 @@ async function referenceSignal(readings, candidate, ctx) {
     return stand('error', 'This page was opened from a file, so it cannot fetch the official picture to compare with. ' +
       'Open it over the web and this check runs.', 'could not fetch the official picture from a local file');
   }
-  if (!candidate || !(candidate.confirmed || candidate.picked || namePick([candidate]))) {
+  if (!comparable(candidate)) {
     return stand('insufficient_data', 'It is not settled which card this is, so there is no official picture to compare it with.',
       'needs to know which card this is first');
   }
@@ -7277,12 +7339,17 @@ async function followPick(result, card) {
 
   if (result.referenceCard && result.referenceCard.id === card.id) return;
   result.referenceCard = card;
+  replaceSignal(result, { ...abstain('reference', 'Comparison with the official picture', REFERENCE_WEIGHT, 'insufficient_data',
+    'Your photo is being held against the official picture of ' + card.name + '.'), pending: true, whyShort: 'is still being made' });
   let ref;
   try {
     // The reader's pick IS the identification, so it is compared as a sure
     // one; whether the photo lines up with that card's image is still measured.
     ref = await referenceSignal(result.readings, { card, picked: true }, { subject: result.subject });
-  } catch { return; }
+  } catch {
+    ref = { ...abstain('reference', 'Comparison with the official picture', REFERENCE_WEIGHT, 'error', 'The comparison with the official picture of ' +
+      card.name + ' could not be made.'), whyShort: 'could not be made' };
+  }
   if (LAST_RESULT !== result || chosenCard(result) !== card) return;
   // The comparison settles which way up the card is against the card itself;
   // if the picked card's image says the other way, show it that way.
@@ -7300,7 +7367,7 @@ async function followPick(result, card) {
  *  settled), for the result it was picked on. Everything redrawn after the
  *  fact — a check landing late, a surface capture — redraws for THIS card, not
  *  for a top match the reader has already corrected. */
-const CHOSEN = { result: null, card: null };
+const CHOSEN = { result: null, card: null, auto: false };
 function chosenCard(result) {
   return CHOSEN.result === result ? CHOSEN.card : null;
 }
@@ -7308,7 +7375,7 @@ function chosenCard(result) {
 async function selectCard(card, btn, opts) {
   ++SELECT_TOKEN;
   const result = LAST_RESULT;
-  if (result) { CHOSEN.result = result; CHOSEN.card = card; }
+  if (result) Object.assign(CHOSEN, { result, card, auto: !!(opts && opts.auto) });
   document.querySelectorAll('.cand[aria-pressed=true]').forEach((b) => b.setAttribute('aria-pressed', 'false'));
   if (btn) btn.setAttribute('aria-pressed', 'true');
   renderCentering(card);
@@ -7659,6 +7726,7 @@ function centeringChart(m) {
 
 /** TCGplayer's names for the printings, from either spelling of them: the live database's keys and the page's own records'. */
 const PRINTING_NAMES = {
+  __proto__: null,          // looked up with somebody else's words: "constructor" is not a printing
   normal: 'Normal', holofoil: 'Holofoil', reverseHolofoil: 'Reverse Holofoil', 'reverse-holofoil': 'Reverse Holofoil',
   '1stEdition': '1st Edition', '1st-edition': '1st Edition',
   '1stEditionHolofoil': '1st Edition Holofoil', '1st-edition-holofoil': '1st Edition Holofoil',
@@ -7701,7 +7769,7 @@ function versionsOf(card) {
 
 /** What sets a version apart, or '' for the card itself. */
 function versionLabel(card) {
-  if (/shadowless/i.test(card.setName || '')) return 'Shadowless';
+  if (/shadowless/i.test(card.setName || '')) return 'Shadowless' + (card.finish ? ', ' + card.finish : '');
   return card.finish ? card.finish.charAt(0).toUpperCase() + card.finish.slice(1) : '';
 }
 
@@ -7709,13 +7777,20 @@ function versionLabel(card) {
 
 const LIVE_API = 'https://api.tcgdex.net/v2/en/cards/';
 const LIVE_TIMEOUT_MS = 8000;
+/** How long today's price waits for the archive before it is shown without its chart. */
+const ARCHIVE_GRACE_MS = 1200;
 /** How long an answer is good for within one visit; the source itself moves once a day. */
 const LIVE_KEPT_MS = 30 * 60 * 1000;
 const LIVE_ANSWERS = new Map();
 
+/** Is this a card today's prices can be asked for? */
+function hasLivePrice(card) {
+  return /^https?:$/.test(location.protocol) && !!(card.tcgdex || CARD_ALIASES[card.id]);
+}
+
 /** Today's prices for one card, or null: no such card there, no network, or no answer in time. */
 function livePrices(card) {
-  if (!/^https?:$/.test(location.protocol) || !(card.tcgdex || CARD_ALIASES[card.id])) return Promise.resolve(null);
+  if (!hasLivePrice(card)) return Promise.resolve(null);
   const id = family(card), had = LIVE_ANSWERS.get(id);
   if (had && Date.now() - had.at < LIVE_KEPT_MS) return had.answer;
   const answer = (async () => {
@@ -7799,7 +7874,7 @@ function historyFile(name) {
   if (!HISTORY_CACHE.has(name)) {
     const file = (async () => {
       try {
-        const res = await fetch(new URL('history/' + name + '?v=' + encodeURIComponent(HISTORY_VERSION), location.href).href, { cache: 'force-cache' });
+        const res = await fetchWithin(new URL('history/' + name + '?v=' + encodeURIComponent(HISTORY_VERSION), location.href).href, { cache: 'force-cache' }, LIVE_TIMEOUT_MS);
         return res.ok ? await res.json() : null;
       } catch { return null; }
     })();
@@ -7809,13 +7884,14 @@ function historyFile(name) {
   return HISTORY_CACHE.get(name);
 }
 
-/** One record's printings as the archive has them: [{ printing, label, product, points }], oldest point first. */
+/** One record's printings as the archive has them: [{ printing, label, product, points }], oldest point first; null when it could not be read. */
 async function archivedPrices(card) {
   const rest = !!card.tcgdex, id = String(card.id);
   const file = rest ? 'cat-' + String(historyBucket(id, CATALOGUE_HISTORY_BUCKETS)).padStart(3, '0')
     : 'hist-' + String(historyBucket(id, HISTORY_BUCKETS)).padStart(2, '0');
   const bucket = await historyFile(file + '.json');
-  const entry = bucket && bucket.cards && bucket.cards[id], dates = (bucket && bucket.dates) || [];
+  if (!bucket) return null;
+  const entry = bucket.cards && bucket.cards[id], dates = bucket.dates || [];
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return [];
   const out = [];
   for (const name of Object.keys(entry)) {
@@ -7836,6 +7912,26 @@ async function archivedPrices(card) {
 
 /* --- putting them together ----------------------------------------------- */
 
+const SOLD_AS = { cards: 0, by: new Map() };
+/**
+ * Is this TCGplayer product another card's? The database gives a few cards the
+ * product of their namesake in the same set, and with it its price: every
+ * product here was checked against TCGplayer's own lists
+ * (scripts/match-products.mjs), so a price for one is refused to the other.
+ */
+function anothersProduct(product, card) {
+  if (SOLD_AS.cards !== CARDS.length) {
+    SOLD_AS.cards = CARDS.length;
+    SOLD_AS.by.clear();
+    for (const c of CARDS) {
+      const p = productOf(c);
+      if (p) SOLD_AS.by.set(p, (SOLD_AS.by.get(p) || []).concat(family(c)));
+    }
+  }
+  const owners = SOLD_AS.by.get(product);
+  return !!owners && !owners.includes(family(card));
+}
+
 /**
  * Every printing of one card, each with what is known of its price.
  *
@@ -7846,8 +7942,9 @@ async function archivedPrices(card) {
  */
 function buildOffers(card, versions, archived, live) {
   const offers = [];
-  archived.forEach((rows, i) => { for (const r of rows) offers.push({ ...r, card: versions[i], live: null, asked: null }); });
+  archived.forEach((rows, i) => { for (const r of rows || []) offers.push({ ...r, card: versions[i], live: null, asked: null }); });
   for (const l of live ? live.offers : []) {
+    if (l.product && anothersProduct(l.product, card)) continue;
     const had = offers.find((o) => o.printing === l.printing && o.product && o.product === l.product) ||
       offers.find((o) => (o.printing === null || o.printing === l.printing) && o.label === l.label);
     if (had) had.live = l;
@@ -7867,20 +7964,21 @@ function buildOffers(card, versions, archived, live) {
   if (!priced.length) {
     const h = versions.map((v) => v.headline).find((x) => x && x.amount > 0);
     if (h) priced = [{ printing: null, label: '', product: productOf(card), points: [], card, live: null, asked: null,
-      amount: h.amount, currency: h.currency, date: h.asOf, basis: h.source === 'tcgplayer' ? 'archive' : 'trend' }];
+      amount: h.amount, currency: h.currency, date: h.asOf, basis: h.source === 'tcgplayer' ? 'archive' : 'trend',
+      jumped: null, still: null, swing: null, rough: false, low: null }];
   }
 
   // A holo rare's plain copies are the odd ones out, a common's are the rule.
   const holo = /holo|rare|secret|promo/i.test(card.rarity || '');
   const place = (o) => {
     const i = PRINTING_ORDER.indexOf(o.printing);
-    return (o.label ? 100 : 0) + (i < 0 ? 50 : holo && o.printing === 'Normal' ? 3.5 : i) + (o.label === 'Shadowless' ? -30 : 0);
+    return (o.label ? 100 : 0) + (i < 0 ? 50 : holo && o.printing === 'Normal' ? 3.5 : i) + (/^Shadowless/.test(o.label) ? -30 : 0);
   };
   priced.sort((a, b) => place(a) - place(b) || b.amount - a.amount);
   for (const o of priced) {
     const said = PRINTING_SAID[o.printing] || '';
     const first = /^1st Edition/.test(o.printing || '');
-    o.said = !o.label ? (said === 'Holo' || said === 'Normal') && priced.some((x) => x.label === 'Shadowless') ? 'Unlimited' : said : o.label === 'Shadowless' ? (first ? '1st Edition' : 'Shadowless')
+    o.said = !o.label ? (said === 'Holo' || said === 'Normal') && priced.some((x) => /^Shadowless/.test(x.label)) ? 'Unlimited' : said : /^Shadowless/.test(o.label) ? (first ? o.label.replace('Shadowless', '1st Edition') : o.label)
       : o.label.replace(/ \(separate release\)$/, ', separate release') +
         (priced.some((x) => x !== o && x.label === o.label && x.product === o.product) && said ? ' · ' + said : '');
   }
@@ -7909,16 +8007,18 @@ const STILL_WEEKS = 8, JUMP = 1.8, SWING_WEEKS = 13;
  * they are rounded, marked as rough, and the range is given beside them.
  */
 function settlePrice(o) {
-  const points = o.points.slice(), live = o.live;
-  if (live && live.market !== null && live.date) {
-    if (points.length && points[points.length - 1].date >= live.date) points[points.length - 1] = { ...points[points.length - 1], amount: live.market };
+  const points = o.points.slice(), newest = points[points.length - 1];
+  // Today's, unless no day is given with it or the archive has a later one.
+  const live = o.live && o.live.market !== null && o.live.date && (!newest || o.live.date >= newest.date) ? o.live : null;
+  if (live) {
+    if (newest && newest.date === live.date) points[points.length - 1] = { ...newest, amount: live.market };
     else points.push({ date: live.date, amount: live.market, low: live.low });
   }
   o.points = points;
-  Object.assign(o, { amount: null, currency: 'USD', date: null, basis: null, jumped: null, still: null, swing: null, rough: false, low: live ? live.low : null });
+  Object.assign(o, { amount: null, currency: 'USD', date: null, basis: null, jumped: null, still: null, swing: null, rough: false, low: o.live ? o.live.low : null });
   const last = points[points.length - 1];
   if (last) {
-    Object.assign(o, { amount: last.amount, date: last.date, basis: live && live.market !== null ? 'live' : 'archive' });
+    Object.assign(o, { amount: last.amount, date: last.date, basis: live ? 'live' : 'archive' });
     if (o.low === null && last.low) o.low = last.low;
     const recent = points.slice(-5).map((p) => p.amount);
     if (recent.length >= 5) {
@@ -8074,7 +8174,7 @@ function movedOver(o, days) {
 /* --- the panel ----------------------------------------------------------- */
 
 /** What the value panel is showing. One card at a time, so one of these. */
-const WORTH = { card: null, offers: [], europe: null, live: false, pending: false, at: 0, condition: 'NM', all: false, why: '' };
+const WORTH = { card: null, offers: [], europe: null, live: false, pending: false, unread: false, at: 0, condition: 'NM', all: false, why: '' };
 let WORTH_TOKEN = 0;
 
 /** The printing on the panel, or null. */
@@ -8098,19 +8198,20 @@ function priceCaveat(result) {
  */
 async function showWorth(card, result) {
   const token = ++WORTH_TOKEN, mine = () => token === WORTH_TOKEN && LAST_RESULT === result;
-  Object.assign(WORTH, { card, offers: [], europe: null, live: false, pending: true, at: 0, condition: 'NM', all: false });
+  Object.assign(WORTH, { card, offers: [], europe: null, live: false, pending: true, unread: false, at: 0, condition: 'NM', all: false });
   renderWorth(result);
   const versions = versionsOf(card);
-  let live = null, answered = false;
+  let live = null, answered = false, archived = [], filed = false;
   const asking = livePrices(card).then((a) => { live = a; answered = true; });
-  const archived = await Promise.all(versions.map(archivedPrices));
-  if (!mine()) return;
+  const filing = Promise.all(versions.map(archivedPrices)).then((a) => { archived = a; filed = true; });
   const draw = () => {
+    if (!mine()) return;
     const had = worthOffer();
     WORTH.offers = buildOffers(card, versions, archived, live);
     WORTH.europe = live && live.europe;
     WORTH.live = !!live;
-    WORTH.pending = !answered;
+    WORTH.pending = !(answered && filed);
+    WORTH.unread = (answered && !live && hasLivePrice(card)) || archived.includes(null);
     // A printing picked while today's price was on its way stays picked.
     const same = had && WORTH.offers.findIndex((o) => o.printing === had.printing && o.label === had.label);
     const look = result && result.look;
@@ -8119,10 +8220,14 @@ async function showWorth(card, result) {
     renderWorth(result);
     if (LAST_RESULT === result) renderSummary(result, chosenCard(result));
   };
+  // The archive is beside the page and draws the chart, so it is waited for
+  // first; but a file that is slow to come does not hold today's price back.
+  await Promise.race([filing, asking.then(() => new Promise((done) => setTimeout(done, ARCHIVE_GRACE_MS)))]);
   draw();
-  if (answered) return;
-  await asking;
-  if (mine()) draw();
+  if (!(filed && answered)) {
+    await Promise.all([asking, filing]);
+    draw();
+  }
 }
 
 /** A price as it is said out loud in a sentence: to the cent under $100, whole dollars above. */
@@ -8153,7 +8258,8 @@ function renderWorth(result) {
   empty.hidden = !!o;
   if (!o) {
     empty.textContent = WORTH.pending ? 'Looking up today\'s price…'
-      : 'No price is recorded for this card, here or in today\'s listings. That usually means it hardly ever sells.';
+      : WORTH.unread ? 'Prices could not be fetched just now, so nothing is known of what this card sells for. Try again in a minute.'
+        : 'No price is recorded for this card, here or in today\'s listings. That usually means it hardly ever sells.';
     return;
   }
 
@@ -8253,7 +8359,7 @@ function renderWorth(result) {
 function soldUrl(o, graded) {
   const c = o.card, printing = o.printing || '';
   const words = [c.name, String(c.setName || '').replace(/\s*\(Shadowless\)/, ''), c.number ? c.number + (c.printedTotal ? '/' + c.printedTotal : '') : '',
-    /^1st Edition/.test(printing) ? '1st edition' : o.label === 'Shadowless' ? 'shadowless' : /Reverse/.test(printing) ? 'reverse holo' : '', graded ? 'PSA' : ''];
+    /^1st Edition/.test(printing) ? '1st edition' : /^Shadowless/.test(o.label) ? o.label.toLowerCase().replace(',', '') : /Reverse/.test(printing) ? 'reverse holo' : '', graded ? 'PSA' : ''];
   return 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(words.filter(Boolean).join(' ')) + '&LH_Sold=1&LH_Complete=1';
 }
 
@@ -8320,10 +8426,16 @@ function rollingMedian(values, window) {
 /** Round numbers for an axis from `min` to `max`, about `count` of them. */
 function axisSteps(min, max, count) {
   const raw = (max - min) / count, unit = Math.pow(10, Math.floor(Math.log10(raw)));
-  const step = [1, 2, 5, 10].map((k) => k * unit).find((s) => s >= raw);
-  const out = [];
-  for (let k = Math.ceil(min / step); k * step <= max; k++) out.push(Math.round(k * step * 1e4) / 1e4);
-  return out;
+  const at = (step) => {
+    const out = [];
+    for (let k = Math.ceil(min / step - 1e-9); k * step <= max + 1e-9; k++) out.push(Math.round(k * step * 100) / 100);
+    return out;
+  };
+  // The first round step no finer than asked for, or a finer one where that
+  // leaves a single line, which is no scale. Never finer than a cent.
+  const steps = [0.5, 1, 2, 5, 10].map((k) => Math.max(0.01, k * unit));
+  for (let i = steps.findIndex((s) => s >= raw); i > 0; i--) if (at(steps[i]).length > 1) return at(steps[i]);
+  return at(steps[0]);
 }
 
 const CHART_RANGES = [['6 months', 183], ['1 year', 366], ['All', Infinity]];
@@ -8408,16 +8520,19 @@ function priceChart(o) {
       // A single wild reading may run off the plot; it does not get to set the scale.
       if (points[i].amount < lineAll[i] * 1.5 && points[i].amount > lineAll[i] / 1.5) { min = Math.min(min, points[i].amount); max = Math.max(max, points[i].amount); }
     }
-    const room = Math.max((max - min) * 0.12, max * 0.04);
+    const room = Math.max((max - min) * 0.12, max * 0.04, 0.01);
     min = Math.max(0, min - room); max += room;
     const t0 = when(points[first].date), x = (i) => L + (end > t0 ? (when(points[i].date) - t0) / (end - t0) : 1) * (W - L - R);
     const y = (v) => T + (1 - (v - min) / (max - min)) * (H - T - B);
 
-    for (const v of axisSteps(min, max, 4)) {
+    // As many decimals as tell one line from the next, and the same on all of them.
+    const levels = axisSteps(min, max, 4), gap = levels.length > 1 ? levels[1] - levels[0] : 1, unit = max >= 1e6 ? 1e6 : max >= 10000 ? 1000 : 1;
+    const places = unit > 1 ? Math.max(0, Math.ceil(-Math.log10(gap / unit) - 1e-9)) : levels.some((v) => v % 1) ? 2 : 0;
+    for (const v of levels) {
       add('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: 'grid' });
       add('text', { x: L - 7, y: y(v) + 3.5, 'text-anchor': 'end', class: 'tick' },
-        new Intl.NumberFormat('en-US', { style: 'currency', currency: o.currency, minimumFractionDigits: v % 1 ? 2 : 0,
-          maximumFractionDigits: v % 1 ? 2 : 0, ...(max >= 10000 ? { notation: 'compact' } : {}) }).format(v));
+        new Intl.NumberFormat('en-US', { style: 'currency', currency: o.currency, minimumFractionDigits: places,
+          maximumFractionDigits: places, ...(max >= 10000 ? { notation: 'compact' } : {}) }).format(v));
     }
     // Months while there is room for them, years when there is not.
     const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -8791,6 +8906,113 @@ async function analyzePhoto(file, onStep, opts) {
   return better ? analyzeSource(source, onStep, { ...options, corners: better.corners, measured: better.measured, framedBy: better.framedBy }) : first;
 }
 
+/** How wide a copy of the photo the wider search looks at. Its corners are good to a third of a percent, and a match puts them right (snapFrame). */
+const GLANCE = 320;
+
+/**
+ * Every outline in a photo that could be a card's, the most solid first.
+ *
+ * detectCard is told where to look, and models the surface the card lies on
+ * from the strip round that place. Told the wrong place it samples the card
+ * itself, and finds a panel of it or nothing: two modern cards lying off to one
+ * side, filling most of the frame, came back as the middle of the photo. Asked
+ * at nine places, two sizes each, one of them is right, and the right outline is
+ * the one with nothing missing from it — 0.88 of its box and more was card, on
+ * seven such photos, against 0.38 to 0.87 of the wrong ones.
+ */
+function outlines(source) {
+  const k = Math.min(1, GLANCE / source.width), w = Math.round(source.width * k), h = Math.round(source.height * k);
+  const rgb = boxResize(source, w, h), image = new ImageData(w, h), found = [];
+  for (let i = 0; i < w * h; i++) { for (let c = 0; c < 3; c++) image.data[i * 4 + c] = rgb[i * 3 + c]; image.data[i * 4 + 3] = 255; }
+  const near = Math.hypot(source.width, source.height) * 0.02;
+  const look = (region) => {
+    let det = null;
+    try { det = detectCard(image, region); } catch { return; }
+    if (!cardOutline(det)) return;
+    const corners = det.corners.map((c) => ({ x: c.x / k, y: c.y / k })), solid = det.solidity || 0;
+    const had = found.find((f) => cornersApart(f.corners, corners) < near);
+    if (!had) found.push({ corners, solid });
+    else if (solid > had.solid) Object.assign(had, { corners, solid });
+  };
+  look();
+  const g = computeGuide(w, h);
+  for (const size of [1, 0.72]) {
+    for (const dy of [0, -0.13, 0.13]) {
+      for (const dx of [0, -0.17, 0.17]) {
+        const e = { x: g.x + g.w * (1 - size) / 2 + dx * w, y: g.y + g.h * (1 - size) / 2 + dy * h, w: g.w * size, h: g.h * size };
+        look({ expect: e, roi: expandRect(e, CAPTURE_ROI_MARGIN, w, h) });
+      }
+    }
+  }
+  return found.sort((a, b) => b.solid - a.solid);
+}
+
+/** How far apart two frames are, corner by corner, in pixels. */
+function cornersApart(a, b) {
+  return a.reduce((sum, c, i) => sum + Math.hypot(c.x - b[i].x, c.y - b[i].y), 0) / a.length;
+}
+
+/**
+ * A frame for a photo whose outline was not found surely enough to go ahead on:
+ * the first with a known card on it, held against that card's official picture.
+ * Null when there is none, and then the reader is asked.
+ *
+ * It used to ask at once. Of 56 photos of cards lying small, to one side or at
+ * a slant it asked on 17, and on 15 of those the outline it asked about was
+ * right.
+ */
+async function frameByCard(source, detection) {
+  const tried = [];
+  if (detection) tried.push(detection.corners);
+  for (const o of outlines(source)) if (!tried.some((c) => cornersApart(c, o.corners) < Math.hypot(source.width, source.height) * 0.02)) tried.push(o.corners);
+  for (const corners of tried.slice(0, 5)) {
+    await yieldToPaint();
+    const id = identify(rectifyCard(source, corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), 5);
+    if (!namePick(id.candidates)) continue;
+    const look = await lookCloser(id, 5);
+    // With no picture to be had, a match that needs none.
+    if (look && look.confirmed ? true : (!look || !look.fetched) && id.candidates[0].score >= CONFIDENT_MATCH) return corners;
+  }
+  // Nobody's front. The best of them may still be a back.
+  if (tried.length && (await compareBack(rectifyCard(source, tried[0], RECTIFIED_WIDTH, RECTIFIED_HEIGHT))).state !== 'unread') return tried[0];
+  return null;
+}
+
+/** A frame this far out, as a share of the card's width, is worth cutting out again; past the second, it is not this that is wrong. */
+const SNAP = { worth: 0.012, most: 0.25 };
+
+/**
+ * The frame the card was cut out with, put right by the official picture that
+ * was laid over it: where the picture's own corners fall in the photo. Null when
+ * the frame was right already.
+ *
+ * An outline found in a photo can be out by a few percent, by a shadow or a
+ * dark edge on a dark table. Nothing says so but the card, and what suffers is
+ * whatever is read near the edges: one genuine card was said to be printed
+ * differently because a tenth of it had been cut off.
+ */
+function snapFrame(corners, look, turned) {
+  const { picture, map } = look.layer, px = picturePixels(picture), unit = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const H = solveHomography(unit.map(([x, y]) => ({ x, y })), corners);
+  let out = unit.map(([u, v]) => {
+    // The point of the photo's grid that lies on this corner of the picture.
+    let x = u * LAY_W, y = v * LAY_H;
+    for (let round = 0; round < 8; round++) {
+      const q = mapAt(map, x, y);
+      x += (u * px.w - q[0]) * LAY_W / px.w;
+      y += (v * px.h - q[1]) * LAY_H / px.h;
+    }
+    const a = turned ? 1 - x / LAY_W : x / LAY_W, b = turned ? 1 - y / LAY_H : y / LAY_H, d = H[6] * a + H[7] * b + H[8];
+    return { x: (H[0] * a + H[1] * b + H[2]) / d, y: (H[3] * a + H[4] * b + H[5]) / d };
+  });
+  if (turned) out = [out[2], out[3], out[0], out[1]];
+  const side = (q, i, j) => Math.hypot(q[i].x - q[j].x, q[i].y - q[j].y);
+  const width = (side(corners, 0, 1) + side(corners, 3, 2)) / 2, off = cornersApart(corners, out) / width;
+  const shape = (side(out, 0, 1) + side(out, 3, 2)) / (side(out, 0, 3) + side(out, 1, 2));
+  if (!(off >= SNAP.worth && off <= SNAP.most) || Math.abs(shape - CARD_ASPECT) / CARD_ASPECT > 0.12) return null;
+  return out;
+}
+
 /**
  * When an AUTOMATIC frame gives a match nobody could stand behind, try the
  * other frames there are and keep one the matcher is sure of.
@@ -8798,9 +9020,9 @@ async function analyzePhoto(file, onStep, opts) {
  * Measured on frame-filling photos, tight crops and screenshots, the automatic
  * frame lands on the artwork window or an inner panel and the match scores
  * 0.66 to 0.70, while the right frame scores 0.80 to 0.97 — so the match score
- * is the arbiter. The candidates are the whole-photo detection, and the whole
- * image itself when the photograph is card-shaped (a crop or a screenshot of a
- * card). Nothing changes unless one of them clears CONFIDENT_MATCH; a card
+ * is the arbiter. The candidates are the whole-photo detection, the outlines
+ * the wider search finds, and the whole image itself when the photograph is
+ * card-shaped (a crop or a screenshot of a card). Nothing changes unless one of them clears CONFIDENT_MATCH; a card
  * that is simply not in the build clears it with none of them.
  */
 function rescueFrame(source, result) {
@@ -8813,16 +9035,18 @@ function rescueFrame(source, result) {
     const blind = detectCard(source);
     if (blind && blind.method === 'contour') quads.push({ corners: blind.corners, measured: blind });
   } catch { /* nothing to offer */ }
+  for (const o of outlines(source).slice(0, 3)) quads.push({ corners: o.corners, measured: null, framedBy: 'search' });
   if (H > W && Math.abs(W / H - CARD_ASPECT) / CARD_ASPECT <= ASPECT_TOLERANCE.nominal) {
     quads.push({ corners: [{ x: 0, y: 0 }, { x: W - 1, y: 0 }, { x: W - 1, y: H - 1 }, { x: 0, y: H - 1 }],
       measured: null, framedBy: 'image' });
   }
   const was = result.sourceCorners || [];
-  const diag = Math.hypot(W, H);
+  const diag = Math.hypot(W, H), tried = [];
   let best = null;
   for (const q of quads) {
     const moved = was.length === 4 ? q.corners.reduce((m, c, i) => m + Math.hypot(c.x - was[i].x, c.y - was[i].y), 0) / 4 : diag;
-    if (moved < diag * 0.02) continue;   // the frame already tried
+    if (moved < diag * 0.02 || tried.some((t) => cornersApart(t, q.corners) < diag * 0.02)) continue;   // a frame already tried
+    tried.push(q.corners);
     let id;
     try { id = identify(rectifyCard(source, q.corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), 3); } catch { continue; }
     const score = id.candidates[0] ? id.candidates[0].score : 0;
@@ -8929,7 +9153,7 @@ async function analyzeSource(source, onStep, opts) {
     cardCorners = slabCardQuad(detection.corners);
   }
 
-  const rectified = rectifyCard(source, cardCorners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT);
+  let rectified = rectifyCard(source, cardCorners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT);
 
   // Pixels across the card in the ORIGINAL photo. Rectification can upscale
   // but cannot add detail the camera never captured, so this is the honest
@@ -8975,10 +9199,25 @@ async function analyzeSource(source, onStep, opts) {
   step(5);
   await yieldToPaint();
   if (await catalogueReady(CATALOGUE_WAIT_MS)) step(5);   // said again, with the full count
-  const id = identify(rectified, 5);
+  let id = identify(rectified, 5);
   step(6);
   await yieldToPaint();
-  const look = await lookCloser(id, 5);
+  let look = await lookCloser(id, 5);
+  // The picture that lies on the photo knows where the card's corners are
+  // better than the outline did. Where that was out, the card is cut out again.
+  const snapped = look && look.confirmed ? snapFrame(cardCorners, look, id.halfTurned) : null;
+  let reframed = false;
+  if (snapped) {
+    const again = rectifyCard(source, snapped, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), id2 = identify(again, 5), look2 = await lookCloser(id2, 5);
+    if (look2 && look2.confirmed && family(look2.card) === family(look.card)) {
+      cardCorners = snapped;
+      rectified = again;
+      id = id2;
+      look = look2;
+      signals[0] = geometrySignal({ measuredAspect: 0, detectionConfidence: 0, method: 'picture', subject });
+      reframed = true;
+    }
+  }
   // Nobody's front: perhaps it is a back. Anyone thinking of fakes may well
   // show that first, and "none of the cards is clearly yours" is no answer.
   const turned = (look && look.confirmed) || namePick(id.candidates) ? null : await compareBack(rectified);
@@ -9093,7 +9332,7 @@ async function analyzeSource(source, onStep, opts) {
       ties: look.ties || [], rivals: look.rivals || [], asked: look.asked, fetched: look.fetched },
     // The card the comparison was made against, and whether the visual
     // inspection is still to be started once this is on screen.
-    referenceCard: id.candidates[0] ? id.candidates[0].card : null,
+    referenceCard: comparable(id.candidates[0]) ? id.candidates[0].card : null,
     visionWanted,
     // The photo was of a card's back, and how that compares with the official one.
     shownBack: !!shownBack,
@@ -9112,6 +9351,8 @@ async function analyzeSource(source, onStep, opts) {
     // top, so the inspector needs both, and neither survives the rectification.
     sourceImage: source,
     sourceCorners: cardCorners.map((c) => ({ x: c.x, y: c.y })),
+    // Whether the official picture put that outline right (snapFrame).
+    reframed,
     report: buildReport(signals, contextLimitations),
   };
 }
@@ -9451,7 +9692,7 @@ function namedCard(result, chosen) {
 /** What it is: the card's own words, the official picture beside the photo, and how it was settled. */
 function renderIdentity(result, chosen) {
   const card = namedCard(result, chosen), look = result.look, top = result.candidates && result.candidates[0];
-  const auto = !!card && !!top && card === top.card;
+  const auto = !!card && !!top && card === top.card && (!chosen || CHOSEN.auto || settledMatch(result));
   $('sum-name').textContent = card ? card.name : result.foreign ? result.foreign.name + ', in another language' : result.shownBack ? 'The back of a card' : 'Not settled';
   $('sum-set').textContent = card ? cardLine(card) : '';
   const sure = auto && settledMatch(result);
@@ -9468,13 +9709,18 @@ function renderIdentity(result, chosen) {
   } else if (!auto) {
     what = 'You picked this one.' + (referenceOf(result).status === 'ok' && !referenceOf(result).flag ? ' Your photo matches its official picture.' : '');
   } else if (sure && top.confirmed) {
-    what = look && !look.wording ? 'The artwork, the name and the number are this card\'s. The attack text is not: see “Is it real?”.'
-      : 'Checked against the official picture: the artwork, the wording and the number are this card\'s.';
+    const strip = (referenceOf(result).parts || []).find((p) => p.part === 'strip'), read = !strip || strip.state === 'match';
+    what = look && !look.wording ? 'The artwork, the name' + (read ? ' and the number' : '') + ' are this card\'s. The attack text is not: see “Is it real?”.'
+      : read ? 'Checked against the official picture: the artwork, the wording and the number are this card\'s.'
+        : 'Checked against the official picture: the artwork and the wording are this card\'s. The number could not be read.';
   } else if (sure) {
     what = 'Matched by its artwork. The official picture could not be fetched to check it against.';
   } else if (top.confirmed && look && look.ties && look.ties.length) {
     what = 'The artwork and wording match the official card, but it was printed more than once and the photo does not show which: ' +
       listed([card, ...look.ties].map((c) => c.setName + (c.number ? ' ' + c.number : ''))) + '. Tap yours below.';
+  } else if (top.confirmed && look && look.number && look.words) {
+    what = 'The artwork, the wording and the number look like this card\'s, but it was printed more than once, and the picture of another ' +
+      'printing could not be fetched to rule that one out. Tap yours below.';
   } else if (top.confirmed) {
     what = 'The artwork is this card\'s, but the number along the bottom does not look like it. If yours says something else, tap the right ' +
       'one below.';
@@ -9521,14 +9767,14 @@ function renderSummary(result, chosen) {
         : 'Settle which card it is first, and its price and chart open here.') + '</span>';
   } else if (!o) {
     worth = '<span class="say">' + (WORTH.pending || WORTH.card !== card ? 'Looking up today\'s price…'
-      : 'No price is recorded for this card, here or in today\'s listings.') + '</span>';
+      : WORTH.unread ? 'Prices could not be fetched just now.' : 'No price is recorded for this card, here or in today\'s listings.') + '</span>';
   } else {
     const c = WORTH.condition, worn = caveat ? null : (wearSeen(result) || {}).at, month = movedOver(o, 30), pct = month === null ? 0 : Math.round(month * 100);
     const several = WORTH.offers.length > 1;
     const stamp = result.look && family(result.look.card || card) === family(card) ? result.look.stamp : null;
     const first = stamp !== 'no' && !/^1st Edition/.test(o.printing || '') && WORTH.offers.find((x) => /^1st Edition/.test(x.printing || ''));
     worth = '<b class="big">' + escapeHtml(worthSaid(o, c)) + '</b>' +
-      '<span class="say">' + escapeHtml(CONDITION_LABELS[c] + (several && o.said ? ', ' + o.said.toLowerCase().replace(/^1st edition/, '1st Edition') : '')) +
+      '<span class="say">' + escapeHtml(CONDITION_LABELS[c] + ((several || !/^(Normal|Holofoil|Unlimited)/.test(o.printing || 'Normal')) && o.said ? ', ' + o.said.toLowerCase().replace(/^1st edition/, '1st Edition') : '')) +
       (pct ? ' <span class="move ' + (pct > 0 ? 'up' : 'down') + '">' + (pct > 0 ? '▲ ' : '▼ ') + Math.abs(pct) + '% in 30 days</span>' : '') + '</span>' +
       '<span class="say small">' + escapeHtml(
         (o.swing ? 'A rough figure: it has been anywhere from ' + money(o.swing.from, o.currency) + ' to ' + money(o.swing.to, o.currency) + ' since ' + asOf(o.swing.since).label + '. ' : '') +
@@ -9536,6 +9782,7 @@ function renderSummary(result, chosen) {
           : !worn ? 'A lightly played copy is nearer ' + worthSaid(o, 'LP').slice(2) + '.'
             : 'Your photo shows white along its edges. If the card has it too, ' + worthSaid(o, worn).slice(2) + ' is nearer.') +
         (first ? ' With the 1st Edition stamp, about ' + worthSaid(first, 'NM').replace(/^≈ /, '') + '.' : '') +
+        (caveat === 'foreign' ? ' That is the English card, for comparison: yours looks like another language\'s.' : '') +
         (caveat === 'slab' ? ' For the card out of its holder: a graded one sells as something else, often for far more.' : '') +
         (o.basis === 'live' ? '' : o.date ? ' As of ' + asOf(o.date).label + '.' : '')) + '</span>';
   }
@@ -9554,6 +9801,7 @@ function renderSummary(result, chosen) {
         : flagged ? (referenceOf(result).flag === 'colour' ? 'Next: look at it in daylight, beside the official picture: tap “Compare with the official card” below.'
           : 'Next: tap “Compare with the official card” below and look at the outlined places.')
           : !settledMatch(result) && !chosen ? 'Next: tap the printing you are holding. The price depends on it.'
+            : result.slab ? 'Next: look up the number on its label on the website of the company that graded it, and compare the pictures.'
             : dear && !handsDone(result) ? 'Next: at this price, do the tests by hand below before you buy or sell, and have it looked at by an expert if anything seems off.'
               : '';
   $('sum-next').hidden = !$('sum-next').textContent;
@@ -9633,6 +9881,11 @@ function verdictLine(result) {
       return say('Consistent with genuine', 'good', all + ', and nothing odd was found in the fine print.',
         all + ', and nothing odd was found in the fine print. The paper is what is left: the tests by hand below settle that.');
     }
+    if (result.slab) {
+      return say('Nothing looks wrong', 'unknown', all + '. A good copy can match too: look up the number on its label.',
+        all + ', read through its holder. That rules out another card, altered text and wrong colours. It does not rule out a good copy in a copied holder: ' +
+        'the number on the label does.');
+    }
     return say('Nothing looks wrong', 'unknown', all + '. A good copy can match too: the tests by hand below tell them apart.',
       all + '. That rules out another card, altered text and wrong colours. It does not rule out a good copy, because a copy of the print ' +
       'is a copy of the print: the paper gives those away, and only you can feel it.');
@@ -9705,7 +9958,9 @@ function renderReport(report) {
   }
 
   const ref = referenceOf(result);
-  $('btn-back').hidden = !!result.shownBack;
+  $('by-hand').hidden = !!result.slab;
+  $('by-label').hidden = !result.slab;
+  $('btn-back').hidden = !!result.shownBack || !!result.slab;
   $('btn-compare').hidden = !ref.laid;
   $('btn-compare').classList.toggle('primary', !!ref.flag);
   renderHands(result);
@@ -9889,7 +10144,8 @@ function renderCandidates(result) {
   // Shares of the cards in this build only mean something once the card is
   // known to be one of them: the nearest stranger to a card that is not here
   // can hold 99% of the evidence.
-  const showSure = !!top && !result.foreign && namePick(result.candidates);
+  // Nor when what the pictures could have told apart was never held against them.
+  const showSure = !!top && !result.foreign && namePick(result.candidates) && !!(settled || top.confirmed);
   list.innerHTML = '';
   // Another language's card is one of the cards with this name, or none of them.
   const name = result.foreign && result.look && result.look.card ? nameKey(result.look.card) : null;
@@ -9899,7 +10155,7 @@ function renderCandidates(result) {
   $('id-intro').textContent = settled ? 'If it is not the one above, tap the card you are holding, or look it up by name, set or number.'
     : result.foreign ? 'The nearest this page has. Tapping one shows its price, for comparison only.'
       : !top ? 'Look your card up by name, set or number.'
-        : showSure ? 'Same picture, different printings. The set and the number under each name are on your card, along the bottom.'
+        : namePick(result.candidates) ? 'Same picture, different printings. The set and the number under each name are on your card, along the bottom.'
           : 'The nearest matches, best first. If yours is here, tap it. If not, look it up by name, set or number.';
   const other = result.matchOther;
   $('id-scale').textContent = !showSure ? '' : 'Shares of 100%, over all ' + CARDS.length.toLocaleString('en-US') + ' cards this page knows' +
@@ -12731,6 +12987,18 @@ async function openAligner(file) {
     await analyseAligned();
     return;
   }
+  // Not found surely enough to go ahead on. The card itself can say whether an
+  // outline is right, and usually does; only when it cannot is the reader asked.
+  const framed = await frameByCard(source, outline ? detection : null);
+  if (framed) {
+    ALIGN.corners = framed.map((c) => ({ x: c.x, y: c.y }));
+    ALIGN.detected = framed.map((c) => ({ x: c.x, y: c.y }));
+    ALIGN.detection = null;       // not measured surely enough to score its proportions
+    ALIGN.moved = false;
+    ALIGN.autoFramed = true;
+    await analyseAligned();
+    return;
+  }
   ALIGN.autoFramed = false;
   ALIGN.corners = ALIGN.detected
     ? ALIGN.detected.map((c) => ({ x: c.x, y: c.y }))
@@ -12782,6 +13050,8 @@ async function analyseAligned() {
           measured: better.measured, framedBy: better.framedBy });
       }
     }
+    // "Adjust the frame" opens on the frame as it was put right.
+    if (result.reframed && !result.slab && !result.sleeved) ALIGN.corners = result.sourceCorners.map((c) => ({ x: c.x, y: c.y }));
     renderSingle(result);
     $('sec-progress').hidden = true;
     // The aligner hid the capture section, and "Scan another card" lives in

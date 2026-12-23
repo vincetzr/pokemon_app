@@ -15,8 +15,14 @@
  *  - A modern card off to one side was framed on its own inner panel and that
  *    frame was offered as "found automatically".
  *  - A frame nobody found was described as found.
+ *  - Cards lying small, to one side or at a slant were outlined rightly, and
+ *    the reader was asked about the outline all the same: on 17 photos of 56.
+ *    The card on it says whether an outline is right (frameByCard).
+ *  - An outline a few percent out cut the card's edge off, and what was missing
+ *    was reported as printed differently. The official picture, once it lies on
+ *    the photo, says where the card's corners are (snapFrame).
  */
-import { CARDS_DIR, RESULTS_DIR, launch, openApp, scan, serve, suite } from '../lib.mjs';
+import { CARDS_DIR, RESULTS_DIR, launch, openApp, scan, serve, setAside, suite } from '../lib.mjs';
 import { background, photo } from '../fixtures.mjs';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -73,9 +79,9 @@ try {
       note: document.getElementById('align-note') ? document.getElementById('align-note').textContent : '' };
   }, card);
   /** Where photo() put the card, as fractions of the frame. */
-  const truth = async (id, { fill = 0.55, dx = 0, dy = 0 }) => {
+  const truth = async (id, { fill = 0.55, dx = 0, dy = 0, width = 4032, height = 3024 }) => {
     const m = await sharp(join(CARDS_DIR, id + '.png')).metadata();
-    const h = fill, w = fill * 3024 * (m.width / m.height) / 4032;
+    const h = fill, w = fill * height * (m.width / m.height) / width;
     return { x0: 0.5 + dx - w / 2, x1: 0.5 + dx + w / 2, y0: 0.5 + dy - h / 2, y1: 0.5 + dy + h / 2 };
   };
   const framed = async (id, opts) => {
@@ -107,6 +113,47 @@ try {
       r.iou >= 0.9 && r.top === name, 'overlap ' + r.iou.toFixed(2) + ', read as ' + r.top);
   }
 
+  s.section('the card says whether a frame is right, so the reader is not asked');
+  /** One scan, stopped if the page asks: was it asked, what was read, and how the frame read lies on the card, corner by corner in shares of its width. */
+  const read = async (id, opts) => {
+    const out = await scan(page, await photo(id, opts), { frame: 'stop' }), t = await truth(id, opts);
+    return page.evaluate(({ id, t, asked }) => {
+      const r = LAST_RESULT, src = ALIGN.source, at = [[t.x0, t.y0], [t.x1, t.y0], [t.x1, t.y1], [t.x0, t.y1]].map(([x, y]) => ({ x: x * src.width, y: y * src.height }));
+      if (asked) return { asked };
+      const ref = r.report.signals.find((x) => x.id === 'reference');
+      return { asked, right: family(r.candidates[0].card) === family(CARDS.find((c) => c.id === id)), settled: settledMatch(r), reframed: r.reframed, flag: ref.flag || null,
+        out: cornersApart(r.sourceCorners, at) / (at[1].x - at[0].x), parts: (ref.parts || []).map((p) => p.part + ' ' + p.state).join(', ') };
+    }, { id, t, asked: out.asked });
+  };
+  const tall = { width: 2250, height: 3000 }, wide = { width: 3000, height: 2250 }, places = [];
+  for (const [id, where, opts] of [
+    ['swsh45-18', 'filling most of it, to one side', { ...tall, fill: 0.75, dx: 0.12, dy: -0.08, bg: 'desk' }],
+    ['sm12-241', 'filling most of it, to one side', { ...tall, fill: 0.75, dx: 0.12, dy: -0.08, bg: 'desk' }],
+    ['base1-2', 'a fifth of its height', { ...wide, fill: 0.2 }], ['xy7-54', 'in a corner, on dark wood', { ...tall, fill: 0.4, dx: -0.2, dy: 0.25, bg: 'dark' }],
+    ['swsh4-188', 'in the other corner', { ...wide, fill: 0.35, dx: 0.3, dy: 0.25, bg: 'desk' }], ['sv3pt5-6', 'to one side', { ...wide, fill: 0.5, dx: -0.2, dy: 0.12 }],
+  ]) places.push({ id, where, ...(await read(id, opts)) });
+  const sad = (list) => list.map((r) => r.id + ' ' + r.where + ': ' + (r.asked ? 'asked' : (r.right ? '' : 'the WRONG card, ') + (r.settled ? 'settled' : 'open') + ', ' + (100 * r.out).toFixed(1) + '% out')).join('; ');
+  s.check('six cards, small, in corners and off to one side, are read and settled without a question', places.every((r) => !r.asked && r.right && r.settled), sad(places));
+  s.check('each cut out to within a hundredth of its width', places.every((r) => r.out < 0.012), sad(places.filter((r) => !(r.out < 0.012))) || 'at worst ' + (100 * Math.max(...places.map((r) => r.out))).toFixed(1) + '%');
+
+  s.section('a frame that is a little out is put right by the official picture');
+  const nudged = await page.evaluate(async ({ url, id, t }) => {
+    const img = await __verify.image(url), source = imageDataFromImg(img), W = source.width, H = source.height;
+    const at = [[t.x0, t.y0], [t.x1, t.y0], [t.x1, t.y1], [t.x0, t.y1]].map(([x, y]) => ({ x: x * W, y: y * H })), w = at[1].x - at[0].x, out = {};
+    // Exactly right; four hundredths of the card cut off its left and its foot, with a corner pulled in further; and the same with room to spare all round.
+    for (const [name, by] of Object.entries({ right: [[0, 0], [0, 0], [0, 0], [0, 0]], tight: [[0.04, 0], [0, 0], [0, -0.05], [0.055, -0.05]], loose: [[-0.04, -0.03], [0.03, -0.04], [0.05, 0.03], [-0.03, 0.04]] })) {
+      const corners = at.map((c, i) => ({ x: c.x + by[i][0] * w, y: c.y + by[i][1] * w }));
+      const r = await analyzeSource(source, null, { corners, skipVision: true }), ref = r.report.signals.find((x) => x.id === 'reference'), shape = r.report.signals.find((x) => x.id === 'geometry');
+      out[name] = { was: cornersApart(corners, at) / w, now: cornersApart(r.sourceCorners, at) / w, reframed: r.reframed, right: r.candidates[0].card.id === id, flag: ref.flag || null, status: ref.status, shape: shape.status };
+    }
+    return out;
+  }, { url: server.fixtureUrl(await photo('xy7-54', { width: 2400, height: 1800, fill: 0.8 })), id: 'xy7-54', t: await truth('xy7-54', { width: 2400, height: 1800, fill: 0.8 }) });
+  const pct = (v) => (100 * v).toFixed(1) + '%', told = Object.entries(nudged).map(([k, r]) => k + ' ' + pct(r.was) + ' → ' + pct(r.now)).join(', ');
+  s.check('a tight frame and a loose one both end on the card\'s own corners', ['tight', 'loose'].every((k) => nudged[k].was > 0.03 && nudged[k].reframed && nudged[k].now < 0.008 && nudged[k].right), told);
+  s.check('and one that was right is left alone', !nudged.right.reframed && nudged.right.now === nudged.right.was, told);
+  s.check('so that nothing the frame had cut off is said to be printed differently', ['tight', 'loose'].every((k) => nudged[k].status === 'ok' && nudged[k].flag === null), JSON.stringify(nudged.tight));
+  s.check('but the proportions of a card cut out so are not scored: the picture says where it is, not what shape', ['tight', 'loose'].every((k) => nudged[k].shape !== 'ok'), nudged.tight.shape);
+
   s.section('a frame nobody found is not described as found');
   {
     mkdirSync(RESULTS_DIR, { recursive: true });
@@ -124,6 +171,7 @@ try {
   }
 
   s.section('a card absent from the build is not "rescued" into another card');
+  await setAside(page, ['sm12-241']);
   const absent = await scan(page, join(CARDS_DIR, 'sm12-241.png'));
   const at = absent.summary && absent.summary.top[0];
   s.check('nothing clears the confidence bar for a card that is not there', at && at.score < 0.8, at && at.id + ' ' + at.score.toFixed(3));
