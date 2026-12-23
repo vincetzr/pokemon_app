@@ -74,7 +74,7 @@ function extract(template, built) {
     values[token] = value;
     cursor = end + next.length;
   }
-  for (const t of ALL) {
+  for (const t of ONCE) {
     if (!(t in values)) throw new Error('placeholder ' + t + ' does not appear in the committed template');
   }
   return values;
@@ -93,6 +93,13 @@ if (substitute(committedTemplate, values) !== committedPage) {
 }
 
 const template = readFileSync(TEMPLATE, 'utf8');
+// A placeholder may be dropped from the page, but not brought back: the value
+// is recovered from the committed page, which no longer has it.
+for (const t of ALL) {
+  if (template.includes(t) && !(t in values)) {
+    throw new Error(t + ' is new to the template, so its value cannot be recovered: run the full `npm run build:scanner`');
+  }
+}
 const out = substitute(template, values);
 
 // The invariants build-scanner.mjs enforces, enforced here too.
