@@ -3567,26 +3567,66 @@ function layPhoto(rect) {
   return { rgb, levels: [full, half, halved(half, LAY_W >> 1, LAY_H >> 1)], blown };
 }
 
-const LAY_CANVAS = { el: null };
-/** A picture seen through a map from grid to picture coordinates, as pixels on the 600-wide grid. */
-function pictureThrough(picture, m) {
-  if (!LAY_CANVAS.el) {
-    LAY_CANVAS.el = document.createElement('canvas');
-    LAY_CANVAS.el.width = LAY_W; LAY_CANVAS.el.height = LAY_H;
-  }
-  const ctx = LAY_CANVAS.el.getContext('2d', { willReadFrequently: true });
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, LAY_W, LAY_H);
+/** A picture's pixels, at most 600 across, read once however many times it is laid. */
+const PICTURE_PIXELS = new WeakMap();
+function picturePixels(picture) {
+  let px = PICTURE_PIXELS.get(picture);
+  if (px) return px;
+  const w = Math.min(LAY_W, picture.naturalWidth), h = Math.round(picture.naturalHeight * w / picture.naturalWidth);
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingQuality = 'high';
-  // The canvas wants the way back: picture to grid.
-  const det = m.a * m.e - m.b * m.d;
-  ctx.setTransform(m.e / det, -m.d / det, -m.b / det, m.a / det,
-    (m.b * m.f - m.e * m.c) / det, (m.d * m.c - m.a * m.f) / det);
-  ctx.drawImage(picture, 0, 0);
-  return ctx.getImageData(0, 0, LAY_W, LAY_H);
+  ctx.drawImage(picture, 0, 0, w, h);
+  px = { w, h, data: ctx.getImageData(0, 0, w, h).data };
+  PICTURE_PIXELS.set(picture, px);
+  return px;
 }
 
-const TILE = { cells: new Float32Array(LAY_TILE * LAY_TILE), v: 0, dx: 0, dy: 0 };
+/**
+ * Where each point of the photo's grid lies on the picture.
+ *
+ * Six numbers for each direction: a shift, a scale, a turn and a shear, and
+ * then the three that bend — because a photo is not a scan. A card that is not
+ * lying flat curves, a corner set a millimetre out leaves perspective behind,
+ * and either leaves the bottom strip two or three pixels from where a flat fit
+ * puts it: enough for a number to stop matching itself.
+ */
+function mapAt(m, x, y) {
+  const X = x / (LAY_W / 2) - 1, Y = y / (LAY_H / 2) - 1;
+  const u = m.u, v = m.v;
+  return [u[0] + u[1] * X + u[2] * Y + u[3] * X * X + u[4] * X * Y + u[5] * Y * Y,
+    v[0] + v[1] * X + v[2] * Y + v[3] * X * X + v[4] * X * Y + v[5] * Y * Y];
+}
+
+/** The picture seen through a map: brightness (and colour, when asked) on the photo's grid, and where the picture does not reach. */
+function pictureThrough(px, m, colour) {
+  const n = LAY_W * LAY_H, luma = new Float32Array(n), bare = new Uint8Array(n);
+  const rgb = colour ? new Float32Array(n * 3) : null;
+  const { w, h, data } = px, u = m.u, v = m.v;
+  for (let y = 0, i = 0; y < LAY_H; y++) {
+    const Y = y / (LAY_H / 2) - 1;
+    const u0 = u[0] + u[2] * Y + u[5] * Y * Y, u1 = u[1] + u[4] * Y;
+    const v0 = v[0] + v[2] * Y + v[5] * Y * Y, v1 = v[1] + v[4] * Y;
+    for (let x = 0; x < LAY_W; x++, i++) {
+      const X = x / (LAY_W / 2) - 1;
+      const px0 = u0 + (u1 + u[3] * X) * X, py0 = v0 + (v1 + v[3] * X) * X;
+      if (!(px0 >= 0 && py0 >= 0 && px0 < w - 1 && py0 < h - 1)) { bare[i] = 1; continue; }
+      const ix = px0 | 0, iy = py0 | 0, fx = px0 - ix, fy = py0 - iy;
+      const a = (iy * w + ix) * 4, b = a + 4, c = a + w * 4, d = c + 4;
+      if (data[a + 3] < 200 || data[d + 3] < 200) bare[i] = 1;
+      const wa = (1 - fx) * (1 - fy), wb = fx * (1 - fy), wc = (1 - fx) * fy, wd = fx * fy;
+      const r = data[a] * wa + data[b] * wb + data[c] * wc + data[d] * wd;
+      const g = data[a + 1] * wa + data[b + 1] * wb + data[c + 1] * wc + data[d + 1] * wd;
+      const bl = data[a + 2] * wa + data[b + 2] * wb + data[c + 2] * wc + data[d + 2] * wd;
+      luma[i] = 0.299 * r + 0.587 * g + 0.114 * bl;
+      if (rgb) { rgb[i * 3] = r; rgb[i * 3 + 1] = g; rgb[i * 3 + 2] = bl; }
+    }
+  }
+  return { luma, bare, rgb };
+}
+
+const TILE = { cells: new Float32Array(LAY_TILE * LAY_TILE), v: 0, dx: 0, dy: 0, spread: 0 };
 /**
  * Where one tile of `a` best fits in `b`, within `reach` cells either way, and
  * how well (TILE.v, -1 to 1). False when the tile holds nothing to match: a
@@ -3606,7 +3646,7 @@ function fitTile(a, b, w, h, x0, y0, side, reach, minVariance) {
     }
   }
   if (spread < n * minVariance) return false;
-  TILE.v = -1; TILE.dx = 0; TILE.dy = 0;
+  TILE.v = -1; TILE.dx = 0; TILE.dy = 0; TILE.spread = spread / n;
   for (let dy = -reach; dy <= reach; dy++) {
     const top = y0 + dy;
     if (top < 0 || top + side > h) continue;
@@ -3629,83 +3669,153 @@ function fitTile(a, b, w, h, x0, y0, side, reach, minVariance) {
 }
 
 /**
- * The shift, scale, turn and shear that best explains where the tiles went,
- * with the ones that went somewhere else — a matching patch of another part of
- * the card, a reflection — argued down over a few rounds.
+ * The map that best explains where the tiles went, with the ones that went
+ * somewhere else — a matching patch of another part of the card, a reflection —
+ * argued down over a few rounds. Flat first; `curved` once the tiles are close
+ * enough for the bend to be the largest thing left, and even then held back
+ * towards flat, so that half a card under a lamp does not throw the other half
+ * anywhere it likes.
  */
-function fitMap(points) {
-  let weights = points.map((p) => p.w), m = null, err = 0;
+function fitMap(points, curved) {
+  const terms = curved ? 6 : 3;
+  const phi = points.map((p) => {
+    const X = p.x / (LAY_W / 2) - 1, Y = p.y / (LAY_H / 2) - 1;
+    return [1, X, Y, X * X, X * Y, Y * Y];
+  });
+  let weights = points.map((p) => p.w), m = null;
   for (let round = 0; round < 6; round++) {
-    let xx = 0, xy = 0, x1 = 0, yy = 0, y1 = 0, n = 0;
-    let ux = 0, uy = 0, u1 = 0, vx = 0, vy = 0, v1 = 0;
-    points.forEach((p, i) => {
-      const w = weights[i];
-      xx += w * p.x * p.x; xy += w * p.x * p.y; x1 += w * p.x; yy += w * p.y * p.y; y1 += w * p.y; n += w;
-      ux += w * p.x * p.u; uy += w * p.y * p.u; u1 += w * p.u;
-      vx += w * p.x * p.v; vy += w * p.y * p.v; v1 += w * p.v;
-    });
-    const D = xx * (yy * n - y1 * y1) - xy * (xy * n - x1 * y1) + x1 * (xy * y1 - x1 * yy);
-    if (!(Math.abs(D) > 1e-6)) return null;
-    const i00 = (yy * n - y1 * y1) / D, i01 = (x1 * y1 - xy * n) / D, i02 = (xy * y1 - x1 * yy) / D;
-    const i11 = (xx * n - x1 * x1) / D, i12 = (xy * x1 - xx * y1) / D, i22 = (xx * yy - xy * xy) / D;
-    const solve = (p, q, r) => [i00 * p + i01 * q + i02 * r, i01 * p + i11 * q + i12 * r, i02 * p + i12 * q + i22 * r];
-    const [a, b, c] = solve(ux, uy, u1), [d, e, f] = solve(vx, vy, v1);
-    m = { a, b, c, d, e, f };
-    const off = points.map((p) => Math.hypot(a * p.x + b * p.y + c - p.u, d * p.x + e * p.y + f - p.v));
-    err = off.slice().sort((p, q) => p - q)[off.length >> 1];
-    const loose = Math.max(0.7, 2.5 * err);
+    const A = Array.from({ length: terms }, () => new Float64Array(terms + 2));
+    let total = 0;
+    for (let i = 0; i < points.length; i++) {
+      const w = weights[i], f = phi[i];
+      total += w;
+      for (let r = 0; r < terms; r++) {
+        for (let c = r; c < terms; c++) A[r][c] += w * f[r] * f[c];
+        A[r][terms] += w * f[r] * points[i].u;
+        A[r][terms + 1] += w * f[r] * points[i].v;
+      }
+    }
+    for (let r = 0; r < terms; r++) for (let c = 0; c < r; c++) A[r][c] = A[c][r];
+    for (let r = 3; r < terms; r++) A[r][r] += total * 0.004;
+    for (let c = 0; c < terms; c++) {
+      let best = c;
+      for (let r = c + 1; r < terms; r++) if (Math.abs(A[r][c]) > Math.abs(A[best][c])) best = r;
+      if (Math.abs(A[best][c]) < 1e-9) return null;
+      [A[c], A[best]] = [A[best], A[c]];
+      for (let r = 0; r < terms; r++) {
+        if (r === c) continue;
+        const k = A[r][c] / A[c][c];
+        if (k) for (let j = c; j < terms + 2; j++) A[r][j] -= k * A[c][j];
+      }
+    }
+    const u = [0, 0, 0, 0, 0, 0], v = [0, 0, 0, 0, 0, 0];
+    for (let r = 0; r < terms; r++) { u[r] = A[r][terms] / A[r][r]; v[r] = A[r][terms + 1] / A[r][r]; }
+    m = { u, v };
+    const off = points.map((p) => { const q = mapAt(m, p.x, p.y); return Math.hypot(q[0] - p.u, q[1] - p.v); });
+    m.err = off.slice().sort((p, q) => p - q)[off.length >> 1];
+    const loose = Math.max(0.7, 2.5 * m.err);
     weights = points.map((p, i) => p.w / (1 + (off[i] / loose) * (off[i] / loose)));
     m.held = off.filter((o) => o <= 1.5).length;
   }
-  m.err = err;
   return m;
 }
 
-/** First through n, then through m. */
-function through(m, n) {
-  return { a: m.a * n.a + m.b * n.d, b: m.a * n.b + m.b * n.e, c: m.a * n.c + m.b * n.f + m.c,
-    d: m.d * n.a + m.e * n.d, e: m.d * n.b + m.e * n.e, f: m.d * n.c + m.e * n.f + m.f };
+/** Brightness blurred by a Gaussian, for giving a picture the softness of the photo it is compared with. */
+function blurred(luma, w, h, sigma) {
+  if (!(sigma > 0)) return luma;
+  const r = Math.max(1, Math.ceil(sigma * 2.5)), k = new Float32Array(r * 2 + 1);
+  let sum = 0;
+  for (let i = -r; i <= r; i++) sum += k[i + r] = Math.exp(-(i * i) / (2 * sigma * sigma));
+  for (let i = 0; i < k.length; i++) k[i] /= sum;
+  const mid = new Float32Array(luma.length), out = new Float32Array(luma.length);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      let v = 0;
+      if (x >= r && x < w - r) for (let i = -r; i <= r; i++) v += luma[row + x + i] * k[i + r];
+      else for (let i = -r; i <= r; i++) v += luma[row + Math.max(0, Math.min(w - 1, x + i))] * k[i + r];
+      mid[row + x] = v;
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    const inside = y >= r && y < h - r;
+    for (let x = 0; x < w; x++) {
+      let v = 0;
+      if (inside) for (let i = -r, j = (y - r) * w + x; i <= r; i++, j += w) v += mid[j] * k[i + r];
+      else for (let i = -r; i <= r; i++) v += mid[Math.max(0, Math.min(h - 1, y + i)) * w + x] * k[i + r];
+      out[y * w + x] = v;
+    }
+  }
+  return out;
 }
 
-/** The three passes: how many times halved, the tile, how far to look, and how far apart the tiles sit. */
-const LAY_PASSES = [[2, 16, 8, 12], [1, 20, 3, 24], [0, 24, 3, 40]];
+/** The passes: how many times halved, the tile, how far to look, how far apart the tiles sit, and whether the fit may bend. */
+const LAY_PASSES = [[2, 16, 8, 12, false], [1, 20, 4, 20, false], [0, 24, 4, 36, true], [0, 24, 3, 30, true]];
 /** Tiles that have to agree on where the picture lies before it is believed to lie there. */
 const LAY_MIN_TILES = 14;
+/** How much softer than the picture the photo might be: Gaussian widths tried, in pixels of the 600-wide grid. */
+const LAY_SOFTNESS = [0, 0.8, 1.4, 2.1, 3];
 
 /**
  * Lay the photo over one picture. Null when the two do not correspond — which
  * a picture of a different card with a different layout does not.
  */
-function layOver(photo, picture) {
+function layOver(photo, picture, colour) {
+  const px = picturePixels(picture);
   // Both are taken to show exactly the card, to begin with; the passes find
   // what is really the case, a coarse look over five percent of the card first.
-  let map = { a: picture.naturalWidth / LAY_W, b: 0, c: 0, d: 0, e: picture.naturalHeight / LAY_H, f: 0 };
-  let fit = null;
-  for (const [level, side, reach, stride] of LAY_PASSES) {
-    let luma = refLuma(pictureThrough(picture, map)), w = LAY_W, h = LAY_H;
+  let map = { u: [px.w / 2, px.w / 2, 0, 0, 0, 0], v: [px.h / 2, 0, px.h / 2, 0, 0, 0], err: 0, held: 0 };
+  for (const [level, side, reach, stride, curved] of LAY_PASSES) {
+    let luma = pictureThrough(px, map).luma, w = LAY_W, h = LAY_H;
     for (let i = 0; i < level; i++) { luma = halved(luma, w, h); w >>= 1; h >>= 1; }
-    const points = [];
+    const k = 1 << level, points = [];
     for (let y = 4; y + side <= h - 4; y += stride) {
       for (let x = 4; x + side <= w - 4; x += stride) {
         if (!fitTile(photo.levels[level], luma, w, h, x, y, side, reach, 40)) continue;
         // Hard against the edge of the search is not a place it was found.
         if (TILE.v < 0.45 || Math.abs(TILE.dx) === reach || Math.abs(TILE.dy) === reach) continue;
-        points.push({ x: x + side / 2, y: y + side / 2, u: x + side / 2 + TILE.dx, v: y + side / 2 + TILE.dy, w: TILE.v * TILE.v });
+        const cx = (x + side / 2) * k, cy = (y + side / 2) * k;
+        const q = mapAt(map, cx + TILE.dx * k, cy + TILE.dy * k);
+        points.push({ x: cx, y: cy, u: q[0], v: q[1], w: TILE.v * TILE.v });
       }
     }
     if (points.length < LAY_MIN_TILES) return null;
-    fit = fitMap(points);
-    if (!fit || fit.held < LAY_MIN_TILES) return null;
-    const k = 1 << level;
-    map = through(map, { ...fit, c: fit.c * k, f: fit.f * k });
+    const fit = fitMap(points, curved && points.length >= 60);
+    if (!fit || (level === 0 && fit.held < LAY_MIN_TILES)) return null;
+    map = fit;
   }
-  const image = pictureThrough(picture, map);
-  // Where the picture does not reach: its rounded corners, and on a few of the
-  // official ones a strip of the card that was cropped away. Read as printing,
-  // that strip disagreed with every photo of the card it was cut from.
-  const bare = new Uint8Array(LAY_W * LAY_H);
-  for (let i = 0; i < bare.length; i++) if (image.data[i * 4 + 3] < 200) bare[i] = 1;
-  return { map, err: fit.err, held: fit.held, image, luma: refLuma(image), bare };
+  const seen = pictureThrough(px, map, colour);
+  const layer = { map, err: map.err, held: map.held, bare: seen.bare, rgb: seen.rgb, sharp: seen.luma, luma: seen.luma };
+  // A photo is always softer than the official picture, and small print is the
+  // first thing softness takes: blurred digits against crisp ones agree no
+  // better than two different numbers do. So the picture is given the photo's
+  // own softness — found once, by trying a few, and the same for every picture
+  // the photo is laid over.
+  if (photo.soft === undefined) photo.soft = softnessOf(photo, layer);
+  layer.luma = blurred(layer.sharp, LAY_W, LAY_H, photo.soft);
+  // And its grain, the same way; the least of the pictures tried, since a
+  // picture of another card leaves more behind than the grain.
+  const noise = layNoise(photo, layer);
+  if (noise > 0) photo.noise = photo.noise ? Math.min(photo.noise, noise) : noise;
+  return layer;
+}
+
+/** The blur that makes a picture agree best with the photo, over a spread of its busier tiles. */
+function softnessOf(photo, layer) {
+  let best = 0, most = -1;
+  for (const sigma of LAY_SOFTNESS) {
+    const luma = blurred(layer.sharp, LAY_W, LAY_H, sigma);
+    let sum = 0, n = 0;
+    for (let y = 14; y + LAY_TILE <= LAY_H - 14; y += 58) {
+      for (let x = 14; x + LAY_TILE <= LAY_W - 14; x += 54) {
+        if (!layReadable(photo, x, y) || !fitTile(photo.levels[0], luma, LAY_W, LAY_H, x, y, LAY_TILE, 1, 60)) continue;
+        if (TILE.v > 0.4) { sum += TILE.v; n++; }
+      }
+    }
+    const v = n ? sum / n : 0;
+    if (v > most) { most = v; best = sigma; }
+  }
+  return best;
 }
 
 /** Does the picture cover this whole tile? */
@@ -3722,9 +3832,37 @@ function layReadable(photo, x, y) {
   return gone <= 6;   // of 64 looked at
 }
 
-/** How well the photo and a picture laid under it agree on one tile, or null where there is nothing to read. */
-function layAgreement(photo, layer, x, y) {
-  return fitTile(photo.levels[0], layer.luma, LAY_W, LAY_H, x, y, LAY_TILE, 2, 25) ? TILE.v : null;
+/**
+ * How well the photo and a picture laid under it agree on one tile, or null
+ * where there is nothing to read.
+ *
+ * With the camera's own noise allowed for. A grainy photo agrees less with
+ * everything, and least with what has the least contrast — a grey number on a
+ * grey strip read 0.5 against its own official picture — so the agreement is
+ * put back to what it would have been without the grain, and a tile that is
+ * mostly grain is not read at all. The grain is measured (layNoise), on tiles
+ * already known to match.
+ */
+function layAgreement(photo, layer, x, y, reach) {
+  if (!fitTile(photo.levels[0], layer.luma, LAY_W, LAY_H, x, y, LAY_TILE, reach || 2, 25)) return null;
+  const grain = photo.noise || 0, seen = TILE.spread;
+  if (!grain) return TILE.v;
+  const printed = seen - grain;
+  return printed < grain * 0.8 ? null : Math.min(1, TILE.v * Math.sqrt(seen / printed));
+}
+
+/** The grain in the photo, as a variance: what is left of matching tiles once the picture is taken out. */
+function layNoise(photo, layer) {
+  const left = [];
+  for (let y = 14; y + LAY_TILE <= LAY_H - 14; y += 40) {
+    for (let x = 14; x + LAY_TILE <= LAY_W - 14; x += 40) {
+      if (!layReadable(photo, x, y) || !layCovered(layer, x, y)) continue;
+      if (fitTile(photo.levels[0], layer.luma, LAY_W, LAY_H, x, y, LAY_TILE, 2, 4) && TILE.v > 0.5) left.push(TILE.spread * (1 - TILE.v * TILE.v));
+    }
+  }
+  // The quieter third: what is left of a tile holds the grain and also every
+  // small way the photo differs from the picture, and only the grain is everywhere.
+  return left.length >= 12 ? left.sort((a, b) => a - b)[Math.floor(left.length * 0.33)] : 0;
 }
 
 /** The strip along the bottom — set symbol, number, copyright — starts this far down the card. */
@@ -3753,7 +3891,7 @@ function tellApart(photo, A, B) {
     if (fitTile(B.luma, A.luma, LAY_W, LAY_H, x, y, LAY_TILE, 2, 25)) v = v === null ? TILE.v : Math.max(v, TILE.v);
     return v;
   };
-  const nothing = { margin: 0, weight: 0, own: [0, 0], where: [], strip: null };
+  const nothing = { margin: 0, weight: 0, own: [0, 0], where: [], strip: null, clear: 0, voices: 0 };
   // Two scans of one card are never identical, so "different" is measured
   // against how alike these two pictures usually are.
   const usual = [];
@@ -3764,7 +3902,7 @@ function tellApart(photo, A, B) {
   usual.sort((p, q) => p - q);
   const alike = Math.min(0.92, usual[usual.length >> 1] - 0.06);
 
-  const tally = () => ({ sum: 0, weight: 0, a: 0, b: 0 });
+  const tally = () => ({ sum: 0, weight: 0, a: 0, b: 0, votes: [] });
   const strip = tally(), rest = tally(), where = [];
   const look = (x, y) => {
     if (!layReadable(photo, x, y) || !layCovered(A, x, y) || !layCovered(B, x, y)) return;
@@ -3775,7 +3913,7 @@ function tellApart(photo, A, B) {
     const g = (alike - v) * (alike - v) * Math.max(0, Math.max(a, b) - 0.3);
     if (g <= 0) return;
     const down = (y + LAY_TILE / 2) / LAY_H, t = down >= LAY_STRIP ? strip : rest;
-    t.sum += g * (a - b); t.weight += g; t.a += g * a; t.b += g * b;
+    t.sum += g * (a - b); t.weight += g; t.a += g * a; t.b += g * b; t.votes.push([g, a - b]);
     where.push({ x: (x + LAY_TILE / 2) / LAY_W, y: down, g, strip: t === strip });
   };
   for (let y = 8; y + LAY_TILE <= LAY_H - 8; y += LAY_TILE) for (let x = 8; x + LAY_TILE <= LAY_W - 8; x += LAY_TILE) look(x, y);
@@ -3786,8 +3924,18 @@ function tellApart(photo, A, B) {
     if (!everywhere && (y + half) / LAY_H < LAY_STRIP) continue;
     for (let x = 8; x + LAY_TILE <= LAY_W - 8; x += half) if ((x - 8) % LAY_TILE || (y - 8) % LAY_TILE) look(x, y);
   }
-  const of = (t) => (t.weight > 0 ? { margin: t.sum / t.weight, weight: t.weight, own: [t.a / t.weight, t.b / t.weight] } : null);
-  const all = of({ sum: strip.sum + rest.sum, weight: strip.weight + rest.weight, a: strip.a + rest.a, b: strip.b + rest.b });
+  // How many standard errors the answer stands clear of a coin toss. The tiles
+  // overlap by half and share edges, so four of them count as one witness.
+  const of = (t) => {
+    if (!(t.weight > 0)) return null;
+    const margin = t.sum / t.weight;
+    let sq = 0, g2 = 0;
+    for (const [g, d] of t.votes) { sq += g * (d - margin) * (d - margin); g2 += g * g; }
+    const voices = Math.max(1, t.weight * t.weight / g2 / 4), spread = Math.sqrt(sq / t.weight + 0.0009);
+    return { margin, weight: t.weight, own: [t.a / t.weight, t.b / t.weight], clear: margin / (spread / Math.sqrt(voices)), voices };
+  };
+  const all = of({ sum: strip.sum + rest.sum, weight: strip.weight + rest.weight, a: strip.a + rest.a, b: strip.b + rest.b,
+    votes: strip.votes.concat(rest.votes) });
   if (!all) return nothing;
   const s = of(strip);
   const says = s && s.weight >= LAY_STRIP_SAYS.weight && Math.abs(s.margin) >= LAY_STRIP_SAYS.margin;
@@ -3817,7 +3965,7 @@ function layCheck(photo, layer) {
       // A poor tile gets a wider look: an old scan or a bent card can sit a few
       // pixels off in one corner, and a number that IS there is found there. One
       // that is not is not found by looking further.
-      if (v < 0.7 && fitTile(photo.levels[0], layer.luma, LAY_W, LAY_H, x, y, LAY_TILE, 5, 25)) v = Math.max(v, TILE.v);
+      if (v < 0.7) v = Math.max(v, layAgreement(photo, layer, x, y, 5) || 0);
       const mine = tileLight(photo.levels[0], x, y), theirs = tileLight(layer.luma, x, y);
       tiles.push({ x, y, v, down: (y + LAY_TILE / 2) / LAY_H, light: mine.mean, own: theirs.mean,
         contrast: mine.spread / Math.max(1, theirs.spread) });
