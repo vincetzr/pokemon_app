@@ -394,7 +394,6 @@
 
   /* --- verdict -------------------------------------------------------- */
 
-  .verdict-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .pill {
     font-family: var(--display);
     text-transform: uppercase;
@@ -563,8 +562,6 @@
   /* --- chart ---------------------------------------------------------- */
 
   svg.chart { width: 100%; height: auto; display: block; }
-  .obs { font-family: var(--mono); font-size: 12px; color: var(--ink-300); }
-  .obs li { padding: 2px 0; }
 
   /* --- pile scan ------------------------------------------------------- */
 
@@ -1259,6 +1256,10 @@ function tidyName(card) {
   }
   // "Base" is the catalogue's name for what everyone else calls Base Set.
   if (card.setName === 'Base') card.setName = 'Base Set';
+  // And "SV06: Twilight Masquerade" is Twilight Masquerade on the box. A
+  // Japanese set keeps its code, which is what those are known by.
+  if (!card.language || card.language === 'English') card.setName = String(card.setName || '').replace(/^(?:SV|SWSH|SM|XY|ME)\d*:\s+/, '');
+  if (card.rarity === 'None') card.rarity = null;
   // The number and the set size, where they came along too ("Bulbasaur 001 165").
   card.name = name.replace(/(?:\s+\d{2,3}){2,}$/, '');
   return card;
@@ -1453,12 +1454,24 @@ async function loadCatalogue() {
   CATALOGUE.sets = meta.sets.length;
 }
 
+/**
+ * Names as they are printed. TCGplayer's records lose the apostrophe and the
+ * gender signs ("Bosss Orders", "Nidoran F"); where the card database has the
+ * same name with them, that one is shown.
+ */
+function properNames() {
+  const proper = new Map();
+  for (const c of CARDS) if (c.tcgdex) proper.set(typed(c.name), c.name);
+  for (const c of CARDS) if (!c.tcgdex) c.name = proper.get(typed(c.name)) || c.name;
+}
+
 /** Everything that loads after the page, started once; settles when all of it has landed or failed. */
 let CATALOGUE_LOAD = null;
 function loadCards() {
   if (!CATALOGUE_LOAD) {
     CATALOGUE_LOAD = Promise.all([loadExtraCards(), loadCatalogue()]).then(() => {
       CATALOGUE.loaded = true;
+      properNames();
       sayCardCount();
       warmField();
     });
@@ -1575,16 +1588,6 @@ function quadPoint(corners, u, v) {
   const top = { x: tl.x + (tr.x - tl.x) * u, y: tl.y + (tr.y - tl.y) * u };
   const bot = { x: bl.x + (br.x - bl.x) * u, y: bl.y + (br.y - bl.y) * u };
   return { x: top.x + (bot.x - top.x) * v, y: top.y + (bot.y - top.y) * v };
-}
-
-function slabWindowQuad(corners) {
-  const w = SLAB_WINDOW;
-  return [
-    quadPoint(corners, w.u0, w.v0),
-    quadPoint(corners, w.u1, w.v0),
-    quadPoint(corners, w.u1, w.v1),
-    quadPoint(corners, w.u0, w.v1),
-  ];
 }
 
 /** True when the outline measured has a rigid holder's proportions. */
@@ -2612,55 +2615,6 @@ const UNIVERSAL_LIMITATIONS = [
   'professional grading service such as PSA, Beckett, or CGC.',
 ];
 
-const VERDICT_META = {
-  consistent_with_genuine: {
-    label: 'Consistent with genuine',
-    tone: 'good',
-    blurb:
-      'Nothing in this photo contradicts a genuine card. That is not the same as proof — ' +
-      'confirm by hand before relying on it.',
-  },
-  // What every scan WITHOUT the detailed inspection used to be told was
-  // "Consistent with genuine", in green. The checks that ran there — the
-  // card's proportions and the comparison with the official image — can only
-  // fail a different card, a recoloured or rearranged copy, or a card cut to
-  // the wrong shape; measured, a reprint made from the official image passes
-  // all of them. Green said more than that, so this says exactly that.
-  no_contradiction: {
-    label: 'Nothing contradicts it',
-    tone: 'unknown',
-    blurb:
-      'Every check that ran agrees with a genuine card. But the checks that ran can only catch a ' +
-      'different card, a recoloured or rearranged copy, or a card grossly the wrong shape — none ' +
-      'of them reads the fine print a careful fake gets wrong, so this is not a verdict that the ' +
-      'card is genuine.',
-  },
-  // Something was found and it is not enough to accuse: a finger over the text
-  // and a re-set text look alike to a comparison. The only honest instruction
-  // is where to look.
-  look_closer: {
-    label: 'Look closer',
-    tone: 'warn',
-    blurb:
-      'Something on this card does not match the official one. That is a place to look, not a ' +
-      'verdict: a reflection, a finger or a coloured lamp can do it too.',
-  },
-  inconclusive: {
-    label: 'Inconclusive',
-    tone: 'warn',
-    blurb:
-      'Not enough could be determined from this photo to say either way. This usually ' +
-      'means the capture was limiting, not that the card is suspect.',
-  },
-  red_flags: {
-    label: 'Red flags',
-    tone: 'bad',
-    blurb:
-      'One or more checks came back inconsistent with a genuine card. Treat this as a ' +
-      'prompt to inspect the card closely, not as a conclusion that it is fake.',
-  },
-};
-
 function abstain(id, label, weight, status, reason) {
   return { id, label, status, score: null, weight, summary: reason, measurements: {}, reason };
 }
@@ -3182,11 +3136,6 @@ function officialPictures(card) {
   const m = /^([a-z0-9]+)-([a-z0-9]+)$/i.exec(id);
   if (m && !card.tcgdex) urls.push('https://images.pokemontcg.io/' + m[1] + '/' + m[2] + '_hires.png');
   return urls;
-}
-
-/** The first of them, for anything that shows or names the picture. */
-function cardReferenceUrl(card) {
-  return officialPictures(card)[0] || null;
 }
 
 /** Pictures already fetched for this page's scans: a rescan, a tap on a candidate and the comparison all want the same few. */
@@ -4813,7 +4762,7 @@ const VISION_PROVIDERS = [
     cost: 'a few cents per scan against your account',
     // Newest first, and only a preference: the key's own model list, read when
     // it is entered, decides.
-    models: ['claude-opus-5-5', 'claude-opus-5'],
+    models: ['claude-opus-5-6', 'claude-opus-5-5', 'claude-opus-5'],
     discover: /^claude-(opus|sonnet)-\d/,
   },
   {
@@ -9325,12 +9274,20 @@ function verdictLine(result) {
     const own = ref.flag ? ref.summary : back.say;
     return say('Look closer', 'warn', firstSentence(own), own);
   }
+  // A check that ran and was not happy leads, whatever else agreed: "nothing
+  // looks wrong" is not something to say over a doubt.
+  const doubt = report.signals.filter((s) => s.status === 'ok' && s.score !== null && s.score < SCORE_THRESHOLDS.consistent).sort((a, b) => a.score - b.score)[0];
+  if (doubt) {
+    const unsure = doubt.id === 'vision' && doubt.identityConfirmed === false;
+    return say('Look closer', 'warn', firstSentence(doubt.summary), doubt.summary +
+      (unsure ? ' It was not told for certain which card this is, which may be all that is behind it: settle the card and it is looked at again.' : ''));
+  }
   if (ref.status === 'ok') {
-    const all = 'The print and colours match the official card' + (back && back.state === 'match' ? ', front and back' : '');
+    const all = (ref.colour === 'match' ? 'The print and colours match' : 'The print matches') + ' the official card' + (back && back.state === 'match' ? ', front and back' : '');
     if (right.length === HANDS.length) {
-      return say('Looks genuine', 'good', all + ', and it passed all four tests by hand.',
-        all + ', and the card itself passed the light, the edge, the feel and the comparison. That is as sure as anyone can be without a ' +
-        'grading company\'s equipment.');
+      return say('Passes every test here', 'good', all + ', and it passed all four tests by hand.',
+        all + ', and the card itself passed the light, the edge, the feel and the comparison. That is as far as this page can take it: for a ' +
+        'card worth real money, a grading company can go further.');
     }
     if (report.verdict === 'consistent_with_genuine') {
       return say('Consistent with genuine', 'good', all + ', and nothing odd was found in the fine print.',
@@ -9588,9 +9545,13 @@ function renderCandidates(result) {
   // can hold 99% of the evidence.
   const showSure = !!top && !result.foreign && namePick(result.candidates);
   list.innerHTML = '';
-  for (const entry of result.candidates) list.appendChild(candidateButton(entry, selectCard, showSure));
+  // Another language's card is one of the cards with this name, or none of them.
+  const name = result.foreign && result.look && result.look.card ? nameKey(result.look.card) : null;
+  for (const entry of result.candidates) {
+    if (name === null || nameKey(entry.card) === name) list.appendChild(candidateButton(entry, selectCard, showSure));
+  }
   $('id-intro').textContent = settled ? 'If it is not the one above, tap the card you are holding, or look it up by name, set or number.'
-    : result.foreign ? 'The English cards with this artwork. Tapping one shows its price, for comparison only.'
+    : result.foreign ? 'The nearest this page has. Tapping one shows its price, for comparison only.'
       : !top ? 'Look your card up by name, set or number.'
         : showSure ? 'Same picture, different printings. The set and the number under each name are on your card, along the bottom.'
           : 'The nearest matches, best first. If yours is here, tap it. If not, look it up by name, set or number.';
@@ -10477,24 +10438,6 @@ async function setZoom(track, value) {
   const v = Math.max(r.min, Math.min(r.max, value));
   // Through the accumulator, so magnifying does not throw the autofocus away.
   return (await applyCameraSettings(track, { zoom: v })) ? v : null;
-}
-
-function cameraFailureMessage(err) {
-  const name = (err && err.name) || '';
-  if (name === 'NotAllowedError' || name === 'SecurityError') {
-    return 'The camera was blocked. That is usually the page being embedded without camera ' +
-      'permission, or the permission being declined. Use the photo button instead — it opens ' +
-      'your camera app, which also takes a much higher resolution picture.';
-  }
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') {
-    return 'No usable camera was found on this device. Use the photo button instead.';
-  }
-  if (name === 'NotReadableError') {
-    return 'The camera is already in use by another app. Close it and try again, or use the ' +
-      'photo button.';
-  }
-  return 'The live camera could not be started (' + (name || 'unknown error') + '). Use the ' +
-    'photo button instead.';
 }
 
 /** Guide rectangle in VIDEO pixel coordinates. */
