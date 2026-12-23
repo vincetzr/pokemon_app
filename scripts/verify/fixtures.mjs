@@ -392,6 +392,13 @@ export async function counterfeit(id, kind, opts = {}) {
         }
         return sharp(px, { raw: { width: W, height: H, channels: 4 } }).png().toFile(out);
       }
+      case 'word': {
+        // One small piece of print laid over another: opts.from and opts.to are its
+        // corners, opts.w and opts.h its size, as shares of the card.
+        const at = ([x, y]) => ({ left: Math.round(W * x), top: Math.round(H * y) });
+        const piece = await sharp(src).extract({ ...at(opts.from), width: Math.round(W * opts.w), height: Math.round(H * opts.h) }).png().toBuffer();
+        return sharp(src).ensureAlpha().composite([{ input: piece, ...at(opts.to) }]).png().toFile(out);
+      }
       case 'artswap':
       case 'textswap': {
         // artswap: this card, the other's art. textswap: the other card, this art.
@@ -612,6 +619,28 @@ export function installDegrade(page) {
       if (v.blur) { x.filter = 'blur(' + v.blur * W / 1500 + 'px)'; x.drawImage(c, 0, 0); x.filter = 'none'; }
       return x.getImageData(0, 0, W, H);
     };
+  });
+}
+
+/** A genuine card with dust, hairs and fine scratches lying on it, to be placed in a scene with photo(id, { source }). */
+export async function dirty(id, seed = 1) {
+  return cached(keyOf('dirty-' + id, { seed, v: 1 }) + '.png', async (out) => {
+    const src = cardImage(id), { width: W, height: H } = await sharp(src).metadata(), mm = W / 63;
+    let n = seed;
+    const r = () => { n = (n * 16807) % 2147483647; return n / 2147483647; };
+    for (let i = 0; i < 9; i++) r();
+    const specks = Array.from({ length: 26 }, () => { const s = (0.15 + 0.5 * r() * r()) * mm; return `<ellipse cx="${r() * W}" cy="${r() * H}" rx="${s}" ry="${s * (0.4 + 0.6 * r())}" fill="${r() < 0.5 ? '#f5f3ee' : '#28241f'}" opacity="0.88"/>`; });
+    const hairs = Array.from({ length: 4 }, () => {
+      let x = r() * W, y = (0.45 + 0.5 * r()) * H, d = `M${x} ${y}`;
+      for (let k = 0; k < 4; k++) { x += (r() - 0.5) * 14 * mm; y += (r() - 0.5) * 9 * mm; d += ` L${x} ${y}`; }
+      return `<path d="${d}" fill="none" stroke="${r() < 0.5 ? '#1e1a18' : '#f0eee6'}" stroke-width="${0.14 * mm}" opacity="0.85"/>`;
+    });
+    const scratches = Array.from({ length: 5 }, () => {
+      const x = r() * W, y = (0.4 + 0.55 * r()) * H, t = r() * 6.28, l = (8 + 25 * r()) * mm;
+      return `<line x1="${x}" y1="${y}" x2="${x + Math.cos(t) * l}" y2="${y + Math.sin(t) * l}" stroke="#fafafa" stroke-width="${(0.1 + 0.15 * r()) * mm}" opacity="${0.35 + 0.4 * r()}"/>`;
+    });
+    const mess = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">${[...specks, ...hairs, ...scratches].join('')}</svg>`);
+    await sharp(src).ensureAlpha().composite([{ input: mess, blend: 'atop' }]).png().toFile(out);
   });
 }
 

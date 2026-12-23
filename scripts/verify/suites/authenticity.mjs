@@ -22,7 +22,7 @@
  */
 import { createRequire } from 'node:module';
 import { launch, openApp, scan, serve, setAside, suite, textOf, visionReply, waitForApp } from '../lib.mjs';
-import { altered, cardBack, cardImage, counterfeit, feed, foil, lamp, lit, photo, relit, scanOf } from '../fixtures.mjs';
+import { altered, cardBack, cardImage, counterfeit, dirty, feed, foil, lamp, lit, photo, relit, scanOf } from '../fixtures.mjs';
 
 const sharp = createRequire(import.meta.url)('sharp');
 const s = suite('authenticity');
@@ -222,6 +222,47 @@ try {
     s.check('and the innocent reasons for it are given: a finger, a sticker, a lamp', seen.every((f) => (f.part ? /finger|sticker/ : /lamp|filter/).test(f.blurb)));
     s.check('with what to do about it: the outlined places, or daylight', seen.every((f) => (f.part ? /outlined/ : /daylight/).test(f.next)), seen[0].next);
 
+    s.check('no page errors', app.errors.length === 0, app.errors[0]);
+    await app.close();
+  });
+
+  section('one wrong word, one wrong figure', async (s) => {
+    const app = await openApp(browser, server, { shards: true });
+    const { page } = app;
+    // Six millimetres of print at most: the classic slip of a copy, and next to nothing in a comparison of the whole card.
+    const slips = [
+      { is: 'Charizard with one word of its Power another', id: 'base1-4', from: [0.135, 0.609], to: [0.245, 0.636], w: 0.12, h: 0.024 },
+      { is: 'Cinderace V with "Pokémon" where "Stadium" belongs', id: 'swsh45-18', from: [0.465, 0.747], to: [0.128, 0.747], w: 0.118, h: 0.028 },
+      { is: 'Charizard ex doing 60+ damage instead of 330', id: 'sv3pt5-6', from: [0.86, 0.58], to: [0.83, 0.7], w: 0.095, h: 0.04 },
+    ];
+    const seen = await each(slips, async ({ is, id, ...at }) => ({ is, at, ...await scanned(page, photo(id, { ...NEAR, source: await counterfeit(id, 'word', at) })) }));
+    for (const f of seen) {
+      s.check(f.is + ': one place in the text is said to differ, and nothing else', f.ref.parts.text === 'differs' && ['art', 'name', 'strip'].every((p) => f.ref.parts[p] === 'match') &&
+        /^One place in the attack text is not printed as on the official/.test(f.ref.summary) && f.verdict === 'look_closer' && /one place/i.test(f.real) &&
+        /in one place/.test(f.rows[ROW.text].say) && /hair|scratch/.test(f.blurb) && !vouched(f), brief(f) + ' | ' + f.real);
+      const [b] = f.ref.boxes, { to: [x, y], w, h } = f.at, near = 0.05;
+      s.check('  and it is the right place that is outlined', f.ref.boxes.length === 1 && b.x < x + w && b.x + b.w > x && b.y < y + h && b.y + b.h > y &&
+        b.x > x - near && b.x + b.w < x + w + near && b.y > y - near && b.y + b.h < y + h + near, f.ref.boxes.map((q) => [q.x, q.y, q.x + q.w, q.y + q.h].map((v) => v.toFixed(2)).join(' ')).join('; '));
+    }
+    // A word is not to be found on a card two inches high, so the comparison opens on it.
+    const view = () => page.evaluate(() => {
+      const st = document.getElementById('inspect-stage'), [b] = LAST_RESULT.report.signals.find((x) => x.id === 'reference').outliers;
+      return { zoom: document.getElementById('zoom-label').textContent, x: (INSPECT.x + (b.x + b.w / 2) * INSPECT.w * INSPECT.zoom) / st.clientWidth, y: (INSPECT.y + (b.y + b.h / 2) * INSPECT.h * INSPECT.zoom) / st.clientHeight };
+    });
+    const mid = (v) => v.zoom === '300%' && Math.abs(v.x - 0.5) < 0.02 && Math.abs(v.y - 0.5) < 0.02;
+    await page.click('#btn-compare');
+    const mine = await view();
+    await page.click('#btn-view-official');
+    const theirs = await view();
+    await page.click('#btn-zoom-fit');
+    const whole = await view();
+    await page.click('#btn-inspect-close');
+    s.check('comparing opens with that place in the middle, enlarged, on the card and on the official picture alike', mid(mine) && mid(theirs), JSON.stringify([mine, theirs]));
+    s.check('and "Fit" shows the whole card again', whole.zoom === '100%', whole.zoom);
+
+    const kept = await each(['base1-4', 'sv3pt5-6', 'swsh45-18', 'sm12-241'], async (id) => scanned(page, photo(id, { ...NEAR, source: await dirty(id) })));
+    s.check('dust, hairs and scratches on a genuine card are not taken for other print', kept.every((x) => x.ref.status === 'ok' && !x.ref.flag && !x.ref.boxes.length && /nothing looks wrong/i.test(x.pill)),
+      kept.map(brief).join('; '));
     s.check('no page errors', app.errors.length === 0, app.errors[0]);
     await app.close();
   });
