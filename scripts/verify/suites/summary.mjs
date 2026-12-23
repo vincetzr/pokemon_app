@@ -1,54 +1,50 @@
 /**
- * The report's summary — #sec-summary, the three sentences at the top — as the
- * owner asked for it.
+ * The top of the report: what the card is, what it is worth, is it real — and
+ * the one thing to do next.
  *
- * Someone holding a card asked two questions: what is it worth, and is it
- * real. The summary is where those are answered, in that order, before any of
- * the machinery, and every serious fault it has had was a sentence that read
- * more confident than the page under it:
- *  - a price quoted at the top for a card the matcher had only guessed at, or
- *    for a printing the list below called unsettled;
- *  - "tap the card below" still printed after the card had been tapped, and a
+ * Someone holding a card asked two questions, what is it worth and is it real,
+ * and the answers are given before any of the machinery that found them. Every
+ * serious fault this part of the page has had was an answer more confident
+ * than what stood under it, or about something else:
+ *
+ *  - a price at the top for a card the matcher had only guessed at, or for a
+ *    printing the list below called unsettled;
+ *  - "tap the card below" still there after the card had been tapped, and a
  *    tapped card's own price never replacing the guess;
  *  - "Nothing looks wrong" over a check that had run and scored 20;
- *  - a summary that took the whole report down over a card with no id;
- *  - text from one scan still on screen under the next.
+ *  - one scan's answers still standing under the next one's photo.
  *
- * So this suite reads what the summary SAYS — on several real fixture photos,
- * before and after a tap, across a second scan — and holds each sentence to
- * the panels it summarises: the price table, the price chart, the candidate
- * list's "% sure" figures and the authenticity panel's count of checks. It
- * never accepts a sentence that asserts a card is genuine; the copy says
- * "we never claim a card is genuine" on purpose, so that is judged per
- * sentence and as an assertion, with the judge proven on planted sentences.
+ * So the answers are read here for every kind of card a photo can turn out to
+ * be: one the page settles, one it can name but not the printing of, one it
+ * does not know, one in another language, one in a grader's holder, and one
+ * the reader picked. And every reading, whatever else it is for, can be put to
+ * one more question: do the answers and the panels under them say the same
+ * things (contradictions, below)? That judge reads only what is on the page,
+ * and is itself tried on planted disagreements before it is believed.
  *
- * Three reports a photo cannot yet produce here (a check that ran and found a
- * problem, a full all-clear with the detailed inspection, a chosen card with no
- * id) are made by rebuilding a real report through the page's own
- * buildReport() and drawing it with its own renderSummary().
+ * No sentence may say that a card is genuine, or that it is a fake. The page
+ * says "Consistent with genuine" and "not proof that it is fake" on purpose,
+ * so that is judged by the sentence and as an assertion, with the judge proven
+ * on planted ones.
  */
 import sharp from 'sharp';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { GENERATED_DIR, launch, openApp, scan, serve, suite } from '../lib.mjs';
-import { background, photo, wornCard } from '../fixtures.mjs';
+import { GENERATED_DIR, cachePathFor, download, launch, liveRecord, openApp, openDetails, scan, serve, setAside, suite } from '../lib.mjs';
+import { background, counterfeit, covered, graded, photo, priceToday, readings, usual } from '../fixtures.mjs';
 
 const s = suite('summary');
 
 /* ------------------------------------------------------------------------ */
-/* Fixtures this suite needs beyond fixtures.mjs, generated the same way:    */
-/* deterministic, named by a hash of their parameters, kept in generated/.   */
+/* Photographs only this suite needs, made the way fixtures.mjs makes its own */
 /* ------------------------------------------------------------------------ */
 
-const hashName = (kind, params, ext) => kind + '-' +
-  createHash('sha1').update(JSON.stringify(params)).digest('hex').slice(0, 10) + ext;
-
-/** A photograph of the surface with no card on it at all. */
+/** A photograph of the table with no card on it at all. */
 async function noCardPhoto(bg = 'cloth') {
   const p = { bg, width: 4032, height: 3024, seed: 7, quality: 90, v: 1 };
   mkdirSync(GENERATED_DIR, { recursive: true });
-  const file = join(GENERATED_DIR, hashName('photo-nocard', p, '.jpg'));
+  const file = join(GENERATED_DIR, 'photo-nocard-' + createHash('sha1').update(JSON.stringify(p)).digest('hex').slice(0, 10) + '.jpg');
   if (!existsSync(file)) {
     await sharp(background(p.bg, p.width, p.height, p.seed), { raw: { width: p.width, height: p.height, channels: 3 } })
       .jpeg({ quality: p.quality }).toFile(file + '.part');
@@ -65,516 +61,564 @@ function notAPhoto() {
   return file;
 }
 
+/** The Japanese 151 Charizard ex: the English card's picture under other words, photographed from the shop's own, cached like any reference. */
+const JAPANESE = { id: 'tcg-566351', url: 'https://tcgplayer-cdn.tcgplayer.com/product/566351_in_1000x1000.jpg' };
+let japanese = cachePathFor(JAPANESE.url);
+if (!existsSync(japanese)) japanese = await download(JAPANESE.url, japanese);
+
 /* ------------------------------------------------------------------------ */
 /* Reading the page                                                           */
 /* ------------------------------------------------------------------------ */
 
-const PRICE = /[$€£]\s?\d/;
-const prices = (t) => t.match(/[$€£]\s?[\d,]+(?:\.\d+)?/g) || [];
-const sentences = (t) => String(t || '').split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
-
-/** Everything the summary says, with the state it is answering for. */
-const readSummary = (page) => page.evaluate(() => {
-  const t = (id) => { const el = document.getElementById(id); return el ? el.textContent.replace(/\s+/g, ' ').trim() : ''; };
-  const R = typeof LAST_RESULT === 'undefined' ? null : LAST_RESULT;
-  const rep = R && R.report;
-  const ranSigs = rep ? rep.signals.filter((x) => x.status === 'ok' && x.score !== null) : [];
-  const rows = [...document.querySelectorAll('#candidates .cand')].map((b) => {
-    const sc = b.querySelector('.score');
-    return { text: b.textContent.replace(/\s+/g, ' ').trim(), score: sc ? sc.textContent.replace(/\s+/g, ' ').trim() : null };
-  });
+/** The answers and the panels under them, as they stand on the page. Nothing here is asked of the code behind it. */
+const read = (page) => page.evaluate(() => {
+  const t = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+  const el = (id) => document.getElementById(id), all = (q) => [...document.querySelectorAll(q)];
+  const shown = (x) => !!x && !x.closest('[hidden]') && x.getClientRects().length > 0;
+  const text = (id) => (shown(el(id)) ? t(el(id)) : '');
+  const tone = (x) => ((x && /tone-(\w+)/.exec(x.className)) || [])[1] || '';
+  const chips = (id) => (shown(el(id)) ? [...el(id).children].map((b) => ({
+    name: t(b.querySelector('span')), price: t(b.querySelector('small')), on: b.getAttribute('aria-pressed') === 'true' })) : []);
+  const verdict = document.querySelector('#sum-real b');
+  let under = el('sec-summary').nextElementSibling;
+  while (under && !shown(under)) under = under.nextElementSibling;
   return {
-    worth: t('sum-worth'), real: t('sum-real'), next: t('sum-next'),
-    results: !document.getElementById('results').hidden,
-    error: !document.getElementById('sec-error').hidden ? t('error-text') : null,
-    price: !document.getElementById('sec-price').hidden,
-    history: !document.getElementById('sec-history').hidden,
-    historyText: t('history-panel'),
-    rows, scale: t('id-scale'),
-    panelRan: t('fig-ran'),
-    top: R && R.candidates[0] ? { id: R.candidates[0].card.id, name: R.candidates[0].card.name,
-      score: R.candidates[0].score, p: R.candidates[0].probability } : null,
-    report: rep ? { ran: rep.ranCount, total: rep.totalCount, verdict: rep.verdict,
-      ranLabels: ranSigs.map((x) => x.label) } : null,
+    name: t(el('sum-name')), set: t(el('sum-set')), what: t(el('sum-what')), settled: el('sum-what').dataset.sure === 'true',
+    official: shown(el('btn-inspect-official')) ? el('official-shot').alt : '',
+    worth: t(el('sum-worth')), big: t(document.querySelector('#sum-worth .big')),
+    real: t(el('sum-real')), label: t(verdict).replace(/\.$/, ''), tone: tone(verdict), next: text('sum-next'),
+    price: { shown: shown(el('sec-price')), state: el('sec-price').dataset.state, now: text('price-now'), move: text('price-move'), note: text('price-note'),
+      caveat: text('price-as'), printings: chips('price-printings'), conditions: chips('price-conditions') },
+    verdict: { label: t(el('verdict-pill')), tone: tone(el('verdict-pill')), says: t(el('verdict-blurb')) },
+    checks: Object.fromEntries(all('#checks li').map((li) => [t(li.querySelector('b')), li.dataset.state])),
+    compare: shown(el('btn-compare')), hands: { shown: shown(el('hands')), done: all('#hands .hand[aria-pressed="true"]').length },
+    list: all('#candidates .cand').map((b) => {
+      const score = t(b.querySelector('.score'));
+      return { name: t(b.querySelector('.nm')), meta: t(b.querySelector('.mt')).replace(/^JP\b/, 'Japanese'), score,
+        sure: score ? parseInt(score.replace('<1', '0'), 10) : null, on: b.getAttribute('aria-pressed') === 'true' };
+    }),
+    under: under && under.id,
   };
 });
+/** What a scan that gave no report reads as, so that the checks that needed one fail on it instead of the suite falling over. */
+const NOTHING = { name: '', set: '', what: '', settled: false, official: '', worth: '', big: '', real: '', label: '', tone: '', next: '',
+  price: { shown: false, state: '', now: '', move: '', note: '', caveat: '', printings: [], conditions: [] },
+  verdict: { label: 'no report', tone: '', says: '' }, checks: {}, compare: false, hands: { shown: false, done: 0 }, list: [], under: '' };
 
-/** What the page itself would quote for a card: its value and its last sale, as money(). */
-const quoteFor = (page, index) => page.evaluate((i) => {
-  const c = LAST_RESULT.candidates[i] && LAST_RESULT.candidates[i].card;
-  if (!c) return null;
-  const v = bestValue(c);
-  const p = latestPaid(c);
-  return { id: c.id, name: c.name, set: c.setName || null,
-    value: v ? money(v.amount, v.currency) : null, valueAmount: v ? v.amount : null, basis: v ? v.basis : null,
-    paid: p ? money(p.amount, p.currency) : null, paidAmount: p ? p.amount : null };
-}, index);
+const figures = (text) => text.match(/[$€]\s?[\d,]*\d(?:\.\d+)?/g) || [];
+const amount = (text) => Number(((/[$€]\s?([\d,]*\d(?:\.\d+)?)/.exec(text) || [])[1] || 'x').replace(/,/g, ''));
+/** Is the figure in this text that amount, as the page rounds it: whole dollars from $100, cents below? */
+const reads = (text, want) => Math.abs(amount(text) - want) <= (want >= 100 ? 0.5 : 0.005) + 1e-6;
+/** What a card's holofoil has been selling for, by the archive with today's frozen figure on the end of it. */
+const selling = (id, live = id) =>
+  usual([...readings(id, 'Holofoil'), ...(liveRecord(live) ? [{ amount: liveRecord(live).pricing.tcgplayer.holofoil.marketPrice }] : [])]);
+/** The page leaving it open which printing this is, and the page asking for the card to be tapped. */
+const OPEN = /which printing|does not show which|printed more than once/i, ASKED = /\btap (?:yours|the (?:one|card|printing|right one))\b/i;
 
-/** Wait until the summary has stopped changing — it is redrawn when history and late checks land. */
-async function settled(page, { quiet = 900, max = 12000 } = {}) {
-  const start = Date.now();
-  let last = null, since = Date.now();
-  while (Date.now() - start < max) {
-    const now = await page.evaluate(() => ['sum-worth', 'sum-real', 'sum-next', 'sec-history']
-      .map((id) => { const el = document.getElementById(id); return el ? (el.hidden ? 'H' : '') + el.textContent : ''; }).join('|'));
-    if (now !== last) { last = now; since = Date.now(); }
-    else if (Date.now() - since >= quiet) return;
-    await page.waitForTimeout(150);
+/**
+ * Where the answers at the top and the panels under them say different things,
+ * in words; an empty list when they agree. The same price, for the same
+ * printing in the same shape, with the same warning; the same card; the same
+ * verdict, and a "what it is" that the checks bear out; and a next step that
+ * can be taken from where the reader is.
+ */
+function contradictions(r) {
+  const out = [], must = (ok, words) => { if (!ok) out.push(words); };
+  const p = r.price, top = r.worth.toLowerCase(), on = (chips) => (chips.find((c) => c.on) || { name: 'nothing' }).name;
+  const quoted = (pattern) => (pattern.exec(r.worth) || [])[1];
+
+  // What it is worth.
+  if (p.now) {
+    must(r.big === p.now, 'the top says ' + (r.big || 'no price') + ', the panel ' + p.now);
+    must(top.includes(on(p.conditions).toLowerCase()), 'the top does not say it is for ' + on(p.conditions));
+    if (p.printings.length) must(top.includes(on(p.printings).toLowerCase()), 'the top does not say it is for ' + on(p.printings));
+    const beside = [[quoted(/lightly played copy is nearer (\S+?)\.(?:\s|$)/i), p.conditions.find((c) => c.name === 'Lightly Played')],
+      [quoted(/near mint it is (\S+?)\.(?:\s|$)/i), p.conditions.find((c) => c.name === 'Near Mint')],
+      [quoted(/1st edition stamp, about (\S+?)\.(?:\s|$)/i), p.printings.find((c) => c.name === '1st Edition')]];
+    for (const [said, chip] of beside) {
+      if (said) must(!!chip && chip.price.replace(/^≈ /, '') === said, 'the top says ' + said + ' where the panel says ' + (chip ? chip.price : 'nothing'));
+    }
+    const day = quoted(/as of (\d+ \w+ \d+)/i), moved = quoted(/([▲▼] \d+% in 30 days)/);
+    if (day) must(p.note.includes(day), 'the top is dated ' + day + ', the panel is not');
+    must((/[▲▼] \d+% in 30 days/.exec(p.move) || [])[0] === moved, 'the top says ' + moved + ', the panel ' + p.move);
+    if (/comparison/i.test(p.caveat)) must(/comparison|english|language/i.test(r.worth), 'the panel prices it for comparison only, the top does not say so');
+    if (/graded/i.test(p.caveat)) must(/graded|holder/i.test(r.worth), 'the panel prices the card out of its holder, the top does not say so');
+  } else must(figures(r.worth).length === 0, 'a price at the top and none on the panel');
+
+  // Which card.
+  const picked = r.list.find((c) => c.on), sure = Math.max(...r.list.map((c) => c.sure || 0));
+  if (picked) {
+    must(picked.name === r.name && r.set.startsWith(picked.meta),
+      'the top is about ' + r.name + ', ' + r.set + '; the list has ' + picked.name + ', ' + picked.meta + ' picked');
+    must(!ASKED.test(r.what + ' ' + r.next), 'the top asks for a tap, the list has ' + picked.name + ', ' + picked.meta + ' tapped');
   }
+  if (p.shown && /closest match/i.test(p.caveat)) {
+    must(p.caveat.includes(r.name) && p.caveat.includes(r.set.split(' · ')[0]), 'the panel prices another card than the one at the top');
+  }
+  if (r.official) must(r.official.includes(r.name), 'the picture beside it is of another card');
+  if (OPEN.test(r.what)) must(sure < 90, 'the top says that the printing is open, the list is ' + sure + '% sure of one');
+  if (r.settled) must(!!picked && picked.sure >= 90, 'the top is sure of a card, the list is not');
+
+  // Is it real, and what the checks bear out of "what it is".
+  must(r.label === r.verdict.label && r.tone === r.verdict.tone, 'the top says "' + r.label + '", the panel "' + r.verdict.label + '"');
+  const reason = r.real.slice(r.label.length + 1).trim().split(/[,.](?:\s|$)/)[0];
+  must(r.verdict.says.startsWith(reason), 'the top gives "' + reason + '" for it, the panel "' + r.verdict.says.slice(0, 60) + '"');
+  const number = r.checks['Number and set symbol'], text = r.checks['Attacks and text'], states = Object.values(r.checks);
+  if (/number[^.]*(?:does not|is not)|does not show which/i.test(r.what)) {
+    must(number !== 'good', 'the top cannot tell by the number, the checks say that the number matches');
+  }
+  if (/number are this card/i.test(r.what)) must(!!number && number !== 'warn', 'the top says that the number is this card\'s, the checks do not');
+  if (/attack text is not/i.test(r.what)) must(text === 'warn', 'the top says that the text is not this card\'s, the checks do not');
+  if (/matches its official picture/i.test(r.what)) {
+    must(r.checks.Artwork === 'good' && !states.includes('warn') && !states.includes('bad'), 'the top says that the photo matches, the checks do not');
+  }
+
+  // What to do next.
+  if (/compare with the official/i.test(r.next)) must(r.compare, 'the next step is a button that is not there');
+  if (ASKED.test(r.next)) must(r.under === 'sec-identify', 'the next step is a list that is not next');
+  if (/tests by hand/i.test(r.next)) must(r.hands.shown && r.hands.done < 4, 'the next step is tests that are not there, or done');
+  return out;
 }
 
-/**
- * Tap the n-th candidate the way a reader does, wait for its sales history and
- * the redraw that follows it, and return what the page would quote for it —
- * read afterwards, because the last sale is only known once the history is in.
- */
-async function tap(page, index) {
-  const { id } = await quoteFor(page, index);
-  await page.locator('#candidates .cand').nth(index).click();
-  await page.waitForFunction((cid) => HISTORY_READY.has(historyBucket(String(cid))), id, { timeout: 30000 }).catch(() => {});
-  await settled(page);
-  return quoteFor(page, index);
-}
-
-/** Sales-history buckets as the page asks for them: versioned, hist-NN.json?v=… */
-const HISTORY_URL = /\/history\/hist-\d+\.json/;
-
-/**
- * Hold every sales-history request until release(), so the page can be read
- * while a history fetch is still in flight and the test decides when it lands.
- */
-function holdHistory(ctx) {
-  let open;
-  const gate = new Promise((r) => { open = r; });
-  const pending = [];
-  const handler = (route) => {
-    const p = gate.then(() => route.continue()).catch(() => {});
-    pending.push(p);
-    return p;
-  };
-  const ready = ctx.route(HISTORY_URL, handler);
-  return {
-    ready,
-    count: () => pending.length,
-    async release() { open(); await Promise.all(pending); await ctx.unroute(HISTORY_URL, handler); },
-  };
-}
-
-/** A settled scan picks its card by itself; wait for that card's history as a tap would. */
-const autoPickLanded = (page) => page.waitForFunction(() => {
-  const b = document.querySelector('#candidates .cand[aria-pressed="true"]');
-  if (!b) return true;
-  const i = [...document.querySelectorAll('#candidates .cand')].indexOf(b);
-  const c = LAST_RESULT.candidates[i] && LAST_RESULT.candidates[i].card;
-  return !c || HISTORY_READY.has(historyBucket(String(c.id)));
-}, null, { timeout: 30000 }).catch(() => {});
-
-/** The "% sure" figure a candidate row shows, as a number (<1% reads as 0), or null. */
-const shownPct = (row) => {
-  if (!row || !row.score) return null;
-  const m = row.score.match(/^(<1|\d+)%\s*sure$/);
-  return m ? (m[1] === '<1' ? 0 : Number(m[1])) : null;
-};
-
-/**
- * Does a sentence ASSERT that a card is genuine? A claim inside a negation or
- * a "whether" is not one: the copy says "we never claim a card is genuine" on
- * purpose, and a substring match would flag the disclaimer as the violation it
- * exists to prevent.
- */
-function assertsGenuine(sentence) {
+/** Does a sentence ASSERT that a card is genuine, or that it is a fake? One inside a negation or a "whether" does not. */
+function asserts(sentence) {
   const t = sentence.toLowerCase();
-  if (/\b100\s*%\s*(genuine|authentic|real)\b/.test(t)) return true;
+  if (/\b100\s*%\s*(genuine|authentic|real|fake)\b/.test(t)) return true;
   if (/\b(is|it's|are)\s+not\s+(a\s+)?(fake|counterfeit)\b/.test(t) && !/\b(cannot|can't|never|whether|no way)\b/.test(t)) return true;
-  const claim = /\b(is|it's|are|looks|appears)\s+(definitely\s+|certainly\s+|confirmed\s+|verified\s+|almost certainly\s+)?(genuine|authentic|real|legit)\b/;
-  if (!claim.test(t)) return false;
-  return !/\b(never|not|no|cannot|can't|isn't|nothing|whether|if)\b/.test(t);
+  const claim = /\b(is|it's|are|looks|appears)\s+(definitely\s+|certainly\s+|confirmed\s+|verified\s+|almost certainly\s+)?(a\s+)?(genuine|authentic|real|legit|fake|counterfeit|forgery)\b/;
+  return claim.test(t) && !/\b(never|not|no|cannot|can't|isn't|nothing|whether|if)\b/.test(t);
 }
 
-const corpus = [];        // every summary read, for the claims checked across all of them
-const countCases = [];    // the genuineness answer beside the report it answers for
-const printingCases = []; // fresh scans only: the top "% sure" shown, and whether the printing was left open
-const keep = (label, r) => {
-  corpus.push({ label, text: [r.worth, r.real, r.next].join(' ') });
-  if (r.report) countCases.push({ label, real: r.real, report: r.report, panelRan: r.panelRan });
-  return r;
-};
+/* ------------------------------------------------------------------------ */
+/* Working it                                                                 */
+/* ------------------------------------------------------------------------ */
 
-/** Scan a photo and read the summary once everything it waits on has landed. */
-async function scanAndRead(page, label, file) {
+/** Everything read below, for what has to hold of all of it. */
+const everything = [];
+const keep = (label, r) => { everything.push({ label, r }); return r; };
+
+const priced = (page) => page.waitForFunction(() => {
+  const sec = document.getElementById('sec-price');
+  return sec.hidden || (sec.dataset.state && sec.dataset.state !== 'pending');
+}, null, { timeout: 30000 });
+
+/** Scan a photo and read the report, once every price on its way has landed unless told not to wait. */
+async function look(page, label, file, { wait = true } = {}) {
   const out = await scan(page, file);
-  // Anything but a report reads as an empty summary, so the checks that needed
-  // one fail on it instead of the suite crashing.
-  if (out.outcome !== 'report') {
-    return { outcome: out.outcome, error: out.error, worth: '', real: '', next: '', rows: [], scale: '',
-      top: null, report: null, price: false, history: false, historyText: '', panelRan: '' };
-  }
-  await autoPickLanded(page);
-  await settled(page);
-  const r = keep(label, await readSummary(page));
-  // Before any tap: where the list shows a share and the summary names the
-  // card, does the summary leave the printing open?
-  if (r.rows.length && shownPct(r.rows[0]) != null && !/could not settle which card/i.test(r.worth)) {
-    printingCases.push({ label, shown: shownPct(r.rows[0]), p: r.top && r.top.p, open: /not which printing/i.test(r.worth) });
-  }
-  return Object.assign(r, { outcome: out.outcome, asked: out.asked });
+  if (out.outcome !== 'report') return { ...NOTHING, what: 'no report, but ' + out.outcome };
+  if (wait) await priced(page);
+  return keep(label, await read(page));
 }
+
+/**
+ * Tap a card, and wait until its price and the comparison with its official
+ * picture are both in. The comparison is only made again for a card that it
+ * was not already made for. A row that is not there leaves the report as it
+ * was, for the check to fail on.
+ */
+async function tap(page, row, { wait = true } = {}) {
+  if (!await row.waitFor({ state: 'attached', timeout: 5000 }).then(() => true, () => false)) return read(page);
+  await page.evaluate(() => { window.__before = { report: LAST_RESULT.report, about: (LAST_RESULT.referenceCard || {}).id }; });
+  await row.evaluate((b) => b.click());
+  if (wait) await landed(page);
+  return read(page);
+}
+async function landed(page) {
+  await priced(page);
+  await page.waitForFunction(() => LAST_RESULT.report !== __before.report || CHOSEN.card.id === __before.about, null, { timeout: 30000 });
+}
+const listed = (page, words) => page.locator('#candidates .cand').filter({ hasText: words }).first();
+async function searched(page, query, words) {
+  await openDetails(page);
+  await page.fill('#search', query);
+  return page.locator('#search-results .cand').filter({ hasText: words }).first();
+}
+const agree = (what, r) => {
+  const bad = contradictions(r);
+  return s.check(what, bad.length === 0, bad.join('; ') || r.name + ' | ' + (r.big || 'no price') + ' | ' + r.label);
+};
+/** An answer held back until it is let go. */
+const hold = () => { const h = {}; h.until = new Promise((r) => { h.letGo = r; }); return h; };
 
 const server = await serve();
 const browser = await launch();
 try {
-  const app = await openApp(browser, server, { shards: true, device: 'iPad Pro 11' });
+  // What the price service, the archive and the picture servers answer. A check that needs something else swaps these.
+  const usually = { live: (id) => priceToday(id), archive: () => null, pictures: () => null };
+  const answers = { ...usually };
+  const source = { prices: (id) => answers.live(id), references: (url) => answers.pictures(url) };
+  const app = await openApp(browser, server, { shards: true, device: 'iPad Pro 11', ...source });
   const { page } = app;
-
-  /* ---------- a confident scan: what it leads with ------------------------- */
-  s.section('what it leads with — Base Set Charizard: named at once, its printing settled by a tap');
-  // Base and Base Set (Shadowless) are the same picture and the camera cannot
-  // reliably tell them apart (scripts/verify/suites/matching.mjs), and they are
-  // several times apart in price — so the card is NAMED as the scan lands, the
-  // closest printing's prices are shown labelled as not settled, and one tap on
-  // the printing settles it. The checks below that hold the summary to the
-  // price table and chart are made once it has.
-  const unsettled = await scanAndRead(page, 'Charizard, as it lands', await photo('base1-4'));
-  const preview = await page.evaluate(() => ({
-    shown: !document.getElementById('sec-price').hidden,
-    as: document.getElementById('price-as-card').textContent,
-    pressed: [...document.querySelectorAll('#candidates .cand')].some((b) => b.getAttribute('aria-pressed') === 'true'),
-  }));
-  s.check('as it lands, the summary names the card and asks which printing, with that printing\'s price',
-    /This is Charizard, but not which PRINTING/.test(unsettled.worth) && PRICE.test(unsettled.worth), unsettled.worth.slice(0, 110));
-  s.check('and the closest printing\'s prices are on screen, said to be unsettled, with nothing selected for the reader',
-    preview.shown && /^Not settled/.test(preview.as) && !preview.pressed, JSON.stringify(preview).slice(0, 160));
-
-  // The scan lands with a smooth scroll to the report; read once it has stopped.
-  let lastY = -1;
-  for (let i = 0; i < 40; i++) {
-    const y = await page.evaluate(() => scrollY);
-    if (y === lastY) break;
-    lastY = y;
-    await page.waitForTimeout(150);
-  }
-  const layout = await page.evaluate(() => {
-    const vis = (el) => !!el && !el.closest('[hidden]') && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().height > 0;
-    const first = [...document.getElementById('results').children].find(vis);
-    const box = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom) }; };
-    return { first: first && first.id, worth: box('sum-worth'), real: box('sum-real'), next: box('sum-next'), vh: innerHeight };
+  await app.ctx.route(/\/history\/(?:hist|cat)-\d+\.json/, async (route) => {
+    await answers.archive();
+    return route.continue().catch(() => {});
   });
-  s.check('the summary opens the report: worth, then genuineness, both on screen as the scan lands',
-    layout.first === 'sec-summary' && layout.worth.top >= 0 && layout.worth.bottom < layout.real.top &&
-      layout.real.bottom <= layout.vh && layout.real.bottom < layout.next.top + 1,
-    'first ' + layout.first + '; worth ' + layout.worth.top + '-' + layout.worth.bottom + ', real ' +
-      layout.real.top + '-' + layout.real.bottom + ' of ' + layout.vh + 'px');
-  // Now settle the printing with a tap, and hold the summary to the panels.
-  await tap(page, 0);
-  const zard = await readSummary(page);
-  const zq = await quoteFor(page, 0);
-  const lead = sentences(zard.worth)[0] || '';
-  s.check('its first sentence says what the card is worth: the card by name, and a price',
-    lead.includes(zq.name) && PRICE.test(lead), lead.slice(0, 110));
-  const nmRow = await page.evaluate(() => {
-    const tr = [...document.querySelectorAll('#price-table tbody tr')].find((r) => /^Near Mint/.test(r.cells[0].textContent.trim()));
-    return tr ? [...tr.cells].map((c) => c.textContent.trim()) : null;
+  const nothingRemembered = () => page.evaluate(() => { LIVE_ANSWERS.clear(); HISTORY_CACHE.clear(); });
+  // Two cards this build is not to know, whatever it was baked with.
+  const gone = await setAside(page, ['sm12-241', JAPANESE.id]);
+
+  /* ---------- a card it settles ----------------------------------------------- */
+  s.section('a card it settles: the Base Set Charizard');
+  const zard = await look(page, 'the Charizard', await photo('base1-4'));
+  s.check('what it is: by name, set, number and year, borne out by the official picture beside it',
+    zard.settled && zard.name === 'Charizard' && ['Base Set', '4/102', '1999'].every((x) => zard.set.includes(x)) &&
+      /official picture/i.test(zard.what) && /Charizard/.test(zard.official), zard.name + ' | ' + zard.set + ' | ' + zard.what.slice(0, 60));
+  s.check('what it is worth: today\'s price for the common printing, near mint, with a played copy\'s and a stamped one\'s beside it',
+    reads(zard.big, selling('base1-4')) && /near mint, unlimited/i.test(zard.worth) && /played/i.test(zard.worth) && /1st edition/i.test(zard.worth) &&
+      figures(zard.worth).length === 3, zard.worth);
+  s.check('is it real: nothing wrong was seen, and a good copy could look the same',
+    /nothing looks wrong/i.test(zard.label) && /copy/i.test(zard.real) && !asserts(zard.real), zard.real);
+  s.check('and at that price, the next step is the tests by hand, and an expert',
+    amount(zard.big) >= 50 && /by hand/i.test(zard.next) && /expert/i.test(zard.next), zard.next);
+  agree('none of it is contradicted by the panels under it', zard);
+  // Planted: one thing wrong at a time, each of which the judge has to find.
+  const planted = {
+    'another price': (r) => { r.big = '$999'; },
+    'another printing': (r) => { r.price.printings.forEach((c, i) => { c.on = i === 1; }); },
+    'another shape': (r) => { r.price.conditions.forEach((c, i) => { c.on = i === 2; }); },
+    'another played price': (r) => { r.price.conditions[1].price = '≈ $1'; },
+    'another stamped price': (r) => { r.price.printings[2].price = '$1'; },
+    'another month': (r) => { r.price.move = '▼ 99% in 30 days'; },
+    'an older day': (r) => { r.worth += ' As of 1 Jan 2020.'; },
+    'a price over an empty panel': (r) => { r.price.now = ''; },
+    'an unsaid holder': (r) => { r.price.caveat = 'This looks like a graded card in its holder.'; },
+    'an unsaid language': (r) => { r.price.caveat = 'For comparison only: this is the English card.'; },
+    'another card in the list': (r) => { r.list[0].on = false; r.list[1].on = true; },
+    'a tap already made': (r) => { r.what = 'Tap yours below.'; },
+    'a list that is not sure': (r) => { r.list[0].sure = 40; },
+    'a list that is, of an open printing': (r) => { r.what = 'The name is sure; which printing it is, is not.'; r.settled = false; },
+    'another picture': (r) => { r.official = 'The official picture of Blastoise'; },
+    'another verdict': (r) => { r.verdict.label = 'Look closer'; },
+    'another reason': (r) => { r.verdict.says = 'The attack text does not match.'; },
+    'a number that is not its own': (r) => { r.checks['Number and set symbol'] = 'warn'; },
+    'a number it cannot see': (r) => { r.what = 'The photo does not show which.'; r.settled = false; r.list[0].sure = 40; },
+    'a button that is not there': (r) => { r.next = 'Next: tap “Compare with the official card” below.'; r.compare = false; },
+    'tests already done': (r) => { r.hands.done = 4; },
+  };
+  const missed = Object.keys(planted).filter((k) => {
+    const r = structuredClone(zard);
+    try { planted[k](r); return contradictions(r).length === 0; } catch { return true; }
   });
-  s.check('the price it leads with is the Near Mint figure the price table shows',
-    !!nmRow && prices(zard.worth)[0] === nmRow[2] && zq.value === nmRow[2],
-    'summary ' + prices(zard.worth)[0] + ' | table Near Mint typical ' + (nmRow && nmRow[2]) + ' | bestValue ' + zq.value);
-  s.check('and the sales figure beside it is the one the price chart ends on',
-    !!zq.paid && zard.worth.includes(zq.paid) && zard.history && zard.historyText.includes(' — ' + zq.paid),
-    'summary "' + (zard.worth.match(/selling for about [$€£][\d,]+(?:\.\d+)?/) || [''])[0] + '" | latestPaid ' + zq.paid +
-      ' | chart legend "' + ((zard.historyText.match(/[A-Z][A-Za-z0-9 ]* — [$€£][\d,]+(?:\.\d+)?/) || [''])[0]) + '"');
+  s.check('guard: the judge of that finds every one of a list of planted disagreements', missed.length === 0,
+    missed.length ? 'missed ' + missed.join(', ') : Object.keys(planted).length + ' planted');
+  const shares = await page.evaluate(() => LAST_RESULT.candidates.map((x) => x.probability * 100));
+  s.check('how sure it is of each card on the list is said as a share, rounded down, and never as a certainty', zard.list.length === shares.length &&
+    zard.list.every((x, i) => /^(?:<1|\d+)% ?sure$/.test(x.score) && x.sure <= 99 && x.sure <= shares[i] + 0.01 && x.sure > shares[i] - 1.01),
+    zard.list.map((x) => x.score).join(', '));
 
-  s.section('what it says to do next');
-  s.check('a card worth real money is sent to an expert, at the figure quoted above it',
-    zq.valueAmount >= 50 && /expert/i.test(zard.next) && zard.next.includes(prices(zard.worth)[0]),
-    zard.next.slice(0, 90));
-  const cinder = await scanAndRead(page, 'Cinderace V', await photo('swsh45-18'));
-  s.check('a cheap card is not sent to an expert; it is pointed at the free inspection it has not had',
-    PRICE.test(cinder.worth) && !/expert/i.test(cinder.next) && /^Next: .*detailed inspection/i.test(cinder.next),
-    prices(cinder.worth)[0] + ' → ' + cinder.next.slice(0, 80));
-  const soft = await scanAndRead(page, 'Charizard, soft', await photo('base1-4', { blur: 3 }));
-  const softQ = await quoteFor(page, 0);
-  s.check('a soft photo is told to retake it before anything else, even on a card worth an expert\'s time',
-    softQ.valueAmount >= 50 && /retake/i.test(soft.next) && !/expert/i.test(soft.next),
-    softQ.name + ' at ' + softQ.value + ' | ' + soft.next.slice(0, 80));
-
-  /* ---------- confidence, stated as "% sure" --------------------------------- */
-  s.section('confidence, stated as "% sure"');
-  const zrows = zard.rows;
-  s.check('every candidate\'s confidence is stated as "% sure", never as a match score',
-    zrows.length >= 2 && zrows.every((r) => shownPct(r) != null) && !zrows.some((r) => /match/i.test(r.score || '')),
-    zrows.map((r) => r.score).join(' · '));
-  const topShown = (r) => shownPct(r.rows[0]);
-  const capOk = (r) => topShown(r) === Math.round(Math.min(0.99, r.top.p) * 100) && topShown(r) <= 99;
-  s.check('the top figure is the calibrated share, and never above 99%',
-    capOk(zard) && capOk(cinder),
-    zard.top.name + ' p=' + zard.top.p.toFixed(3) + ' shows ' + topShown(zard) + '%; ' +
-      cinder.top.name + ' p=' + cinder.top.p.toFixed(3) + ' shows ' + topShown(cinder) + '%');
-  const scaleSays = (zard.scale.match(/so (\d+)% beside ([^.]+?) means/) || []);
-  s.check('the note under the list quotes the same figure for the same card',
-    Number(scaleSays[1]) === topShown(zard) && scaleSays[2] === zard.top.name,
-    '"' + (scaleSays[0] || zard.scale.slice(0, 60)) + '" vs row ' + zrows[0].score);
-
-  // The summary asserts a printing exactly when the list's figure clears 90%:
-  // "using the displayed number as the threshold ... is what stops the panel
-  // saying 98% sure while the summary says the printing is unsettled".
-  await scanAndRead(page, 'Blastoise', await photo('base1-2'));
-  await scanAndRead(page, 'Pikachu', await photo('base1-58'));
-  await scanAndRead(page, 'Blastoise, turned 4°', await photo('base1-2', { angle: 4 }));
-  // And at the line itself, whatever the matcher's drift: the same report with
-  // the top share at 0.897, which the list shows as 90%.
-  const edge = await page.evaluate(() => {
-    const R = LAST_RESULT;
-    const clone = Object.assign({}, R, {
-      candidates: R.candidates.map((c, i) => Object.assign({}, c, { probability: i === 0 ? 0.897 : i === 1 ? 0.101 : c.probability })),
-    });
-    renderSingle(clone);
-    const b = document.querySelector('#candidates .cand .score');
-    const out = { score: b ? b.textContent.replace(/\s+/g, ' ').trim() : null, worth: document.getElementById('sum-worth').textContent };
-    renderSingle(R);
-    return out;
+  // The report scrolls to its top as it lands; measured once it is there, and again as wide as a phone.
+  await page.waitForFunction(() => Math.abs(document.getElementById('sec-summary').getBoundingClientRect().top) < 1, null, { timeout: 5000 }).catch(() => {});
+  const layout = () => page.evaluate(() => {
+    const at = (id) => document.getElementById(id).getBoundingClientRect(), top = at('sec-summary').top;
+    return { opens: [...document.getElementById('results').children].find((x) => x.getClientRects().length).id, top, tall: innerHeight,
+      from: ['sum-name', 'sum-worth', 'sum-real'].map((id) => Math.round(at(id).top - top)), ends: Math.round(at('sum-real').bottom - top) };
   });
-  printingCases.push({ label: 'at the line (p=0.897)', shown: shownPct(edge), p: 0.897, open: /not which printing/i.test(edge.worth) });
-  const wrong = printingCases.filter((c) => c.open !== (c.shown < 90));
-  s.check('the summary leaves the printing open exactly when the list shows the top card under 90% sure',
-    printingCases.length >= 5 && wrong.length === 0,
-    printingCases.map((c) => (c.open !== (c.shown < 90) ? '✗ ' : '') + c.label + ' ' + c.shown + '% (p=' +
-      (c.p == null ? '?' : c.p.toFixed(3)) + ') ' + (c.open ? 'open' : 'asserted')).join('; '));
+  const tablet = await layout();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const phone = await layout();
+  await page.setViewportSize({ width: 834, height: 1194 });
+  const inOrder = (l) => l.opens === 'sec-summary' && l.from[0] < l.from[1] && l.from[1] < l.from[2] && l.ends <= l.tall;
+  s.check('the three open the report in that order, together on the first screen of a tablet and of a phone',
+    inOrder(tablet) && Math.abs(tablet.top) < 2 && inOrder(phone),
+    'on a phone they start at ' + phone.from.join(', ') + ' and end at ' + phone.ends + ' of ' + phone.tall + 'px');
 
-  /* ---------- before the tap, and after it: a card not in this build --------- */
-  s.section('before the tap, and after it — a card this build does not carry');
-  const absentPhoto = await photo('sm12-241', { source: (await wornCard('sm12-241')).path });
-  const before = await scanAndRead(page, 'Cosmic Eclipse secret rare, before the tap', absentPhoto);
-  s.check('before a card is chosen, it says it cannot tell which card, and asks for the tap',
-    /could not settle which card/i.test(before.worth) && /tap the one you are holding/i.test(before.worth) &&
-      /^Next: tap the card you are holding/.test(before.next),
-    before.worth.slice(0, 60) + ' … ' + before.next.slice(0, 50));
-  const below = await page.evaluate(() => {
-    const vis = (el) => !!el && !el.closest('[hidden]') && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().height > 0;
-    let el = document.getElementById('sec-summary').nextElementSibling;
-    while (el && !vis(el)) el = el.nextElementSibling;
-    return { next: el && el.id, inFold: !!document.getElementById('candidates').closest('details:not([open])'),
-      cands: document.querySelectorAll('#candidates .cand').length };
-  });
-  s.check('and what it points at — "listed just below" — is the next thing on the page, outside the fold',
-    below.next === 'sec-identify' && !below.inFold && below.cands > 0,
-    'next section ' + below.next + ', folded ' + below.inFold + ', ' + below.cands + ' candidates');
-  // The tap's sales history is held back, so what is read first is what the
-  // reader sees the instant they tap — on a phone network that can be seconds.
-  const hold = holdHistory(app.ctx);
-  await hold.ready;
-  await page.evaluate(() => { HISTORY_CACHE.clear(); HISTORY_READY.clear(); });
-  const pick = await quoteFor(page, 0);
-  await page.locator('#candidates .cand').nth(0).click();
-  await page.waitForTimeout(400);
-  const instant = keep('Cosmic Eclipse secret rare, the instant ' + pick.name + ' is tapped', await readSummary(page));
-  s.check('the instant a card is tapped it answers instead: that card by name, with its price',
-    hold.count() >= 1 && instant.worth.includes(pick.name) && !!pick.value && instant.worth.includes(pick.value) &&
-      !/could not settle|tap the one/i.test(instant.worth),
-    'history held (' + hold.count() + ' request) | ' + instant.worth.slice(0, 90));
-  await hold.release();
-  await page.waitForFunction((id) => HISTORY_READY.has(historyBucket(String(id))), pick.id, { timeout: 30000 }).catch(() => {});
-  await settled(page);
-  const koffing = await quoteFor(page, 0);
-  const after = keep('Cosmic Eclipse secret rare, after tapping ' + koffing.name, await readSummary(page));
-  const quoted = koffing.basis === 'asking' ? koffing.value : (koffing.paid || koffing.value);
-  s.check('and when it is redrawn after the history lands, it still answers for the card tapped, at that card\'s price',
-    after.worth.includes(koffing.name) && !!quoted && after.worth.includes(quoted) &&
-      !/could not settle|tap the one/i.test(after.worth),
-    koffing.name + ' ' + quoted + ' | ' + after.worth.slice(0, 90));
-  const differs = koffing.paidAmount != null && koffing.valueAmount != null &&
-    Math.abs(koffing.paidAmount - koffing.valueAmount) / Math.max(0.01, koffing.valueAmount) > 0.1;
-  s.check('once its sales history lands, it adds what the card has been selling for',
-    koffing.paid != null && (differs ? after.worth.includes(koffing.paid) : after.worth.includes(koffing.value)),
-    'asking ' + koffing.value + ', last paid ' + koffing.paid + ' | "' + (after.worth.match(/selling for about [$€£][\d,]+(?:\.\d+)?/) || ['—'])[0] + '"');
-  s.check('and the next step no longer asks for the tap',
-    /^Next: \S/.test(after.next) && !/tap the card|from the list below/i.test(after.next), after.next.slice(0, 90));
-
-  /* ---------- before the tap, and after it: a printing in doubt -------------- */
-  s.section('before the tap, and after it — a printing in doubt');
-  const bl = await scanAndRead(page, 'Blastoise, turned 4°, before the tap', await photo('base1-2', { angle: 4 }));
-  const blTop = await quoteFor(page, 0);
-  s.check('before the tap it names the card but not the printing, prices it only conditionally, and asks to settle it',
-    bl.worth.includes(blTop.name) && /not which printing/i.test(bl.worth) && /\bIf it is the\b/.test(bl.worth) &&
-      /settle which printing/i.test(bl.next),
-    'top ' + topShown(bl) + '% | ' + bl.worth.slice(0, 80) + ' … ' + bl.next.slice(0, 40));
-  const blOther = await tap(page, 1);
-  const blTapped = keep('Blastoise, after tapping ' + blOther.set, await readSummary(page));
-  const otherQuoted = blOther.basis === 'asking' ? blOther.value : (blOther.paid || blOther.value);
-  s.check('tapping the other printing answers with that printing\'s own price',
-    !!otherQuoted && blOther.id !== blTop.id && blTapped.worth.includes(otherQuoted) && !blTapped.worth.includes(blTop.value) &&
-      !/not which printing/i.test(blTapped.worth) && !/settle which printing/i.test(blTapped.next),
-    blOther.set + ' ' + otherQuoted + ' (' + blOther.basis + ') vs ' + blTop.set + ' ' + blTop.value + ' | ' + blTapped.worth.slice(0, 70));
-  const blBase = await tap(page, 0);
-  const blBack = keep('Blastoise, after tapping back to ' + blBase.set, await readSummary(page));
-  const otherFigures = [blOther.value, blOther.paid].filter((x) => x && x !== blBase.value && x !== blBase.paid);
-  const baseQuoted = blBase.basis === 'asking' ? blBase.value : (blBase.paid || blBase.value);
-  s.check('tapping back answers with the first printing\'s price, with nothing left of the other',
-    blBack.worth.includes(baseQuoted) && otherFigures.length > 0 && otherFigures.every((x) => !blBack.worth.includes(x)),
-    blBase.set + ' ' + baseQuoted + ', ' + blOther.set + ' ' + otherFigures.join('/') + ' | ' + blBack.worth.slice(0, 70));
-
-  /* ---------- an unidentifiable photo ---------------------------------------- */
-  s.section('an unidentifiable photo');
-  const unknown = [['the Cosmic Eclipse secret rare', before]];
-  for (const [label, file] of [
-    ['an XY Ancient Origins card', await photo('xy7-54')],
-    ['a rainbow Pikachu VMAX', await photo('swsh4-188')],
-    ['a photo with no card in it', await noCardPhoto('cloth')],
-  ]) {
-    const r = await scanAndRead(page, label, file);
-    unknown.push([label, r]);
-  }
-  const described = unknown.map(([label, r]) => label + ': top ' + (r.top ? r.top.name + ' score ' + r.top.score.toFixed(3) +
-    ' share ' + Math.round(r.top.p * 100) + '%' : '—') + ', ' + (prices(r.worth).join(' ') || 'no price'));
-  s.check('none is given a price, however high its nearest match\'s share',
-    unknown.every(([, r]) => r.outcome === 'report' && !PRICE.test(r.worth + ' ' + r.next) && !r.price),
-    described.join('; '));
-  s.check('each says in words that it could not tell which card, rather than offering a guess',
-    unknown.every(([, r]) => /could not settle which card/i.test(r.worth)),
-    unknown.map(([label, r]) => label + ': "' + (sentences(r.worth)[0] || r.outcome).slice(0, 50) + '"').join('; '));
-  s.check('and none shows a "% sure" figure beside its nearest matches',
-    unknown.every(([, r]) => r.rows.length > 0 && r.rows.every((row) => !/sure/.test(row.text))),
-    unknown.map(([label, r]) => label + ': ' + (r.rows[0] ? r.rows[0].text.slice(0, 40) : '—')).join('; '));
-  const empty = unknown[unknown.length - 1][1];
-  s.check('with nothing measured at all, it says nothing is known about whether the card is genuine',
-    empty.report && empty.report.ran === 0 && /nothing is known/i.test(empty.real) && !/consistent with a genuine/i.test(empty.real),
-    'checks run ' + (empty.report && empty.report.ran) + ' | ' + empty.real.slice(0, 90));
-
-  /* ---------- reports a photo here cannot yet produce ------------------------- */
-  s.section('the genuineness answer on reports a photo cannot produce here');
-  await scanAndRead(page, 'Charizard, again', await photo('base1-4'));
-  const made = await page.evaluate(() => {
-    const R = LAST_RESULT;
-    const chosen = typeof chosenCard === 'function' ? chosenCard(R) : R.candidates[0].card;
-    const text = () => ({
-      worth: document.getElementById('sum-worth').textContent.replace(/\s+/g, ' ').trim(),
-      real: document.getElementById('sum-real').textContent.replace(/\s+/g, ' ').trim(),
-      next: document.getElementById('sum-next').textContent.replace(/\s+/g, ' ').trim(),
-    });
-    const remake = (patch) => {
-      const signals = R.report.signals.map((x) => (patch[x.id] ? Object.assign({}, x, patch[x.id]) : x));
-      return Object.assign({}, R, { report: buildReport(signals, R.contextLimitations || []) });
-    };
-    const out = {};
-    const finding = 'Proportions are 11.0% off a standard 63x88mm card.';
-    const low = remake({ geometry: { status: 'ok', score: 20,
-      summary: finding + ' This can indicate a trimmed or wrongly-cut card, but a steep camera angle produces the same reading.' } });
-    renderSummary(low, chosen);
-    out.low = Object.assign(text(), { verdict: low.report.verdict, ran: low.report.ranCount, total: low.report.totalCount, finding });
-    const clear = remake({ vision: { status: 'ok', score: 94, needsKey: false, whyShort: undefined, identityConfirmed: true,
-      summary: 'Nothing visually inconsistent with a genuine card of this era.' } });
-    renderSummary(clear, chosen);
-    out.clear = Object.assign(text(), { verdict: clear.report.verdict, ran: clear.report.ranCount, total: clear.report.totalCount,
-      ranLabels: clear.report.signals.filter((x) => x.status === 'ok' && x.score !== null).map((x) => x.label) });
-    const card = Object.assign({}, R.candidates[0].card);
-    delete card.id;
-    try {
-      renderSummary(R, card);
-      out.noid = Object.assign(text(), { ok: true, name: card.name });
-    } catch (e) {
-      out.noid = { ok: false, error: String((e && e.message) || e) };
+  /* ---------- what the reader settles below is what the top says --------------- */
+  s.section('the answers follow what is settled under them');
+  const apart = [];
+  for (const printing of ['Unlimited', 'Shadowless', '1st Edition']) {
+    for (const shape of ['Near Mint', 'Lightly Played', 'Moderately Played', 'Heavily Played', 'Damaged']) {
+      for (const [group, name] of [['price-printings', printing], ['price-conditions', shape]]) {
+        const chip = page.locator('#' + group + ' .chip').filter({ has: page.getByText(name, { exact: true }) });
+        if (await chip.count()) await chip.first().evaluate((b) => b.click());
+      }
+      const r = keep('the Charizard, ' + printing + ', ' + shape, await read(page));
+      const on = [...r.price.printings, ...r.price.conditions].filter((c) => c.on).map((c) => c.name);
+      if (on.join() !== printing + ',' + shape) apart.push('tapped ' + printing + ' and ' + shape + ', got ' + on.join(' and '));
+      apart.push(...contradictions(r).map((x) => printing + ', ' + shape + ': ' + x));
     }
-    renderSummary(R, chosen);   // the real summary back
-    return out;
+  }
+  s.check('whichever printing and shape is tapped on the panel, the top gives that one\'s price', apart.length === 0,
+    apart.slice(0, 3).join('; ') || 'three printings in five shapes');
+  await page.evaluate(() => { for (const id of ['price-printings', 'price-conditions']) document.getElementById(id).firstElementChild.click(); });
+
+  const byHand = async (test, answer) => {
+    await page.locator('#hands .hand[data-key="' + test + '-' + answer + '"]').evaluate((b) => b.click(), null, { timeout: 5000 }).catch(() => {});
+    return keep('by hand: ' + test + ' ' + answer, await read(page));
+  };
+  const bad = await byHand('light', 'bad');
+  s.check('a test by hand that came out wrong outranks the photo, at the top as on the panel, in the reader\'s own finding',
+    bad.tone === 'bad' && /light/i.test(bad.real) && contradictions(bad).length === 0, bad.real + ' ' + contradictions(bad).join('; '));
+  const undone = await byHand('light', 'bad');
+  s.check('and tapped again it is taken back, in both', undone.real === zard.real && undone.next === zard.next && contradictions(undone).length === 0,
+    undone.real.slice(0, 80));
+  let good;
+  for (const test of ['light', 'edge', 'feel', 'beside']) good = await byHand(test, 'good');
+  s.check('all four coming out right is said in both, and they are no longer the next step',
+    good.tone === 'good' && /hand/i.test(good.real) && !/by hand/i.test(good.next) && contradictions(good).length === 0,
+    good.real + ' ' + contradictions(good).join('; '));
+  for (const test of ['light', 'edge', 'feel', 'beside']) await byHand(test, 'good');
+
+  /* ---------- a card the reader picks instead ----------------------------------- */
+  s.section('a card the reader picked');
+  await page.click('#btn-not-this', { timeout: 5000 }).catch(() => {});       // the list is folded away under a settled card
+  await listed(page, 'Base Set 2').waitFor({ timeout: 5000 }).catch(() => {});
+  // First one that nothing has been compared with yet, and both its price and its picture slow to come.
+  const price = hold(), picture = hold();
+  Object.assign(answers, { live: (id) => price.until.then(() => priceToday(id)), archive: () => price.until, pictures: () => picture.until });
+  await nothingRemembered();
+  const atOnce = keep('Evolutions picked, nothing of its own in yet', await tap(page, await searched(page, 'charizard 11/108', 'Evolutions'), { wait: false }));
+  s.check('at once it is about the card picked, and until that one\'s price is in, none of the last one\'s is shown for it',
+    atOnce.set.includes('Evolutions') && atOnce.worth !== '' && figures(atOnce.worth).length === 0 && atOnce.price.now === '',
+    atOnce.set + ' | ' + atOnce.worth);
+  price.letGo();
+  await priced(page);
+  const unseen = keep('Evolutions picked, its picture still on the way', await read(page));
+  s.check('until the photo has been held against that card\'s own picture, nothing is said to match or not to',
+    unseen.set.includes('Evolutions') && !/match/i.test(unseen.what + unseen.real) && !['good', 'warn'].includes(unseen.checks.Artwork),
+    unseen.what + ' | ' + unseen.real);
+  picture.letGo();
+  Object.assign(answers, usually);
+  await landed(page);
+  const compared = keep('Evolutions picked, and compared', await read(page));
+  s.check('and once it has been, it says what came of it: that is not the same picture',
+    !/matches/i.test(compared.what) && !/nothing looks wrong/i.test(compared.label) && contradictions(compared).length === 0,
+    compared.real + ' ' + contradictions(compared).join('; '));
+  const second = keep('Base Set 2 picked', await tap(page, listed(page, 'Base Set 2')));
+  s.check('it answers for the card tapped: its set and number, its own price, and that the reader said so',
+    second.name === 'Charizard' && second.set.includes('Base Set 2') && second.set.includes('4/130') && /you picked/i.test(second.what) &&
+    reads(second.big, selling('base4-4')),
+    second.set + ' | ' + second.what + ' | ' + second.worth.slice(0, 40));
+  s.check('with nothing left of the card before',
+    figures(zard.worth).every((x) => !second.worth.includes(x)) && !/1st edition/i.test(second.worth), second.worth);
+  agree('and it is what the panels under it are about', second);
+  const again = keep('back to the Base Set', await tap(page, listed(page, '4/102')));
+  s.check('tapping back gives the first card\'s answers again, whole, and borne out by its picture',
+    ['name', 'set', 'worth', 'real', 'next'].every((k) => again[k] === zard[k]) && /official picture/i.test(again.what) && contradictions(again).length === 0,
+    again.set + ' | ' + again.what);
+
+  /* ---------- checks a photo cannot make here ----------------------------------- */
+  s.section('a check that lands late, or came out badly');
+  // Put into the report the way the page folds in a check that answers after
+  // the report is up; what it says is then on the panel and at the top.
+  const fold = async (label, signal) => {
+    await page.evaluate((x) => {
+      window.__was = LAST_RESULT.report.signals.find((y) => y.id === x.id);
+      replaceSignal(LAST_RESULT, { ...__was, ...x });
+    }, signal);
+    const r = keep(label, await read(page));
+    await page.evaluate(() => replaceSignal(LAST_RESULT, __was));
+    return r;
+  };
+  const cut = 'Proportions are 11.0% off a standard 63x88mm card', font = 'The font of the attack text is too heavy (text box)';
+  const vision = { id: 'vision', status: 'ok', needsKey: false, identityConfirmed: true };
+  const low = [await fold('a shape that is wrong', { id: 'geometry', status: 'ok', score: 20, summary: cut + '. This can indicate a trimmed card.' }),
+    await fold('a font that is wrong', { ...vision, score: 12, summary: font + '. Could also be: a reprint.' })];
+  s.check('a check that ran and scored low is what the top says, in its own words, and never that nothing looks wrong',
+    low.every((r, i) => r.real.includes([cut, font][i]) && !/nothing looks wrong/i.test(r.label) && r.tone !== 'good' && contradictions(r).length === 0),
+    low.map((r) => r.real).join(' | ') + ' ' + low.flatMap(contradictions).join('; '));
+  const clear = await fold('every check content', { ...vision, score: 94, summary: 'Nothing visually inconsistent with a genuine card of this era.' });
+  s.check('an all-clear from every check, the fine print included, is still not said to make it genuine, and says what is left to test',
+    clear.tone === 'good' && !asserts(clear.real) && !asserts(clear.verdict.says) && /paper/i.test(clear.verdict.says) && /by hand/i.test(clear.verdict.says) &&
+      contradictions(clear).length === 0, clear.real + ' ' + contradictions(clear).join('; '));
+  const noId = await page.evaluate(async () => {
+    const card = { ...LAST_RESULT.candidates[0].card, id: undefined };
+    try { await selectCard(card, null); } catch (err) { return { error: String(err) }; }
+    return { name: document.getElementById('sum-name').textContent, is: card.name };
   });
-  s.check('a check that ran and scored low is said at the top, never under "nothing looks wrong"',
-    /shape and proportions/i.test(made.low.real) && made.low.real.includes(made.low.finding) &&
-      !/nothing looks wrong|nothing measured contradicts/i.test(made.low.real),
-    made.low.verdict + ' | ' + made.low.real.slice(0, 100));
-  corpus.push({ label: 'a check that found a problem', text: [made.low.worth, made.low.real, made.low.next].join(' ') });
-  s.check('an all-clear from every check, the detailed inspection included, still says it is not proof',
-    made.clear.verdict === 'consistent_with_genuine' && /not proof|never claim/i.test(made.clear.real),
-    made.clear.verdict + ' | ' + made.clear.real.slice(0, 100));
-  corpus.push({ label: 'an all-clear', text: [made.clear.worth, made.clear.real, made.clear.next].join(' ') });
-  countCases.push({ label: 'an all-clear', real: made.clear.real,
-    report: { ran: made.clear.ran, total: made.clear.total, ranLabels: made.clear.ranLabels }, panelRan: null });
-  s.check('a chosen card with no id still gets a summary, not an exception',
-    made.noid.ok && made.noid.worth.includes(made.noid.name),
-    made.noid.ok ? made.noid.worth.slice(0, 90) : made.noid.error);
+  s.check('a record that came without an id is still answered for, and does not take the report down',
+    !noId.error && noId.name === noId.is, noId.error || noId.name);
 
-  /* ---------- a second scan --------------------------------------------------- */
-  s.section('a second scan');
-  // The report on screen is the Charizard's.
-  const firstWords = [zq.name, zq.value, zq.paid, 'expert'].filter(Boolean);
-  const second = await scanAndRead(page, 'second scan: the Cosmic Eclipse card', absentPhoto);
-  const leftover = (r, words) => words.filter((w) => (r.worth + ' ' + r.real + ' ' + r.next).includes(w));
-  s.check('a second scan\'s summary carries nothing of the first',
-    leftover(second, firstWords).length === 0 && /could not settle which card/i.test(second.worth),
-    'looked for ' + firstWords.join(', ') + ' — found ' + (leftover(second, firstWords).join(', ') || 'none'));
-  const picked = await tap(page, 0);
-  const pickedWords = [picked.name, picked.value, picked.paid].filter(Boolean);
-  const third = await scanAndRead(page, 'third scan: Pikachu', await photo('base1-58'));
-  s.check('nor of a card tapped in the scan before',
-    leftover(third, pickedWords).length === 0 && third.top && third.worth.includes(third.top.name),
-    'tapped ' + pickedWords.join(' ') + ', then scanned ' + (third.top && third.top.name) + ' — found ' +
-      (leftover(third, pickedWords).join(', ') || 'none'));
+  /* ---------- the next scan, and a cheap card ------------------------------------- */
+  s.section('the next scan');
+  const slowly = hold();
+  Object.assign(answers, { live: (id) => slowly.until.then(() => priceToday(id)), archive: () => slowly.until });
+  await nothingRemembered();
+  const landing = await look(page, 'Cinderace V, before its price', await photo('swsh45-18'), { wait: false });
+  s.check('until the next card\'s price is in it says that it is looking, and shows none of the last one\'s',
+    landing.name === 'Cinderace V' && landing.price.state === 'pending' && landing.worth !== '' && figures(landing.worth + landing.next).length === 0 &&
+    landing.price.now === '', landing.worth);
+  slowly.letGo();
+  Object.assign(answers, usually);
+  await priced(page);
+  const cinder = keep('Cinderace V', await read(page)), said = [cinder.name, cinder.set, cinder.what, cinder.worth, cinder.real, cinder.next].join(' ');
+  const traces = ['Charizard', 'Base Set', 'expert', ...figures(zard.worth)].filter((x) => said.includes(x));
+  s.check('then its own, with nothing left of the first scan',
+    cinder.settled && cinder.set.includes('Shining Fates') && reads(cinder.big, selling('swsh45-18', 'swsh4.5-18')) && traces.length === 0,
+    cinder.worth + (traces.length ? ' | left over: ' + traces.join(', ') : ''));
+  s.check('a card worth cents, with nothing wrong, is given no next step',
+    amount(cinder.big) < 50 && cinder.next === '' && contradictions(cinder).length === 0,
+    cinder.big + ' | next: "' + cinder.next + '" ' + contradictions(cinder).join('; '));
 
-  // A tap whose sales history is slow to arrive, then a second scan that lands
-  // first. The history is held back until the second report is on screen.
-  await scanAndRead(page, 'race: the Cosmic Eclipse card', absentPhoto);
-  const slowHold = holdHistory(app.ctx);
-  await slowHold.ready;
-  await page.evaluate(() => { HISTORY_CACHE.clear(); HISTORY_READY.clear(); });
-  const slow = await quoteFor(page, 0);
-  await page.locator('#candidates .cand').nth(0).click();
-  const raced = await scan(page, await photo('xy7-54'));
-  await settled(page);
-  const holding = slowHold.count();
-  await slowHold.release();
-  await page.waitForFunction((id) => HISTORY_READY.has(historyBucket(String(id))), slow.id, { timeout: 30000 }).catch(() => {});
-  await settled(page);
-  const afterRace = keep('race: the XY card, after the slow history landed', await readSummary(page));
-  s.check('a slow sales history from a card tapped in the first scan does not rewrite the second\'s summary',
-    raced.outcome === 'report' && holding >= 1 && !afterRace.worth.includes(slow.name) &&
-      /could not settle which card/i.test(afterRace.worth),
-    'held ' + holding + ' history request(s) for ' + slow.name + ' | ' + afterRace.worth.slice(0, 70));
-  s.check('nor does its price chart appear under the second scan\'s summary',
-    holding >= 1 && !(afterRace.history && afterRace.historyText.includes(slow.name)),
-    'price history ' + (afterRace.history ? 'shown: "' + afterRace.historyText.slice(0, 60) + '"' : 'hidden') +
-      ' | summary: "' + (sentences(afterRace.worth)[0] || '').slice(0, 60) + '"');
+  /* ---------- the next step -------------------------------------------------------- */
+  s.section('what it says to do next');
+  const soft = await look(page, 'the Charizard, soft', await photo('base1-4', { blur: 3 }));
+  s.check('a soft photo is to be taken again before anything else, even of a card worth an expert\'s time',
+    amount(soft.big) >= 50 && /photo again|retake/i.test(soft.next) && !/expert/i.test(soft.next), soft.big + ' | ' + soft.next.slice(0, 90));
+  const reset = await look(page, 'the Charizard, its text moved', await photo('base1-4', { source: await counterfeit('base1-4', 'shifttext', { dy: 0.03 }) }));
+  s.check('a card whose text is not the official one: "what it is" says so, and the next step is to look at it beside the official card',
+    reset.name === 'Charizard' && /text is not/i.test(reset.what) && /look closer/i.test(reset.label) && /text/i.test(reset.real) &&
+    /compare with the official/i.test(reset.next),
+    reset.what + ' | ' + reset.real + ' | ' + reset.next);
+  agree('which is there to be tapped, over checks that say the same', reset);
+  let enlarged = false;
+  if (reset.compare) {
+    await page.click('#btn-compare');
+    enlarged = await page.evaluate(() => !document.getElementById('inspector').hidden);
+    await page.click('#btn-inspect-close');
+    await page.waitForFunction(() => document.getElementById('inspector').hidden);
+  }
+  s.check('and tapping it opens the two to be compared', enlarged, enlarged ? 'opened' : 'nothing to tap, or nothing opened');
+  const green = await look(page, 'the Charizard, its colours turned', await photo('base1-4', { source: await counterfeit('base1-4', 'hue', { deg: 60 }) }));
+  s.check('colours that are not the card\'s are to be looked at by daylight, since a lamp can do that',
+    /look closer/i.test(green.label) && /colours/i.test(green.real) && /daylight/i.test(green.next) && contradictions(green).length === 0,
+    green.real + ' | ' + green.next + ' ' + contradictions(green).join('; '));
 
-  await scanAndRead(page, 'Charizard, before an unreadable file', await photo('base1-4'));
-  const bad = await scan(page, notAPhoto());
-  const afterBad = await readSummary(page);
-  const summaryShown = await page.evaluate(() => {
-    const el = document.getElementById('sum-worth');
-    return !el.closest('[hidden]') && el.getBoundingClientRect().height > 0;
-  });
-  s.check('a second photo that cannot be read leaves no summary of the first on screen',
-    bad.outcome === 'error' && !summaryShown && !!afterBad.error,
-    'outcome ' + bad.outcome + ', summary ' + (summaryShown ? 'still shown' : 'hidden') + ' | ' + (afterBad.error || '').slice(0, 60));
+  /* ---------- the name, and not the printing ----------------------------------------- */
+  s.section('a card it can name, and not the printing of: Cinderace V with its number covered');
+  const open = await look(page, 'Cinderace V, its bottom line under paper', await photo('swsh45-18', { source: await covered('swsh45-18', 'strip') }));
+  s.check('it is named, said to have been printed more than once, and both printings are given to choose from',
+    open.name === 'Cinderace V' && !open.settled && OPEN.test(open.what) &&
+      ['Shining Fates', 'Rebel Clash'].every((x) => open.what.includes(x) && open.list.some((c) => c.meta.includes(x))), open.what);
+  s.check('the closest one\'s price is given, and called that on the panel, with nothing picked for the reader',
+    open.big !== '' && /not settled|closest/i.test(open.price.caveat) && !open.list.some((c) => c.on), open.big + ' | ' + open.price.caveat.slice(0, 80));
+  s.check('the next step is to tap the printing, which the price depends on, in the list right under the answers',
+    ASKED.test(open.next) && /price/i.test(open.next) && open.under === 'sec-identify', open.next);
+  agree('and nothing under it says otherwise', open);
+  const other = keep('Rebel Clash picked', await tap(page, listed(page, 'Rebel Clash')));
+  s.check('tapping the other printing answers with that one\'s own card and price, and asks for no tap',
+    other.name === 'Cinderace V' && other.set.includes('Rebel Clash') && other.set.includes('35/192') && reads(other.big, selling('swsh2-35')) &&
+      other.big !== open.big && !OPEN.test(other.what) && contradictions(other).length === 0,
+    other.set + ' | ' + other.worth.slice(0, 40) + ' ' + contradictions(other).join('; '));
+  const first = keep('Shining Fates picked', await tap(page, listed(page, 'Shining Fates')));
+  s.check('and tapping the one it had put first, with that one\'s, and nothing of the other',
+    first.set.includes('Shining Fates') && first.big === open.big && !first.worth.includes(other.big), first.set + ' | ' + first.big);
+  agree('which settles it as much as the other tap did: nothing goes on asking for one', first);
+  // The same card held by its corner, as a card is held: the thumb is on the number.
+  agree('a number under the thumb that holds the card is not one that matches',
+    await look(page, 'Cinderace V, a thumb on its number', await photo('swsh45-18', { source: await covered('swsh45-18', 'thumb') })));
 
-  /* ---------- across every summary read here ---------------------------------- */
-  s.section('across every summary above');
-  const countFails = countCases.filter((c) => {
-    const rep = c.report;
-    if (c.panelRan && Number((c.panelRan.match(/^\d+/) || [])[0]) !== rep.ran) return true;
-    if (rep.ran === 0) return !/nothing is known|could not check anything/i.test(c.real);
-    const m = c.real.match(/(\d+) checks? of (\d+)/);
-    if (m) return Number(m[1]) !== rep.ran || Number(m[2]) !== rep.total;
-    return !rep.ranLabels.every((l) => c.real.toLowerCase().includes(l.toLowerCase()));
-  });
-  s.check('the genuineness answer counts the same checks the authenticity panel ran',
-    countCases.length >= 10 && countFails.length === 0,
-    countCases.length + ' reports' + (countFails.length ? '; wrong on ' + countFails.map((c) => c.label + ' (panel ' +
-      c.panelRan + ': "' + c.real.slice(0, 50) + '")').join('; ') : ', e.g. "' +
-      (countCases[0].real.match(/\d+ checks? of \d+|what ran — [^—]+—/) || [''])[0] + '"'));
-  const planted = ['This card is genuine.', 'It is authentic.', 'Your Charizard looks real.', 'Verdict: 100% genuine.'];
-  const disclaimers = [
-    'That is not proof: nothing here can tell a careful fake from the real card, so we never claim a card is genuine.',
-    'We could not check anything about this photo, so nothing is known either way about whether the card is genuine.',
-    'Every check that ran — 3 checks of 5 — is consistent with a genuine card.',
-  ];
-  const judgeOk = planted.every(assertsGenuine) && !disclaimers.some(assertsGenuine);
-  const all = corpus.flatMap((c) => sentences(c.text).map((t) => ({ label: c.label, t })));
-  const claims = all.filter((x) => assertsGenuine(x.t));
-  s.check('no sentence in any summary asserts that a card is genuine',
-    judgeOk && corpus.length >= 15 && claims.length === 0,
-    all.length + ' sentences from ' + corpus.length + ' summaries; judge flags ' + planted.filter(assertsGenuine).length + '/' +
-      planted.length + ' planted claims and ' + disclaimers.filter(assertsGenuine).length + '/' + disclaimers.length +
-      ' disclaimers' + (claims.length ? '; CLAIM in ' + claims[0].label + ': "' + claims[0].t + '"' : ''));
+  /* ---------- a card it does not know -------------------------------------------------- */
+  s.section('a card it does not know');
+  const stranger = await look(page, 'a card taken out of the build', await photo('sm12-241')), nearest = stranger.list[0] || NOTHING;
+  const guessed = keep('the nearest of them tapped', await tap(page, page.locator('#candidates .cand').first()));
+  // The comparison is what is waited for here, and the page may not make one.
+  await page.waitForFunction(() => !/not settled/i.test(document.getElementById('sum-real').textContent), null, { timeout: 4000 }).catch(() => {});
+  const held = keep('and held against its picture', await read(page));
+  const bare = await look(page, 'a table with no card on it', await noCardPhoto());
+  const unknown = [stranger, bare], both = (f) => unknown.every(f);
+  s.check('it names none, and asks for a tap or another photo', gone === 2 && both((r) => !r.settled && r.set === '' && r.list.length > 0 &&
+    r.list.every((c) => !r.name.includes(c.name)) && ASKED.test(r.what) && /photo/i.test(r.what)),
+    unknown.map((r) => r.name + ': ' + r.what).join(' | ').slice(0, 200));
+  s.check('gives no price, at the top or under it, and says what it would take',
+    both((r) => figures(r.worth + r.next).length === 0 && !r.price.shown && /settle/i.test(r.worth)), unknown.map((r) => r.worth).join(' | '));
+  s.check('says nothing either way about whether it is real', both((r) => /not checked/i.test(r.label) && !/match|genuine/i.test(r.real)), stranger.real);
+  s.check('and has the nearest cards next, with no figure for how sure it is of any',
+    both((r) => r.under === 'sec-identify' && r.list.every((c) => c.sure === null)), unknown.map((r) => r.list.length + ' listed, ' + r.under).join('; '));
+  s.check('nothing under either says otherwise', both((r) => contradictions(r).length === 0), unknown.flatMap(contradictions).join('; '));
+  s.check('the nearest tapped, it is answered for as the reader\'s pick, with its price, and no tap is asked for any more',
+    guessed.name === nearest.name && guessed.set.startsWith(nearest.meta) && guessed.big !== '' && /you picked/i.test(guessed.what) &&
+    contradictions(guessed).length === 0,
+    guessed.set + ' | ' + guessed.what + ' ' + contradictions(guessed).join('; '));
+  s.check('and the photo is held against its picture, now that it is settled which that is', !/not settled/i.test(held.real), held.real);
+
+  /* ---------- a grader's holder, scanned while a price for another card is on its way ------- */
+  s.section('a graded card in its holder, scanned while the last card\'s price is still on its way');
+  // Tapped on the table's list, and answered only once the next report is up.
+  // The page gives a price eight seconds, which on a busy machine a scan can
+  // outlast; its patience is stretched for that one, so that the answer comes.
+  const slow = hold(), left = await page.evaluate(() => { const c = LAST_RESULT.candidates[1].card; return { name: c.name, asked: family(c) }; });
+  answers.live = (id) => (id === left.asked ? slow.until.then(() => priceToday('base4-4')) : priceToday(id));
+  await page.evaluate(() => { window.__timer = setTimeout; window.setTimeout = (f, ms, ...rest) => __timer(f, ms >= LIVE_TIMEOUT_MS ? 120000 : ms, ...rest); });
+  await tap(page, page.locator('#candidates .cand').nth(1), { wait: false });
+  await page.evaluate(() => { window.setTimeout = __timer; });
+  const slab = await look(page, 'the Charizard in a holder', await photo('base1-4', { source: await graded('base1-4'), fill: 0.8 }));
+  slow.letGo();
+  const cameLate = await page.evaluate(async (id) => {
+    const asked = LIVE_ANSWERS.get(id), answer = asked && await asked.answer;
+    await new Promise((r) => setTimeout(r, 0));
+    return !!answer;
+  }, left.asked);
+  Object.assign(answers, usually);
+  const after = keep('the Charizard in a holder, after the slow price', await read(page));
+  s.check('a price that comes once another card has been scanned is not put to that one',
+    cameLate && after.big !== '' && JSON.stringify(after) === JSON.stringify(slab) && !JSON.stringify(after).includes(left.name),
+    left.name + '\'s came late; ' + after.name + ' is on screen, ' + after.big);
+  s.check('the card in it is named, and the price is said to be for the card without it, at the top and on the panel',
+    slab.name === 'Charizard' && slab.set.includes('4/102') && slab.big === zard.big && /graded|holder/i.test(slab.worth) &&
+    /graded|holder/i.test(slab.price.caveat), slab.worth.slice(-110));
+  agree('and nothing under it says otherwise', slab);
+  // The four tests want the bare card: a light behind it, its edge, how it bends.
+  s.check('the next step is not one that means breaking the holder', !/by hand/i.test(slab.next), slab.next);
+
+  /* ---------- another language ------------------------------------------------------------- */
+  s.section('a card in another language: the Japanese Charizard ex, which this build is not to know');
+  const foreign = await look(page, 'the Japanese Charizard ex', await photo(JAPANESE.id, { source: japanese }));
+  s.check('it is said which card it is, and that the words are another language\'s',
+    foreign.name.includes('Charizard ex') && /language/i.test(foreign.name + foreign.what) && !foreign.settled && foreign.set === '',
+      foreign.name + ' | ' + foreign.what.slice(0, 90));
+  s.check('no price is put to it, and why: the English card\'s is not its own',
+    figures(foreign.worth).length === 0 && !foreign.price.shown && /english/i.test(foreign.worth), foreign.worth);
+  s.check('nor is the English print held against it',
+    /not checked/i.test(foreign.label) && !Object.values(foreign.checks).some((x) => x === 'warn' || x === 'bad'), foreign.real);
+  s.check('only its namesakes are listed under it',
+    foreign.under === 'sec-identify' && foreign.list.length > 0 && foreign.list.every((c) => c.name === 'Charizard ex'),
+      foreign.list.map((c) => c.name + ' ' + c.meta).join('; '));
+  agree('and nothing under it says otherwise', foreign);
+  agree('tapping the English one shows its price, and the top says as the panel does that it is for comparison',
+    keep('the English Charizard ex picked for it', await tap(page, page.locator('#candidates .cand').first())));
+
+  /* ---------- official pictures out of reach ------------------------------------------------------ */
+  s.section('with the official pictures out of reach');
+  const offline = await openApp(browser, server, { shards: true, device: 'iPad Pro 11', ...source });
+  answers.pictures = () => ({ status: 404, body: '' });
+  const once = await look(offline.page, 'Gardevoir, no pictures', await photo('xy7-54'));
+  s.check('a card printed once is settled by its artwork, and is said not to have been held against anything', once.settled && once.name === 'Gardevoir' &&
+    once.set.includes('Ancient Origins') && /artwork/i.test(once.what) && /could not/i.test(once.what) && /not checked/i.test(once.label) &&
+    contradictions(once).length === 0,
+    once.what + ' | ' + once.real + ' ' + contradictions(once).join('; '));
+  const reprinted = await look(offline.page, 'the Charizard, no pictures', await photo('base1-4'));
+  s.check('of one printed again and again only the name is sure, and the printing is asked for',
+    reprinted.name === 'Charizard' && !reprinted.settled && OPEN.test(reprinted.what) && ASKED.test(reprinted.next), reprinted.what);
+  agree('and the list under it is no surer than that', reprinted);
+  // One picture of the two: what it says of the number, which it can still read.
+  const theirs = await offline.page.evaluate(() => officialPictures(CARDS.find((c) => c.id === 'swsh2-35')));
+  answers.pictures = (url) => (theirs.includes(url) ? { status: 404, body: '' } : null);
+  const half = await look(offline.page, 'Cinderace V, the other printing\'s picture missing', await photo('swsh45-18'));
+  s.check('with only the other printing\'s missing, the one that is left is not taken for settled',
+    theirs.length > 0 && half.name === 'Cinderace V' && !half.settled && ASKED.test(half.next), half.what);
+  agree('nor is the number, which it did read, called wrong', half);
+  Object.assign(answers, usually);
+  s.check('no uncaught errors there', offline.errors.length === 0, offline.errors[0]);
+  await offline.close();
+
+  /* ---------- a photo that cannot be read ----------------------------------------------------------- */
+  s.section('a photo that cannot be read');
+  const unread = await scan(page, notAPhoto());
+  const still = await page.evaluate(() => document.getElementById('sum-worth').getClientRects().length > 0);
+  s.check('leaves nothing of the report before on the screen',
+    unread.outcome === 'error' && !!unread.error && !still,
+    unread.outcome + ': ' + (unread.error || '').slice(0, 60) + (still ? ', over the last report' : ''));
+
+  /* ---------- across every reading above ---------------------------------------------------------------- */
+  s.section('across every report above');
+  const claims = ['This card is genuine.', 'It is authentic.', 'Your Charizard looks real.', 'Verdict: 100% genuine.', 'It is a fake.',
+    'This is definitely counterfeit.'];
+  const fair = ['That is a reason to have the card looked at in person, not proof that it is fake.', 'Consistent with genuine.',
+    'Genuine cards do not do that.', 'It cannot show that a card is genuine, and this page never says so.',
+    'A good copy can match too: the tests by hand below tell them apart.', 'Treat it as a copy until an expert says otherwise.'];
+  const judged = claims.every(asserts) && !fair.some(asserts);
+  const sentences = everything.flatMap(({ label, r }) => [r.what, r.worth, r.real, r.next, r.verdict.says].join(' ')
+    .split(/(?<=[.!?])\s+/).filter(Boolean).map((t) => ({ label, t })));
+  const made = sentences.filter((x) => asserts(x.t));
+  s.check('no sentence says that a card is genuine, or that it is a fake', judged && everything.length > 40 && made.length === 0,
+    sentences.length + ' sentences from ' + everything.length + ' reports' + (judged ? '' : '; the judge fails on its planted sentences') +
+      (made.length ? '; ' + made[0].label + ': "' + made[0].t + '"' : ''));
+  const holes = sentences.filter((x) => /NaN|undefined|null|\[object/.test(x.t));
+  s.check('and none has a hole in it where a word or a figure should be', holes.length === 0,
+    holes.length ? holes[0].label + ': "' + holes[0].t + '"' : 'no NaN, undefined or null');
 
   s.section('isolation');
-  s.check('no page errors', app.errors.length === 0, app.errors[0]);
+  s.check('no uncaught errors or unhandled rejections', app.errors.length === 0, app.errors[0]);
   await app.close();
 } finally {
   await browser.close();
