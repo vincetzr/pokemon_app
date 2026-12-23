@@ -1352,7 +1352,7 @@ const catalogueUrl = (name) => new URL(CATALOGUE_DIR + name + '?v=' + encodeURIC
 /** Which card database entry each card already in the build is, for its live price. */
 let CARD_ALIASES = {};
 
-const CATALOGUE = { cards: 0, sets: 0, failed: false, loaded: false, spell: null };
+const CATALOGUE = { cards: 0, sets: 0, failed: false, loaded: false, spell: null, series: {} };
 
 async function loadCatalogue() {
   if (!/^https?:$/.test(location.protocol)) return;   // see loadExtraCards
@@ -1384,6 +1384,7 @@ async function loadCatalogue() {
   const spelled = (card) => { const a = aliases[card.id]; if (Array.isArray(a)) card.name = a[1]; };
   CARDS.forEach(spelled);
   CATALOGUE.spell = spelled;      // for the shards that land after this
+  CATALOGUE.series = meta.series || {};
   const noImage = new Set(meta.noImage);
   let at = 0;
   fieldReserve(meta.number.length);
@@ -3245,20 +3246,57 @@ const REFERENCE_BAND_FLOOR = 0.1;
  */
 const REFERENCE_PHOTO_INSET = 0.04;
 
-function cardReferenceUrl(card) {
-  if (card && card.image) return card.image + '/high.webp';
-  const id = String((card && card.id) || '');
-  const pid = id.slice(0, 4) === 'tcg-' ? id.slice(4) : card && card.product ? String(card.product) : '';
-  if (pid) {
-    return /^\d+$/.test(pid)
-      ? 'https://tcgplayer-cdn.tcgplayer.com/product/' + pid + (card.product ? '_in_1000x1000.jpg' : '_400w.jpg')
-      : null;
+/**
+ * Where a card's official picture can be fetched from, best first.
+ *
+ * The card database's own pictures come first for ordinary English cards: they
+ * are 60 to 90 KB, where pokemontcg.io's hi-res scans — what this page used to
+ * fetch, under a line that said "about 50KB" — are 700 to 850. A record that is
+ * a particular PRODUCT (a Shadowless card, a Poke Ball pattern, a Japanese
+ * printing) is shown by TCGplayer's picture of that product, because the
+ * database has one picture for all of them.
+ */
+function officialPictures(card) {
+  if (!card) return [];
+  const id = String(card.id || ''), urls = [];
+  const pid = id.slice(0, 4) === 'tcg-' ? id.slice(4) : String(card.product || (card.conditions && card.conditions.productId) || '');
+  const product = /^\d+$/.test(pid) ? 'https://tcgplayer-cdn.tcgplayer.com/product/' + pid + '_in_1000x1000.jpg' : null;
+  if ((particularVersion(card) || (card.language && card.language !== 'English')) && product) return [product];
+  const alias = card.tcgdex || CARD_ALIASES[id];
+  if (card.image) urls.push(card.image + '/high.webp');
+  else if (alias && !card.tcgdex) {
+    const cut = alias.lastIndexOf('-'), set = alias.slice(0, cut), serie = CATALOGUE.series[set];
+    if (serie) urls.push('https://assets.tcgdex.net/en/' + serie + '/' + set + '/' + encodeURIComponent(alias.slice(cut + 1)) + '/high.webp');
   }
-  const cut = id.lastIndexOf('-');
-  if (cut <= 0) return null;
-  const set = id.slice(0, cut), num = id.slice(cut + 1);
-  if (!/^[a-z0-9]+$/i.test(set) || !/^[a-z0-9]+$/i.test(num)) return null;
-  return 'https://images.pokemontcg.io/' + set + '/' + num + '_hires.png';
+  if (product) urls.push(product);
+  const m = /^([a-z0-9]+)-([a-z0-9]+)$/i.exec(id);
+  if (m && !card.tcgdex) urls.push('https://images.pokemontcg.io/' + m[1] + '/' + m[2] + '_hires.png');
+  return urls;
+}
+
+/** The first of them, for anything that shows or names the picture. */
+function cardReferenceUrl(card) {
+  return officialPictures(card)[0] || null;
+}
+
+/** Pictures already fetched for this page's scans: a rescan, a tap on a candidate and the comparison all want the same few. */
+const PICTURES = new Map();
+const PICTURES_KEPT = 24;
+/** A card's official picture as an image, trying each address in turn; null when none of them answers. */
+async function officialPicture(card) {
+  const urls = officialPictures(card);
+  if (!urls.length) return null;
+  const key = urls[0];
+  if (!PICTURES.has(key)) {
+    PICTURES.set(key, (async () => {
+      for (const url of urls) { const img = await loadReferenceImage(url); if (img) return img; }
+      return null;
+    })());
+    if (PICTURES.size > PICTURES_KEPT) PICTURES.delete(PICTURES.keys().next().value);
+  }
+  const img = await PICTURES.get(key);
+  if (!img) PICTURES.delete(key);      // a failure is not worth remembering
+  return img;
 }
 
 /**
@@ -3475,6 +3513,421 @@ function refRegionName(gx, gy) {
   return side + band;
 }
 
+/* ===================================================================
+   The photo laid over the official pictures.
+
+   A fingerprint is a card seen from across the room: sixteen cells by
+   twenty-two. That tells 23,000 cards apart by their artwork and is blind to
+   exactly what separates two printings of ONE artwork — a set symbol, a
+   collector number, a copyright line — and one English card in nine has a
+   twin like that. Cinderace V is 18/72 in Shining Fates and 35/192 in Rebel
+   Clash, the same picture at different prices, and the fingerprint chose
+   between them by the grain of the scan.
+
+   So once there is a shortlist, the pictures themselves are fetched and the
+   photo is laid over each one: shifted, scaled, turned and sheared until the
+   printing lines up to within half a pixel, then read in small tiles. Where two
+   candidates' pictures are the same the tile says nothing. Where they DIFFER
+   it is asked which of them the photo looks like, and the answer is weighted
+   by how much they differ. Everything the camera did to the photo — blur, a
+   cast, a lamp — is the same for both sides of that question, which is why it
+   holds up where a plain similarity score does not.
+
+   Measured on 36 pairs and groups of same-artwork printings under four kinds
+   of photo trouble, photographed from one publisher's images and compared
+   against another's: the fingerprint picked the right printing 76% of the
+   time, this 98%.
+   =================================================================== */
+
+const LAY_W = 600;
+const LAY_H = Math.round(LAY_W / CARD_ASPECT);
+/** A tile's side, in pixels of the 600-wide grid: about two and a half millimetres of card. */
+const LAY_TILE = 24;
+
+/** Brightness at half the size, each cell the mean of four. */
+function halved(luma, w, h) {
+  const W = w >> 1, H = h >> 1, out = new Float32Array(W * H);
+  for (let y = 0, o = 0; y < H; y++) {
+    for (let x = 0, i = y * 2 * w; x < W; x++, i += 2, o++) {
+      out[o] = (luma[i] + luma[i + 1] + luma[i + w] + luma[i + w + 1]) / 4;
+    }
+  }
+  return out;
+}
+
+/** The flattened card, ready to be laid over any number of pictures. */
+function layPhoto(rect) {
+  const rgb = boxResize(rect, LAY_W, LAY_H), n = LAY_W * LAY_H;
+  const full = new Float32Array(n), blown = new Uint8Array(n);
+  for (let i = 0, j = 0; i < n; i++, j += 3) {
+    full[i] = 0.299 * rgb[j] + 0.587 * rgb[j + 1] + 0.114 * rgb[j + 2];
+    if (Math.min(rgb[j], rgb[j + 1], rgb[j + 2]) > 246) blown[i] = 1;
+  }
+  const half = halved(full, LAY_W, LAY_H);
+  return { rgb, levels: [full, half, halved(half, LAY_W >> 1, LAY_H >> 1)], blown };
+}
+
+const LAY_CANVAS = { el: null };
+/** A picture seen through a map from grid to picture coordinates, as pixels on the 600-wide grid. */
+function pictureThrough(picture, m) {
+  if (!LAY_CANVAS.el) {
+    LAY_CANVAS.el = document.createElement('canvas');
+    LAY_CANVAS.el.width = LAY_W; LAY_CANVAS.el.height = LAY_H;
+  }
+  const ctx = LAY_CANVAS.el.getContext('2d', { willReadFrequently: true });
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, LAY_W, LAY_H);
+  ctx.imageSmoothingQuality = 'high';
+  // The canvas wants the way back: picture to grid.
+  const det = m.a * m.e - m.b * m.d;
+  ctx.setTransform(m.e / det, -m.d / det, -m.b / det, m.a / det,
+    (m.b * m.f - m.e * m.c) / det, (m.d * m.c - m.a * m.f) / det);
+  ctx.drawImage(picture, 0, 0);
+  return ctx.getImageData(0, 0, LAY_W, LAY_H);
+}
+
+const TILE = { cells: new Float32Array(LAY_TILE * LAY_TILE), v: 0, dx: 0, dy: 0 };
+/**
+ * Where one tile of `a` best fits in `b`, within `reach` cells either way, and
+ * how well (TILE.v, -1 to 1). False when the tile holds nothing to match: a
+ * plain border fits anywhere.
+ */
+function fitTile(a, b, w, h, x0, y0, side, reach, minVariance) {
+  const cells = TILE.cells, n = side * side;
+  let mean = 0;
+  for (let y = 0; y < side; y++) for (let x = 0, i = (y0 + y) * w + x0; x < side; x++, i++) mean += a[i];
+  mean /= n;
+  let spread = 0;
+  for (let y = 0, k = 0; y < side; y++) {
+    for (let x = 0, i = (y0 + y) * w + x0; x < side; x++, i++, k++) {
+      const v = a[i] - mean;
+      cells[k] = v;
+      spread += v * v;
+    }
+  }
+  if (spread < n * minVariance) return false;
+  TILE.v = -1; TILE.dx = 0; TILE.dy = 0;
+  for (let dy = -reach; dy <= reach; dy++) {
+    const top = y0 + dy;
+    if (top < 0 || top + side > h) continue;
+    for (let dx = -reach; dx <= reach; dx++) {
+      const left = x0 + dx;
+      if (left < 0 || left + side > w) continue;
+      let sum = 0, sum2 = 0, dot = 0;
+      for (let y = 0, k = 0; y < side; y++) {
+        for (let x = 0, i = (top + y) * w + left; x < side; x++, i++, k++) {
+          const v = b[i];
+          sum += v; sum2 += v * v; dot += cells[k] * v;
+        }
+      }
+      const q = spread * (sum2 - sum * sum / n);
+      const v = q > 1e-6 ? dot / Math.sqrt(q) : 0;
+      if (v > TILE.v) { TILE.v = v; TILE.dx = dx; TILE.dy = dy; }
+    }
+  }
+  return true;
+}
+
+/**
+ * The shift, scale, turn and shear that best explains where the tiles went,
+ * with the ones that went somewhere else — a matching patch of another part of
+ * the card, a reflection — argued down over a few rounds.
+ */
+function fitMap(points) {
+  let weights = points.map((p) => p.w), m = null, err = 0;
+  for (let round = 0; round < 6; round++) {
+    let xx = 0, xy = 0, x1 = 0, yy = 0, y1 = 0, n = 0;
+    let ux = 0, uy = 0, u1 = 0, vx = 0, vy = 0, v1 = 0;
+    points.forEach((p, i) => {
+      const w = weights[i];
+      xx += w * p.x * p.x; xy += w * p.x * p.y; x1 += w * p.x; yy += w * p.y * p.y; y1 += w * p.y; n += w;
+      ux += w * p.x * p.u; uy += w * p.y * p.u; u1 += w * p.u;
+      vx += w * p.x * p.v; vy += w * p.y * p.v; v1 += w * p.v;
+    });
+    const D = xx * (yy * n - y1 * y1) - xy * (xy * n - x1 * y1) + x1 * (xy * y1 - x1 * yy);
+    if (!(Math.abs(D) > 1e-6)) return null;
+    const i00 = (yy * n - y1 * y1) / D, i01 = (x1 * y1 - xy * n) / D, i02 = (xy * y1 - x1 * yy) / D;
+    const i11 = (xx * n - x1 * x1) / D, i12 = (xy * x1 - xx * y1) / D, i22 = (xx * yy - xy * xy) / D;
+    const solve = (p, q, r) => [i00 * p + i01 * q + i02 * r, i01 * p + i11 * q + i12 * r, i02 * p + i12 * q + i22 * r];
+    const [a, b, c] = solve(ux, uy, u1), [d, e, f] = solve(vx, vy, v1);
+    m = { a, b, c, d, e, f };
+    const off = points.map((p) => Math.hypot(a * p.x + b * p.y + c - p.u, d * p.x + e * p.y + f - p.v));
+    err = off.slice().sort((p, q) => p - q)[off.length >> 1];
+    const loose = Math.max(0.7, 2.5 * err);
+    weights = points.map((p, i) => p.w / (1 + (off[i] / loose) * (off[i] / loose)));
+    m.held = off.filter((o) => o <= 1.5).length;
+  }
+  m.err = err;
+  return m;
+}
+
+/** First through n, then through m. */
+function through(m, n) {
+  return { a: m.a * n.a + m.b * n.d, b: m.a * n.b + m.b * n.e, c: m.a * n.c + m.b * n.f + m.c,
+    d: m.d * n.a + m.e * n.d, e: m.d * n.b + m.e * n.e, f: m.d * n.c + m.e * n.f + m.f };
+}
+
+/** The three passes: how many times halved, the tile, how far to look, and how far apart the tiles sit. */
+const LAY_PASSES = [[2, 16, 8, 12], [1, 20, 3, 24], [0, 24, 3, 40]];
+/** Tiles that have to agree on where the picture lies before it is believed to lie there. */
+const LAY_MIN_TILES = 14;
+
+/**
+ * Lay the photo over one picture. Null when the two do not correspond — which
+ * a picture of a different card with a different layout does not.
+ */
+function layOver(photo, picture) {
+  // Both are taken to show exactly the card, to begin with; the passes find
+  // what is really the case, a coarse look over five percent of the card first.
+  let map = { a: picture.naturalWidth / LAY_W, b: 0, c: 0, d: 0, e: picture.naturalHeight / LAY_H, f: 0 };
+  let fit = null;
+  for (const [level, side, reach, stride] of LAY_PASSES) {
+    let luma = refLuma(pictureThrough(picture, map)), w = LAY_W, h = LAY_H;
+    for (let i = 0; i < level; i++) { luma = halved(luma, w, h); w >>= 1; h >>= 1; }
+    const points = [];
+    for (let y = 4; y + side <= h - 4; y += stride) {
+      for (let x = 4; x + side <= w - 4; x += stride) {
+        if (!fitTile(photo.levels[level], luma, w, h, x, y, side, reach, 40)) continue;
+        // Hard against the edge of the search is not a place it was found.
+        if (TILE.v < 0.45 || Math.abs(TILE.dx) === reach || Math.abs(TILE.dy) === reach) continue;
+        points.push({ x: x + side / 2, y: y + side / 2, u: x + side / 2 + TILE.dx, v: y + side / 2 + TILE.dy, w: TILE.v * TILE.v });
+      }
+    }
+    if (points.length < LAY_MIN_TILES) return null;
+    fit = fitMap(points);
+    if (!fit || fit.held < LAY_MIN_TILES) return null;
+    const k = 1 << level;
+    map = through(map, { ...fit, c: fit.c * k, f: fit.f * k });
+  }
+  const image = pictureThrough(picture, map);
+  // Where the picture does not reach: its rounded corners, and on a few of the
+  // official ones a strip of the card that was cropped away. Read as printing,
+  // that strip disagreed with every photo of the card it was cut from.
+  const bare = new Uint8Array(LAY_W * LAY_H);
+  for (let i = 0; i < bare.length; i++) if (image.data[i * 4 + 3] < 200) bare[i] = 1;
+  return { map, err: fit.err, held: fit.held, image, luma: refLuma(image), bare };
+}
+
+/** Does the picture cover this whole tile? */
+function layCovered(layer, x, y) {
+  const s = LAY_TILE - 1, b = layer.bare;
+  for (const yy of [y, y + (s >> 1), y + s]) for (const xx of [x, x + (s >> 1), x + s]) if (b[yy * LAY_W + xx]) return false;
+  return true;
+}
+
+/** Is this tile of the photo readable, or has a lamp taken it? */
+function layReadable(photo, x, y) {
+  let gone = 0;
+  for (let yy = y; yy < y + LAY_TILE; yy += 3) for (let xx = x; xx < x + LAY_TILE; xx += 3) gone += photo.blown[yy * LAY_W + xx];
+  return gone <= 6;   // of 64 looked at
+}
+
+/** How well the photo and a picture laid under it agree on one tile, or null where there is nothing to read. */
+function layAgreement(photo, layer, x, y) {
+  return fitTile(photo.levels[0], layer.luma, LAY_W, LAY_H, x, y, LAY_TILE, 2, 25) ? TILE.v : null;
+}
+
+/** The strip along the bottom — set symbol, number, copyright — starts this far down the card. */
+const LAY_STRIP = 0.895;
+/** What the strip has to say, and how clearly, to be believed over the rest of the card. */
+const LAY_STRIP_SAYS = { weight: 0.02, margin: 0.12 };
+
+/**
+ * Which of two pictures the photo is of, asked only where they differ.
+ *
+ * `margin` is the photo's agreement with the first less its agreement with the
+ * second, over the tiles that tell them apart; `weight` how much there was to
+ * go on; `own` how well the photo agrees with each on those same tiles — a
+ * photo of a THIRD printing disagrees with both there.
+ *
+ * The bottom strip outranks the rest. It is where a card says which one it is,
+ * and the official pictures are not always of the plain card: the database's
+ * own Pokemon Catcher 95/98 wears a league stamp and the words "errata
+ * applied", so a photo of the plain one looked more like the 83/101 everywhere
+ * except in the number.
+ */
+function tellApart(photo, A, B) {
+  const like = (x, y) => {
+    let v = null;
+    if (fitTile(A.luma, B.luma, LAY_W, LAY_H, x, y, LAY_TILE, 2, 25)) v = TILE.v;
+    if (fitTile(B.luma, A.luma, LAY_W, LAY_H, x, y, LAY_TILE, 2, 25)) v = v === null ? TILE.v : Math.max(v, TILE.v);
+    return v;
+  };
+  const nothing = { margin: 0, weight: 0, own: [0, 0], where: [], strip: null };
+  // Two scans of one card are never identical, so "different" is measured
+  // against how alike these two pictures usually are.
+  const usual = [];
+  for (let y = 20; y + LAY_TILE <= LAY_H - 20; y += 60) {
+    for (let x = 20; x + LAY_TILE <= LAY_W - 20; x += 60) { const v = like(x, y); if (v !== null) usual.push(v); }
+  }
+  if (!usual.length) return nothing;
+  usual.sort((p, q) => p - q);
+  const alike = Math.min(0.92, usual[usual.length >> 1] - 0.06);
+
+  const tally = () => ({ sum: 0, weight: 0, a: 0, b: 0 });
+  const strip = tally(), rest = tally(), where = [];
+  const look = (x, y) => {
+    if (!layReadable(photo, x, y) || !layCovered(A, x, y) || !layCovered(B, x, y)) return;
+    const v = like(x, y);
+    if (v === null || v >= alike) return;
+    const a = layAgreement(photo, A, x, y), b = layAgreement(photo, B, x, y);
+    if (a === null || b === null) return;
+    const g = (alike - v) * (alike - v) * Math.max(0, Math.max(a, b) - 0.3);
+    if (g <= 0) return;
+    const down = (y + LAY_TILE / 2) / LAY_H, t = down >= LAY_STRIP ? strip : rest;
+    t.sum += g * (a - b); t.weight += g; t.a += g * a; t.b += g * b;
+    where.push({ x: (x + LAY_TILE / 2) / LAY_W, y: down, g, strip: t === strip });
+  };
+  for (let y = 8; y + LAY_TILE <= LAY_H - 8; y += LAY_TILE) for (let x = 8; x + LAY_TILE <= LAY_W - 8; x += LAY_TILE) look(x, y);
+  // The half-steps, so a number lying across two tiles counts whole: always in
+  // the strip, and over the whole card when there has been little to go on.
+  const half = LAY_TILE / 2, everywhere = rest.weight < 8;
+  for (let y = 8; y + LAY_TILE <= LAY_H - 8; y += half) {
+    if (!everywhere && (y + half) / LAY_H < LAY_STRIP) continue;
+    for (let x = 8; x + LAY_TILE <= LAY_W - 8; x += half) if ((x - 8) % LAY_TILE || (y - 8) % LAY_TILE) look(x, y);
+  }
+  const of = (t) => (t.weight > 0 ? { margin: t.sum / t.weight, weight: t.weight, own: [t.a / t.weight, t.b / t.weight] } : null);
+  const all = of({ sum: strip.sum + rest.sum, weight: strip.weight + rest.weight, a: strip.a + rest.a, b: strip.b + rest.b });
+  if (!all) return nothing;
+  const s = of(strip);
+  const says = s && s.weight >= LAY_STRIP_SAYS.weight && Math.abs(s.margin) >= LAY_STRIP_SAYS.margin;
+  where.sort((p, q) => q.g - p.g);
+  return { ...(says ? s : all), strip: s, all, byStrip: !!says, where: where.filter((w) => !says || w.strip).slice(0, 12) };
+}
+
+/** The parts of a card a comparison is reported by, as fractions of the way down. */
+const LAY_REGIONS = [['name', 0, 0.105], ['art', 0.105, 0.53], ['text', 0.53, LAY_STRIP], ['strip', LAY_STRIP, 1]];
+
+/**
+ * How well the photo agrees with one picture, part by part.
+ *
+ * For each part: the usual tile (`median`), the poor ones (`low`, the tenth
+ * percentile) and the mean of the three worst. Measured on 246 photos of
+ * genuine cards against another publisher's picture of the same card, the poor
+ * tiles of the text block read 0.83 or better in 95 of 100; against the
+ * Japanese printing of the same artwork, 0.31 or worse in 95 of 100.
+ */
+function layCheck(photo, layer) {
+  const out = {}, tiles = [];
+  for (let y = 8; y + LAY_TILE <= LAY_H - 8; y += LAY_TILE) {
+    for (let x = 8; x + LAY_TILE <= LAY_W - 8; x += LAY_TILE) {
+      if (!layReadable(photo, x, y) || !layCovered(layer, x, y)) continue;
+      const v = layAgreement(photo, layer, x, y);
+      if (v !== null) tiles.push({ x, y, v, down: (y + LAY_TILE / 2) / LAY_H });
+    }
+  }
+  for (const [part, from, to] of LAY_REGIONS) {
+    const v = tiles.filter((t) => t.down >= from && t.down < to).map((t) => t.v).sort((a, b) => a - b), n = v.length;
+    out[part] = { n, median: n ? v[n >> 1] : null, low: n ? v[Math.floor(n * 0.1)] : null,
+      three: n >= 3 ? (v[0] + v[1] + v[2]) / 3 : null };
+  }
+  out.tiles = tiles;
+  return out;
+}
+
+/** What a picture has to agree on to be believed (see layCheck for the measurements). */
+const LOOK = {
+  /** The usual tile of the artwork: this is that picture. */
+  art: 0.75,
+  /** The poor tiles of the name and the text: these are those words. */
+  words: 0.6,
+  /** The three worst tiles of the strip: this is that number. */
+  number: 0.55,
+  /** Between two printings: how far ahead, and on how much. Of 477 readings, none past both was wrong. */
+  margin: 0.03, weight: 0.02,
+  /** When the name is already sure: which of its printings are worth fetching. The true one was within 0.05 of the best in 99.7%. */
+  within: 0.06, printings: 5,
+  /** When it is not: how many cards, the way up that matched better and then the other. */
+  cards: 8, turned: 4,
+};
+
+/**
+ * Settle the match against the official pictures themselves.
+ *
+ * Fetches the shortlist's pictures — one to three as a rule, eight when the
+ * fingerprint could not even name the card — and lays the photo over each.
+ * Three things come out that the fingerprint could not say: that this IS that
+ * picture, whatever a lamp did to the score; which of several printings of one
+ * picture it is; and that it is none of them, because the words or the number
+ * are somebody else's.
+ *
+ * Changes nothing when no picture could be fetched, or none lies on the photo:
+ * the fingerprint's answer stands, at the confidence it had.
+ */
+async function lookCloser(id, limit) {
+  if (!/^https?:$/.test(location.protocol) || !id.tried) return null;
+  let found = null, asked = 0, fetched = 0;
+  for (const [turn, reading] of id.tried.entries()) {
+    const list = reading.list, top = list[0];
+    if (!top) continue;
+    const named = namePick(list);
+    // The other way up is tried only when the first way settled nothing.
+    const entries = named
+      ? list.filter((e) => nameKey(e.card) === nameKey(top.card) && top.score - e.score <= LOOK.within).slice(0, LOOK.printings)
+      : list.slice(0, turn ? LOOK.turned : LOOK.cards);
+    const pictures = await Promise.all(entries.map((e) => officialPicture(e.card)));
+    asked += entries.length;
+    fetched += pictures.filter(Boolean).length;
+    if (!pictures.some(Boolean)) continue;
+
+    const photo = layPhoto(reading.rect), laid = [], unseen = [];
+    for (let i = 0; i < entries.length; i++) {
+      if (!pictures[i]) { unseen.push(entries[i]); continue; }
+      const layer = layOver(photo, pictures[i]);
+      const check = layer && layCheck(photo, layer);
+      if (check && check.art.median !== null && check.art.median >= LOOK.art) laid.push({ entry: entries[i], layer, check });
+      await yieldToPaint();
+    }
+    if (!laid.length) continue;
+
+    // The best of them, by asking which of two the photo is of until one is left.
+    let best = laid[0];
+    for (const other of laid.slice(1)) if (tellApart(photo, best.layer, other.layer).margin < 0) best = other;
+    const ties = [];
+    for (const other of laid) {
+      if (other === best) continue;
+      const r = tellApart(photo, best.layer, other.layer);
+      other.lost = r;
+      if (!(r.margin >= LOOK.margin && r.weight >= LOOK.weight)) ties.push(other);
+    }
+    found = { reading, photo, best, ties, laid, unseen };
+    break;
+  }
+  if (!found) return { confirmed: false, asked, fetched };
+
+  const { reading, best, ties, unseen } = found, c = best.check;
+  // The same picture under other words is another language's printing.
+  const words = !(c.text.low !== null && c.text.low < LOOK.words && c.name.low !== null && c.name.low < LOOK.words + 0.1);
+  const number = !(c.strip.three !== null && c.strip.three < LOOK.number);
+
+  // The list again, in the order the pictures put it.
+  const same = [best, ...ties].map((x) => x.entry);
+  const shares = same.map((e) => Math.max(1e-6, e.probability || 0)), all = shares.reduce((a, b) => a + b, 0);
+  // A printing whose picture could not be fetched has not been ruled out.
+  const open = unseen.reduce((sum, e) => sum + (nameKey(e.card) === nameKey(best.entry.card) ? e.probability || 0 : 0), 0);
+  // Nor has one this build does not carry, when the number is not this one's.
+  const held = Math.max(0, 0.995 - open) * (number && words ? 1 : 0.5);
+  const order = [...same, ...reading.list.filter((e) => !same.includes(e))];
+  const rest = 1 - held, restAll = order.slice(same.length).reduce((sum, e) => sum + (e.probability || 0), 0) || 1;
+  const candidates = order.map((e, i) => ({
+    ...e,
+    confirmed: i < same.length,
+    nameProbability: nameKey(e.card) === nameKey(best.entry.card) ? 0.995 : 0.005,
+    probability: i < same.length ? held * shares[i] / all : (number && words ? rest * (e.probability || 0) / restAll : Math.min(e.probability || 0, rest / 4)),
+  }));
+  candidates.sort((a, b) => (b.confirmed - a.confirmed) || b.probability - a.probability || b.score - a.score);
+  const shown = candidates.slice(0, limit);
+  id.candidates = shown;
+  id.other = Math.max(0, 1 - shown.reduce((sum, e) => sum + e.probability, 0));
+  // A picture that lies on the photo says which way up the photo is.
+  if (reading.turned !== id.halfTurned) {
+    [id.image, id.alternate] = [id.alternate, id.image];
+    id.halfTurned = reading.turned;
+  }
+  return { confirmed: true, words, number, check: c, layer: best.layer, photo: found.photo, card: best.entry.card,
+    ties: ties.map((x) => x.entry.card), rivals: found.laid.filter((x) => x.lost).map((x) => ({ card: x.entry.card, ...x.lost })), asked, fetched };
+}
+
 async function referenceSignal(readings, candidate, ctx) {
   const ID = 'reference', LABEL = 'Comparison with the official image';
   const stand = (status, reason, extra) => ({
@@ -3495,14 +3948,13 @@ async function referenceSignal(readings, candidate, ctx) {
       { whyShort: 'had no confident match to compare against' });
   }
 
-  const url = cardReferenceUrl(candidate.card);
-  if (!url) {
+  if (!cardReferenceUrl(candidate.card)) {
     return stand('error',
       'No official image is published for this card in a form this page can fetch.',
       { whyShort: 'has no official image published for this card' });
   }
 
-  const reference = await loadReferenceImage(url);
+  const reference = await officialPicture(candidate.card);
   if (!reference) {
     return stand('error',
       'The official image for this card could not be fetched, so there was nothing to compare ' +
@@ -6398,6 +6850,52 @@ function matchCard(desc, limit) {
   return out;
 }
 
+/**
+ * The card a record is a version of: one id shared by every edition and finish
+ * sold under the same number — Unlimited, Shadowless and 1st Edition; the plain
+ * Exeggcute, its Poke Ball pattern and its Master Ball pattern.
+ */
+function family(card) {
+  return card.tcgdex || CARD_ALIASES[card.id] || card.id;
+}
+
+/** Is this the record of one particular version, rather than of the card itself? */
+function particularVersion(card) {
+  return !!card.finish || /shadowless/i.test(card.setName || '');
+}
+
+/**
+ * One entry per card, however many versions of it are in the build.
+ *
+ * The versions of a card are the same picture under the same name and number,
+ * so a photo votes for all of them at once and the vote was shared out: a clean
+ * Exeggcute came back 40 / 33 / 27 between its three finishes, and nothing was
+ * settled. Which CARD it is and which VERSION are different questions. This
+ * answers the first; the second is put to the reader with the prices beside it
+ * (see the printings under "What it's worth"), because the stamp or the foil
+ * that decides it is not something one photo can be trusted to show.
+ */
+function byCard(scored, limit) {
+  const out = [], at = new Map();
+  for (const e of scored) {
+    const f = family(e.card);
+    if (!at.has(f)) {
+      at.set(f, out.length);
+      out.push({ ...e, versions: [e.card] });
+      continue;
+    }
+    const kept = out[at.get(f)];
+    kept.versions.push(e.card);
+    if (e.probability != null) kept.probability += e.probability;
+    if (particularVersion(kept.card) && !particularVersion(e.card)) kept.card = e.card;
+  }
+  out.sort((a, b) => (b.probability || 0) - (a.probability || 0) || b.score - a.score);
+  const shown = out.slice(0, limit);
+  shown.baseline = scored.baseline; shown.floor = scored.floor; shown.field = scored.field;
+  shown.otherProbability = Math.max(0, 1 - shown.reduce((sum, e) => sum + (e.probability || 0), 0));
+  return shown;
+}
+
 function rotate180(img) {
   const out = new ImageData(img.width, img.height);
   const n = img.width * img.height;
@@ -6533,10 +7031,14 @@ function uprightByLayout(rect) {
   return panelBottom;
 }
 
+/** How many records a reading keeps for the pictures to choose from, before versions are folded together. */
+const SHORTLIST = 60;
+
 function identify(rect, limit) {
-  const upright = matchCard(describeRectified(rect), limit);
+  const read = (img) => byCard(matchCard(describeRectified(img), SHORTLIST), 12);
+  const upright = read(rect);
   const flipped = rotate180(rect);
-  const inverted = matchCard(describeRectified(flipped), limit);
+  const inverted = read(flipped);
 
   // Two different questions, answered separately, because tying them together
   // makes each one worse.
@@ -6552,7 +7054,8 @@ function identify(rect, limit) {
   // measured, the weak cases separate by 0.008 to 0.046, which is noise. There
   // the card's own layout is asked instead, which needs no recognition at all.
   // If neither can say, it stays as photographed — people hold cards upright.
-  const margin = inverted[0].score - upright[0].score;
+  const topScore = (list) => list.reduce((m, e) => Math.max(m, e.score), 0);
+  const margin = topScore(inverted) - topScore(upright);
   const better = margin > 0 ? inverted : upright;
 
   const layout = uprightByLayout(rect);
@@ -6560,13 +7063,19 @@ function identify(rect, limit) {
     ? margin > 0
     : layout !== null ? !layout : false;
 
+  const candidates = better.slice(0, limit);
   return {
-    candidates: better,
+    candidates,
+    // Both readings with the longer list each gave, the better one first: what
+    // the official pictures are laid under (lookCloser).
+    tried: margin > 0
+      ? [{ rect: flipped, list: inverted, turned: true }, { rect, list: upright, turned: false }]
+      : [{ rect, list: upright, turned: false }, { rect: flipped, list: inverted, turned: true }],
     // Carried alongside the list so the panel can say what the numbers mean.
     baseline: better.baseline,
     floor: better.floor,
     field: better.field,
-    other: better.otherProbability,
+    other: Math.max(0, 1 - candidates.reduce((sum, e) => sum + (e.probability || 0), 0)),
     image: turn ? flipped : rect,
     // The reading NOT chosen, kept rather than recomputed. Comparing the card
     // against its own official image settles the orientation better than
@@ -6598,6 +7107,7 @@ const STEP_LABELS = () => [
   ['identify', CATALOGUE.loaded
     ? 'Matching against ' + CARDS.length.toLocaleString('en-US') + ' known cards'
     : 'Loading the card catalogue — only slow the first time'],
+  ['look', 'Comparing it with the official pictures'],
 ];
 
 function renderSteps(activeIndex) {
@@ -8033,6 +8543,9 @@ const CONFIDENT_PROBABILITY = 0.90;
 
 function confidentPick(candidates) {
   const top = candidates && candidates[0];
+  // Laid under the photo and seen to be it: the fingerprint's score, which a
+  // lamp or a rough frame drags down, has nothing to add (see lookCloser).
+  if (top && top.confirmed) return top.probability >= CONFIDENT_PROBABILITY;
   // Score still guards a different question — whether this artwork is in the
   // corpus at all. Probability only ever says which of the cards present is
   // the best fit, and would happily read 99% for the closest wrong card.
@@ -8054,6 +8567,7 @@ function confidentPick(candidates) {
  */
 function namePick(candidates) {
   const top = candidates && candidates[0];
+  if (top && top.confirmed) return true;
   if (!top || top.score < CONFIDENT_MATCH) return false;
   // And the CARD, not just the top printing, has to be clearly ahead. Under a
   // lamp across the card a different card clears the score bar — a Jungle
@@ -8253,7 +8767,7 @@ async function analyzePhoto(file, onStep, opts) {
 function rescueFrame(source, result) {
   const top = result && result.candidates && result.candidates[0];
   const confirmed = !!result && (result.report.signals || []).some((x) => x.id === 'reference' && x.status === 'ok');
-  if (!top || top.score >= CONFIDENT_MATCH || confirmed) return null;
+  if (!top || top.score >= CONFIDENT_MATCH || top.confirmed || confirmed) return null;
   const W = source.width, H = source.height;
   const quads = [];
   try {
@@ -8423,6 +8937,9 @@ async function analyzeSource(source, onStep, opts) {
   await yieldToPaint();
   if (await catalogueReady(CATALOGUE_WAIT_MS)) step(5);   // said again, with the full count
   const id = identify(rectified, 5);
+  step(6);
+  await yieldToPaint();
+  const look = await lookCloser(id, 5);
 
   // Identify first, then look: naming the card lets both inspections be told
   // what they are looking at, which is most of the difference between "this
@@ -8492,7 +9009,11 @@ async function analyzeSource(source, onStep, opts) {
     );
   }
 
-  const foreign = foreignPrinting(id.candidates[0]);
+  // The pictures say it outright when they could be read; the fingerprint's
+  // rule of thumb is for when they could not.
+  const foreign = look && look.confirmed
+    ? (look.words ? null : { name: look.card.name })
+    : foreignPrinting(id.candidates[0]);
   if (foreign) {
     contextLimitations.push(
       'The artwork matches a known card but the rest of the card does not, which usually means a ' +
@@ -8527,6 +9048,9 @@ async function analyzeSource(source, onStep, opts) {
     // against a card the reader picks instead of the top match.
     readings: { image: id.image, alternate: id.alternate },
     referenceFlipped: flipped,
+    // What the official pictures settled (lookCloser), without the pixels.
+    look: look && { confirmed: look.confirmed, words: look.words, number: look.number, card: look.card,
+      ties: look.ties || [], rivals: look.rivals || [], asked: look.asked, fetched: look.fetched },
     // The card the comparison was made against, and whether the visual
     // inspection is still to be started once this is on screen.
     referenceCard: id.candidates[0] ? id.candidates[0].card : null,

@@ -291,6 +291,9 @@ const nameOf = index(names), rarityOf = index(rarities), setOf = index(usedSets)
 const rows = ready.map((c) => ({ s: setOf.of(c.set), n: nameOf.of(c.name), r: rarityOf.of(c.rarity), l: c.localId, p: c.products[0] || 0, i: c.onTcgdex ? 1 : 0 }));
 writeFileSync(join(OUT, 'cards.json'), JSON.stringify({
   sets: usedSets.map((i) => [sets[i].id, sets[i].name, sets[i].date, sets[i].official, sets[i].serie]),
+  // Which series each set is filed under — part of every picture's address,
+  // including those of the cards the build already had.
+  series: Object.fromEntries(sets.map((x) => [x.id, x.serie])),
   names, rarities,
   set: rows.map((r) => r.s), name: rows.map((r) => r.n), rarity: rows.map((r) => r.r),
   number: rows.map((r) => r.l), product: rows.map((r) => r.p),
