@@ -643,7 +643,7 @@
   /* A finger's height, like every other control here: these two were 31px. */
   .seg button {
     background: none; border: 0; color: var(--ink-300); font: inherit; font-size: 12px;
-    min-height: 44px; padding: 6px 12px; cursor: pointer;
+    min-height: 44px; min-width: 44px; padding: 6px 12px; cursor: pointer;
   }
   .seg button[aria-pressed="true"] { background: var(--ink-800); color: var(--ink-050); }
 
@@ -862,7 +862,7 @@
          provider. The footer names them. Kept short: every line here pushes
          the viewfinder further down an iPad's first screen. -->
     <p class="standfirst" id="standfirst">
-      Hold a Pokémon card in the frame. Your photo stays on this device; the card’s official picture and
+      Hold a Pokémon card in the frame. <span id="photo-goes">Your photo stays on this device</span>; the card’s official picture and
       today’s price are looked up to check it against.
     </p>
   </header>
@@ -969,9 +969,9 @@
         <button id="btn-view-photo" type="button" aria-pressed="false">Your photo</button>
       </span>
       <span style="flex:1"></span>
-      <button class="ghost" id="btn-zoom-out" type="button" aria-label="Zoom out">−</button>
+      <button class="ghost" id="btn-zoom-out" type="button" aria-label="Zoom out" style="min-width:44px">−</button>
       <span id="zoom-label" style="font-size:12px;color:var(--ink-300);min-width:44px;text-align:center">100%</span>
-      <button class="ghost" id="btn-zoom-in" type="button" aria-label="Zoom in">+</button>
+      <button class="ghost" id="btn-zoom-in" type="button" aria-label="Zoom in" style="min-width:44px">+</button>
       <button class="ghost" id="btn-zoom-fit" type="button">Fit</button>
     </div>
     <div id="inspect-stage"><canvas id="inspect-canvas"></canvas></div>
@@ -8503,7 +8503,7 @@ function axisSteps(min, max, count) {
   const raw = (max - min) / count, unit = Math.pow(10, Math.floor(Math.log10(raw)));
   const at = (step) => {
     const out = [];
-    for (let k = Math.ceil(min / step - 1e-9); k * step <= max + 1e-9; k++) out.push(Math.round(k * step * 100) / 100);
+    for (let k = Math.ceil(min / step - 1e-9); k * step <= max + 1e-9; k++) out.push(Math.round(k * step * 100) / 100 || 0);   // a scale from nothing starts at minus zero
     return out;
   };
   // The first round step no finer than asked for, or a finer one where that
@@ -9445,7 +9445,7 @@ async function analyzeSource(source, onStep, opts) {
    =================================================================== */
 
 const INSPECT = { view: 'card', zoom: 1, fit: 1, x: 0, y: 0, w: 0, h: 0,
-                  drag: null, pinch: null };
+                  drag: null, pinch: null, from: null };   // from: what to give the keyboard back to
 
 /**
  * The official picture drawn so that every part of it lies exactly where it
@@ -9600,6 +9600,12 @@ function openInspector(view) {
     $('btn-view-' + v).disabled = !can[v];
   }
   $('inspector').hidden = false;
+  // The keyboard goes into it, and what it covers cannot be reached till it closes.
+  if (!open) {
+    INSPECT.from = document.activeElement;
+    for (const el of $('inspector').parentElement.children) if (el !== $('inspector')) el.inert = true;
+    $('btn-inspect-close').focus({ preventScroll: true });
+  }
   // The page under it holds still while it is open (see #inspector's CSS), and
   // it is a place Back can close (see navPush).
   document.documentElement.classList.add('inspecting');
@@ -9624,6 +9630,9 @@ function closeInspector() {
 function hideInspector() {
   $('inspector').hidden = true;
   document.documentElement.classList.remove('inspecting');
+  for (const el of $('inspector').parentElement.children) el.inert = false;
+  if (INSPECT.from) INSPECT.from.focus({ preventScroll: true });
+  INSPECT.from = null;
 }
 
 function drawRectified(canvas, rectified) {
@@ -13922,6 +13931,9 @@ function renderVisionState() {
         ? 'Enabled' + (model ? ', using ' + model : '') + ' on your own server.' + onThis + cost(provider) + moved
         : 'Enabled with your ' + provider.label + ' key' + (model ? ', using ' + model : '') + '.' +
           onThis + cost(provider) + where + moved);
+  // What the header says of the photo is so only while there is no key.
+  $('photo-goes').textContent = !provider ? 'Your photo stays on this device'
+    : 'Your photo is sent to ' + provider.label + ' for the AI inspection, and to nobody else';
   $('vision-key').value = '';
   $('vision-key').hidden = has;
   $('btn-vision-save').hidden = has;
