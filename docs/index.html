@@ -8976,6 +8976,10 @@ async function analyzeSource(source, onStep, opts) {
   step(6);
   await yieldToPaint();
   const look = await lookCloser(id, 5);
+  // Nobody's front: perhaps it is a back. Anyone thinking of fakes may well
+  // show that first, and "none of the cards is clearly yours" is no answer.
+  const turned = (look && look.confirmed) || namePick(id.candidates) ? null : await compareBack(rectified);
+  const shownBack = turned && turned.state !== 'unread' ? turned : null;
 
   // Identify first, then look: naming the card lets both inspections be told
   // what they are looking at, which is most of the difference between "this
@@ -9004,7 +9008,7 @@ async function analyzeSource(source, onStep, opts) {
   // as fact. Now the report goes on screen first and the inspection is started
   // from there (runVisionFor), with the upright card and a name only when the
   // name is confirmed, and folded in when it answers.
-  const visionWanted = !options.skipVision && !!visionKey();
+  const visionWanted = !options.skipVision && !shownBack && !!visionKey();
   const visionCheck = visionWanted ? visionPending() : visionUnavailable();
   // The surface check is listed from the first scan rather than appearing
   // later, so the panel can say what it is and what it needs. It runs on its
@@ -9088,6 +9092,9 @@ async function analyzeSource(source, onStep, opts) {
     // inspection is still to be started once this is on screen.
     referenceCard: id.candidates[0] ? id.candidates[0].card : null,
     visionWanted,
+    // The photo was of a card's back, and how that compares with the official one.
+    shownBack: !!shownBack,
+    back: shownBack,
     candidates: id.candidates,
     matchField: id.field, matchOther: id.other,
     // Kept so the report can be rebuilt without re-analysing the photo — the
@@ -9442,12 +9449,14 @@ function namedCard(result, chosen) {
 function renderIdentity(result, chosen) {
   const card = namedCard(result, chosen), look = result.look, top = result.candidates && result.candidates[0];
   const auto = !!card && !!top && card === top.card;
-  $('sum-name').textContent = card ? card.name : result.foreign ? result.foreign.name + ', in another language' : 'Not settled';
+  $('sum-name').textContent = card ? card.name : result.foreign ? result.foreign.name + ', in another language' : result.shownBack ? 'The back of a card' : 'Not settled';
   $('sum-set').textContent = card ? cardLine(card) : '';
   const sure = auto && settledMatch(result);
 
   let what;
-  if (!card && result.foreign) {
+  if (!card && result.shownBack) {
+    what = 'Every English card has this back, so it does not say which card it is. The front does.';
+  } else if (!card && result.foreign) {
     what = 'The artwork is ' + result.foreign.name + '\'s, but the words are not the ones on the English card, and this page has no ' +
       'picture of the version you are holding. If it is in the list below, tap it.';
   } else if (!card) {
@@ -9505,7 +9514,8 @@ function renderSummary(result, chosen) {
   if (!card) {
     worth = '<span class="say">' + (result.foreign
       ? 'No price: every figure here is for the English card, and another language\'s copy sells for a different one.'
-      : 'Settle which card it is first, and its price and chart open here.') + '</span>';
+      : result.shownBack ? 'Its front says which card it is, and so what it is worth.'
+        : 'Settle which card it is first, and its price and chart open here.') + '</span>';
   } else if (!o) {
     worth = '<span class="say">' + (WORTH.pending || WORTH.card !== card ? 'Looking up today\'s price…'
       : 'No price is recorded for this card, here or in today\'s listings.') + '</span>';
@@ -9535,7 +9545,8 @@ function renderSummary(result, chosen) {
   /* --- and the one thing to do next --- */
   const quality = result.quality || {}, dear = o && o.currency === 'USD' && o.amount >= 50, flagged = result.report.verdict === 'look_closer';
   $('sum-next').textContent =
-    quality.tooBlurry ? 'Next: take the photo again, flat, filling the frame and in focus. This one is too soft for some of the checks.'
+    result.shownBack && !card ? 'Next: turn the card over and scan its front.'
+    : quality.tooBlurry ? 'Next: take the photo again, flat, filling the frame and in focus. This one is too soft for some of the checks.'
       : !card ? ''
         : flagged ? (referenceOf(result).flag === 'colour' ? 'Next: look at it in daylight, beside the official picture: tap “Compare with the official card” below.'
           : 'Next: tap “Compare with the official card” below and look at the outlined places.')
@@ -9603,6 +9614,11 @@ function verdictLine(result) {
     return say('Look closer', 'warn', firstSentence(doubt.summary), doubt.summary +
       (unsure ? ' It was not told for certain which card this is, which may be all that is behind it: settle the card and it is looked at again.' : ''));
   }
+  if (result.shownBack && back && ref.status !== 'ok') {
+    return say('Nothing looks wrong', 'unknown', 'This back matches the official one. A good copy can match too, so scan the front and do the tests by hand.',
+      'This back matches the official one. That does not rule out a good copy, because a copy of the print is a copy of the print. Scan the front too, ' +
+      'and do the tests by hand below.');
+  }
   if (ref.status === 'ok') {
     const all = (ref.colour === 'match' ? 'The print and colours match' : 'The print matches') + ' the official card' + (back && back.state === 'match' ? ', front and back' : '');
     if (right.length === HANDS.length) {
@@ -9642,7 +9658,7 @@ function checkRows(result) {
         ref.colour === 'match' ? 'Match, allowing for the light' : ref.colour === 'hidden' ? 'The light is too uneven to judge them'
           : ref.colourOff === 'weak' ? 'Much paler than the official card' : ref.colourOff === 'strong' ? 'Much stronger than the official card' : 'Not the official card\'s');
     }
-  } else {
+  } else if (!result.shownBack) {
     add('Print against the official card', 'none', ref.pending ? 'Comparing…' : firstSentence(ref.summary) || 'Not compared');
   }
   if (shape.status === 'ok') {
@@ -9686,6 +9702,7 @@ function renderReport(report) {
   }
 
   const ref = referenceOf(result);
+  $('btn-back').hidden = !!result.shownBack;
   $('btn-compare').hidden = !ref.laid;
   $('btn-compare').classList.toggle('primary', !!ref.flag);
   renderHands(result);
@@ -9708,9 +9725,6 @@ const BACK_KEPT = 0.8, BACK_COLOUR = { turn: 20, weak: 0.6, strong: 1.8 };
 /** Read a photo of the back: { state: 'match' | 'differs' | 'unread', say }. */
 async function checkBack(source) {
   const unread = (say) => ({ state: 'unread', say });
-  const pictures = /^https?:$/.test(location.protocol)
-    ? (await Promise.all(BACKS.map((f) => loadReferenceImage(new URL(f, location.href).href)))).filter(Boolean) : [];
-  if (!pictures.length) return unread('The picture of the official back could not be fetched, so there was nothing to compare with.');
   let corners = null;
   try {
     const region = photoRegion(source);
@@ -9718,7 +9732,15 @@ async function checkBack(source) {
     if (det && det.method === 'contour') corners = det.corners;
   } catch { /* said below */ }
   if (!corners) return unread('The edges of the card were not found in that photo. Lay it on something plain and dark, or light, and fill the frame.');
-  const rect = rectifyCard(source, corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT);
+  return compareBack(rectifyCard(source, corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT));
+}
+
+/** The same, of a card already flattened. */
+async function compareBack(rect) {
+  const unread = (say) => ({ state: 'unread', say });
+  const pictures = /^https?:$/.test(location.protocol)
+    ? (await Promise.all(BACKS.map((f) => loadReferenceImage(new URL(f, location.href).href)))).filter(Boolean) : [];
+  if (!pictures.length) return unread('The picture of the official back could not be fetched, so there was nothing to compare with.');
   // Both ways up, always: the two halves of the design are close to alike, and
   // a back read upside down agrees well enough to be taken for a poor copy.
   const ways = [];
@@ -9881,8 +9903,20 @@ function renderCandidates(result) {
     (other != null && other >= 0.005 ? '; the other ' + Math.round(other * 100) + '% is spread over the rest.' : '.');
 }
 
+/** The back scanned last, for the card scanned next: the page has just asked for it to be turned over. */
+let BACK_BEFORE = null;
+const BACK_KEPT_MS = 5 * 60 * 1000;
+
 function renderSingle(result) {
   LAST_RESULT = result;
+  if (result.shownBack) BACK_BEFORE = { back: result.back, at: Date.now() };
+  else {
+    if (BACK_BEFORE && !result.back && Date.now() - BACK_BEFORE.at < BACK_KEPT_MS) {
+      const say = BACK_BEFORE.back.say;
+      result.back = { ...BACK_BEFORE.back, say: 'From the photo before this one: ' + say.charAt(0).toLowerCase() + say.slice(1) };
+    }
+    BACK_BEFORE = null;
+  }
   CHOSEN.result = null;
   CHOSEN.card = null;
   // Anything still loading for the previous report must not draw into this one,
@@ -9899,14 +9933,14 @@ function renderSingle(result) {
   // The frame may be adjusted wherever the reader did not place it themselves
   // and the official picture has not already confirmed it: a card cut off
   // wrongly is matched wrongly, and priced wrongly after that.
-  const canReframe = !!(ALIGN.source && !ALIGN.moved) && !(top && top.confirmed);
+  const canReframe = !!(ALIGN.source && !ALIGN.moved) && !(top && top.confirmed) && !result.shownBack;
   $('sec-reframe').hidden = !canReframe;
   drawRectified($('rectified'), result.rectified);
 
   // Unsettled, the list is the next thing to do, so it stands right under the
   // answers. Settled, it is only for correcting them, and folds away.
   const ident = $('sec-identify');
-  if (settled) $('sec-quality').after(ident);
+  if (settled || result.shownBack) $('sec-quality').after(ident);
   else $('sec-summary').after(ident);
   $('report-details').open = false;
   if (canReframe) writeReframeNote(result);
