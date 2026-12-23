@@ -1196,6 +1196,41 @@
 
 const CORPUS = JSON.parse(document.getElementById('corpus-data').textContent);
 const CARDS = CORPUS.cards;
+/** How many cards the page itself carries, before anything beside it has loaded. */
+CORPUS.cards0 = CARDS.length;
+
+/**
+ * What a TCGplayer product name says beyond the card's own name.
+ *
+ * TCGplayer sells each foil treatment of a card as a product of its own and
+ * says so in the name — "Exeggcute Poke Ball Pattern", "Pikachu 014 071 Mirror
+ * Holofoil" — and the bake kept it. Taken as part of the name it made four
+ * hundred cards strangers to themselves: the three finishes of one Exeggcute
+ * were three different names, so a clean photo of the ordinary one shared its
+ * vote three ways and was not named at all. The finish is a printing, like a
+ * reverse foil: listed beside the name, never part of it.
+ */
+const FINISHES = [
+  [/\s+poke ball pattern$/i, 'Poké Ball pattern'],
+  [/\s+master ball pattern$/i, 'Master Ball pattern'],
+  [/\s+mirror holofoil$/i, 'mirror foil'],
+  [/\s+reverse holofoil$/i, 'reverse foil'],
+  [/\s+red cheeks$/i, 'red cheeks'],
+  [/\s+metal card$/i, 'metal card'],
+];
+function tidyName(card) {
+  let name = String(card.name || '');
+  for (const [pattern, finish] of FINISHES) {
+    if (!pattern.test(name)) continue;
+    name = name.replace(pattern, '');
+    card.finish = finish;
+    break;
+  }
+  // The number and the set size, where they came along too ("Bulbasaur 001 165").
+  card.name = name.replace(/(?:\s+\d{2,3}){2,}$/, '');
+  return card;
+}
+CARDS.forEach(tidyName);
 
 /* --- more cards than fit in one file ----------------------------------- */
 
@@ -1256,7 +1291,6 @@ async function loadExtraCards() {
     const pid = c.conditions && c.conditions.productId;
     if (pid != null) byProduct.set(String(pid), c);
   }
-  const sets = new Set();
   let added = 0;
 
   // Sequentially, and each shard merged as it lands: a scan that happens
@@ -1280,27 +1314,155 @@ async function loadExtraCards() {
           }
           continue;
         }
+        tidyName(card);
+        if (CATALOGUE.spell) CATALOGUE.spell(card);
         CARDS.push(card);
         have.add(card.id);
         if (pid != null) byProduct.set(String(pid), card);
-        if (card.setName) sets.add(card.setName);
         added++;
       }
     } catch { /* one bad shard is not a reason to abandon the rest */ }
   }
 
-  if (added > 0) {
-    CORPUS.extraLoaded = added;
-    const el = document.getElementById('corpus-count');
-    if (el) el.textContent = String(CARDS.length);
-    const note = document.getElementById('corpus-extra');
-    if (note) {
-      note.hidden = false;
-      // Counted from the cards actually added, not the shard index's own claim.
-      note.textContent = 'Plus ' + added.toLocaleString() + ' more cards loaded alongside this page' +
-        (sets.size ? ', covering ' + sets.size + ' further set' + (sets.size === 1 ? '' : 's') : '') + '.';
-    }
+  if (added > 0) CORPUS.extraLoaded = added;
+}
+
+/* --- the rest of the English catalogue ---------------------------------- */
+
+/**
+ * Every other physical English card, as fingerprints.
+ *
+ * The page and its shards carry 27 sets of some two hundred, so most cards a
+ * reader could pick up were not here to be found: the scan showed the nearest
+ * wrong ones and said it was not sure. The rest is baked by
+ * scripts/bake-catalogue.mjs into binary files beside the page — 436 bytes a
+ * card, no picture and no price. The picture is fetched from the card
+ * database's own image server when a card is actually listed (cardThumbUrl),
+ * and the price is looked up live once the card is known (see livePrice).
+ *
+ * Additive like the shards, and all or nothing: a part that does not arrive
+ * whole leaves the catalogue out rather than half in, because a card missing
+ * from the middle of a set is a card the matcher will name as its neighbour.
+ */
+const CATALOGUE_DIR = 'catalogue/';
+/** Bump whenever docs/catalogue is rewritten — the files are fetched force-cache. */
+const CATALOGUE_VERSION = '2026-12-23';
+const catalogueUrl = (name) => new URL(CATALOGUE_DIR + name + '?v=' + encodeURIComponent(CATALOGUE_VERSION), location.href).href;
+
+/** Which card database entry each card already in the build is, for its live price. */
+let CARD_ALIASES = {};
+
+const CATALOGUE = { cards: 0, sets: 0, failed: false, loaded: false, spell: null };
+
+async function loadCatalogue() {
+  if (!/^https?:$/.test(location.protocol)) return;   // see loadExtraCards
+  const get = async (name, as) => {
+    const res = await fetch(catalogueUrl(name), { cache: 'force-cache' });
+    if (!res.ok) throw new Error(name + ' ' + res.status);
+    return res[as]();
+  };
+  let index, meta, aliases, parts;
+  try {
+    index = await get('index.json', 'json');
+    [meta, aliases, ...parts] = await Promise.all([
+      get(index.meta, 'json'), get(index.alias, 'json'),
+      ...index.parts.map((p) => get(p.file, 'arrayBuffer')),
+    ]);
+    const n = meta.number.length;
+    if (index.cards !== n || index.bytesPerCard !== CATALOGUE_ROW_BYTES ||
+        index.parts.some((p, i) => parts[i].byteLength !== p.cards * CATALOGUE_ROW_BYTES) ||
+        index.parts.reduce((sum, p) => sum + p.cards, 0) !== n) throw new Error('the catalogue files do not agree');
+  } catch {
+    CATALOGUE.failed = true;
+    return;
   }
+
+  // Which database entry each card already here is, with its name as printed
+  // where TCGplayer's lost an accent or an apostrophe ("Bosss Orders").
+  CARD_ALIASES = {};
+  for (const id of Object.keys(aliases)) CARD_ALIASES[id] = [].concat(aliases[id])[0];
+  const spelled = (card) => { const a = aliases[card.id]; if (Array.isArray(a)) card.name = a[1]; };
+  CARDS.forEach(spelled);
+  CATALOGUE.spell = spelled;      // for the shards that land after this
+  const noImage = new Set(meta.noImage);
+  let at = 0;
+  fieldReserve(meta.number.length);
+  for (let p = 0; p < parts.length; p++) {
+    const rows = new Uint8Array(parts[p]);
+    for (let r = 0; r < index.parts[p].cards; r++, at++) {
+      const [setId, setName, date, official, serie] = meta.sets[meta.set[at]];
+      const localId = meta.number[at];
+      CARDS.push({
+        id: setId + '-' + localId,
+        tcgdex: setId + '-' + localId,
+        name: meta.names[meta.name[at]],
+        number: decodeURIComponent(localId),
+        printedTotal: official || null,
+        setName, setId,
+        releaseDate: date,
+        rarity: meta.rarities[meta.rarity[at]] || null,
+        artist: null,
+        variants: [],
+        language: 'English',
+        headline: null,
+        conditions: null,
+        product: meta.product[at] || null,
+        image: noImage.has(at) ? null
+          : 'https://assets.tcgdex.net/en/' + serie + '/' + setId + '/' + encodeURIComponent(localId),
+        _f: fieldAdd(rows, r * CATALOGUE_ROW_BYTES),
+      });
+    }
+    // Between parts, so a slow phone never holds the viewfinder still for all of it.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  CATALOGUE.cards = at;
+  CATALOGUE.sets = meta.sets.length;
+}
+
+/** Everything that loads after the page, started once; settles when all of it has landed or failed. */
+let CATALOGUE_LOAD = null;
+function loadCards() {
+  if (!CATALOGUE_LOAD) {
+    CATALOGUE_LOAD = Promise.all([loadExtraCards(), loadCatalogue()]).then(() => {
+      CATALOGUE.loaded = true;
+      sayCardCount();
+    });
+  }
+  return CATALOGUE_LOAD;
+}
+
+/**
+ * How long a scan waits for the rest of the catalogue before it goes ahead with
+ * what has arrived.
+ *
+ * It used to match against whatever had loaded so far, which on a first visit
+ * is the page's own 13 sets — and a card from any other set was then named as
+ * its nearest look-alike there. The download is a one-off: every later visit
+ * reads it from the browser's cache in well under a second.
+ */
+const CATALOGUE_WAIT_MS = 12000;
+async function catalogueReady(ms) {
+  if (CATALOGUE.loaded) return true;
+  return Promise.race([
+    loadCards().then(() => true),
+    new Promise((resolve) => setTimeout(() => resolve(false), ms)),
+  ]);
+}
+
+/** The catalogue panel's figures, once everything that is coming has come. */
+function sayCardCount() {
+  const el = document.getElementById('corpus-count');
+  if (el) el.textContent = CARDS.length.toLocaleString('en-US');
+  const note = document.getElementById('corpus-extra');
+  if (!note) return;
+  const beside = CARDS.length - CORPUS.cards0;
+  note.hidden = beside <= 0;
+  // Counted from the cards actually here, not from what the files claim.
+  const sets = new Set(CARDS.map((c) => (c.language === 'English' || !c.language ? '' : c.language + ' ') + c.setName)).size;
+  note.textContent = 'Of these, ' + beside.toLocaleString('en-US') + ' load alongside the page; together they cover ' +
+    sets + ' sets.' + (CATALOGUE.failed
+      ? ' The larger part of the catalogue did not load this time, so a card from an older or smaller set may not be recognised.'
+      : '');
 }
 
 /* ===================================================================
@@ -3084,11 +3246,12 @@ const REFERENCE_BAND_FLOOR = 0.1;
 const REFERENCE_PHOTO_INSET = 0.04;
 
 function cardReferenceUrl(card) {
+  if (card && card.image) return card.image + '/high.webp';
   const id = String((card && card.id) || '');
-  if (id.slice(0, 4) === 'tcg-') {
-    const pid = id.slice(4);
+  const pid = id.slice(0, 4) === 'tcg-' ? id.slice(4) : card && card.product ? String(card.product) : '';
+  if (pid) {
     return /^\d+$/.test(pid)
-      ? 'https://tcgplayer-cdn.tcgplayer.com/product/' + pid + '_400w.jpg'
+      ? 'https://tcgplayer-cdn.tcgplayer.com/product/' + pid + (card.product ? '_in_1000x1000.jpg' : '_400w.jpg')
       : null;
   }
   const cut = id.lastIndexOf('-');
@@ -3096,6 +3259,18 @@ function cardReferenceUrl(card) {
   const set = id.slice(0, cut), num = id.slice(cut + 1);
   if (!/^[a-z0-9]+$/i.test(set) || !/^[a-z0-9]+$/i.test(num)) return null;
   return 'https://images.pokemontcg.io/' + set + '/' + num + '_hires.png';
+}
+
+/**
+ * A small picture of a card, for a list. The cards the page carries have one
+ * baked in; the rest are shown from the server their fingerprint was read from,
+ * so 16,000 thumbnails are not downloaded to show five.
+ */
+function cardThumbUrl(card) {
+  if (card.thumb) return 'data:image/webp;base64,' + card.thumb;
+  if (card.image) return card.image + '/low.webp';
+  if (card.product) return 'https://tcgplayer-cdn.tcgplayer.com/product/' + card.product + '_200w.jpg';
+  return '';
 }
 
 function loadReferenceImage(url) {
@@ -5633,23 +5808,18 @@ function describeRectified(rect) {
   };
 }
 
-const POPCOUNT = new Uint8Array(16);
-for (let i = 0; i < 16; i++) POPCOUNT[i] = (i & 1) + ((i >> 1) & 1) + ((i >> 2) & 1) + ((i >> 3) & 1);
+/** How many bits are set in each byte. */
+const POPCOUNT = Uint8Array.from({ length: 256 }, (_, i) => {
+  let n = 0;
+  for (let b = i; b; b >>= 1) n += b & 1;
+  return n;
+});
 
-function hamming(a, b) {
-  let d = 0;
-  for (let i = 0; i < a.length; i++) {
-    d += POPCOUNT[(parseInt(a[i], 16) ^ parseInt(b[i], 16)) & 15];
-  }
-  return d;
-}
-
-function sigDistance(sig, hex) {
-  let total = 0;
-  for (let i = 0; i < sig.length; i++) {
-    total += Math.abs(sig[i] - parseInt(hex.substr(i * 2, 2), 16));
-  }
-  return Math.min(1, total / sig.length / 110);
+/** A string of hex digits as bytes, two digits each. */
+function hexBytes(hex) {
+  const out = new Uint8Array(hex.length >> 1);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
+  return out;
 }
 
 /* --- rank descriptors ----------------------------------------------------
@@ -5761,9 +5931,18 @@ const LANGUAGE_TEMPERATURE = 0.066 / Math.log(9);
  *  measurement, so a re-fit has to change the words with the numbers. */
 const MATCH_CALIBRATION = { readings: 315, cards: 45, shownAt90: 89, rightAt90: 89 };
 
-/** Card names compared loosely, so "Charizard ex" and "Charizard EX" are one name. */
+/**
+ * Card names compared loosely, so every printing of one card is one name:
+ * "Charizard ex" and "Charizard EX", "Farfetchd" and "Farfetch'd", "Nidoran M"
+ * and "Nidoran♂", "Boss's Orders" and "Boss's Orders (Lysandre)".
+ */
 function nameKey(card) {
-  return String(card.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return String(card.name || '')
+    .replace(/♂/g, ' m').replace(/♀/g, ' f')
+    .replace(/\(.*?\)/g, ' ')
+    .normalize('NFD').replace(/[\u0300-\u036f'’]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    .replace(/^basic (?=.*energy$)/, '');
 }
 
 /** Never print certainty. Even at its best this is wrong some times in 100 (MATCH_CALIBRATION). */
@@ -5920,8 +6099,8 @@ function rankDescriptors(rect, inset) {
     )),
     coarse: withMask(greyGrid(rect, ix, iy, cw, ch, DESC_COARSE.w, DESC_COARSE.h)),
     // Sliced once per inset rather than once per card: the query is the same
-    // for all 5,577 comparisons, and slicing inside the loop would repeat this
-    // work five thousand times for no answer it does not already have.
+    // for every comparison, and slicing inside the loop would repeat this work
+    // thousands of times for no answer it does not already have.
     bands: REGION_BANDS.map((b) => ({
       ranks: bandSlice(full.ranks, b.rows),
       mask: bandSliceMask(full.mask, b.rows),
@@ -5929,66 +6108,227 @@ function rankDescriptors(rect, inset) {
   };
 }
 
-/** Reference descriptors, decoded and normalised once per session. */
-function cardDescriptors(c) {
-  if (c._d === undefined) {
-    if (c.gr && c.ar && c.gc) {
-      const full = B64(c.gr);
-      c._d = {
-        full, art: B64(c.ar), coarse: B64(c.gc),
-        bands: REGION_BANDS.map((b) => bandSlice(full, b.rows)),
-      };
-    } else {
-      c._d = null;
+/* --- the field ------------------------------------------------------------
+ *
+ * Every card's fingerprint, laid end to end in a few flat blocks.
+ *
+ * They used to be read off the card objects as text while they were being
+ * compared — the hashes and the colour signature a hex digit at a time, for
+ * every card, twice per scan — and the rank grids decoded into six small arrays
+ * a card. Scoring 5,031 cards took most of the time a scan took, and the full
+ * catalogue is four times that. Laid out flat, the comparison is a run of
+ * multiplications over consecutive bytes, which is the one thing a phone does
+ * very fast.
+ *
+ * The arithmetic is unchanged, and has to be: the temperatures and the
+ * confidence bar are fitted to these exact scores. Checked against the matcher
+ * this replaces over every reading of the matching sweep — the same scores to
+ * nine decimal places, for every card.
+ * ------------------------------------------------------------------------ */
+
+/** Bytes a card takes in each block. */
+const FP_BYTES = {
+  hash: 16,
+  sig: 72,
+  full: DESC_FULL.w * DESC_FULL.h,
+  art: DESC_ART.w * DESC_ART.h,
+  coarse: DESC_COARSE.w * DESC_COARSE.h,
+};
+
+const FIELD = { n: 0, cap: 0, ranked: new Uint8Array(0), sums: new Float64Array(0) };
+for (const k of Object.keys(FP_BYTES)) FIELD[k] = new Uint8Array(0);
+
+/** Make room for `more` cards beyond the ones there are. */
+function fieldReserve(more) {
+  const need = FIELD.n + more;
+  if (need <= FIELD.cap) return;
+  const cap = Math.max(need, Math.ceil(FIELD.cap * 1.5), 1024);
+  const grow = (was, per, Type) => { const now = new Type(cap * per); now.set(was); return now; };
+  for (const k of Object.keys(FP_BYTES)) FIELD[k] = grow(FIELD[k], FP_BYTES[k], Uint8Array);
+  FIELD.ranked = grow(FIELD.ranked, 1, Uint8Array);
+  FIELD.sums = grow(FIELD.sums, 6, Float64Array);
+  FIELD.cap = cap;
+}
+
+/** The sum and the sum of squares of each rank grid, which a correlation needs
+ *  and which do not depend on the photo. */
+function fieldSums(slot) {
+  let o = slot * 6;
+  for (const k of ['full', 'art', 'coarse']) {
+    const n = FP_BYTES[k], block = FIELD[k];
+    let sum = 0, sum2 = 0;
+    for (let i = slot * n, end = i + n; i < end; i++) { const r = block[i]; sum += r; sum2 += r * r; }
+    FIELD.sums[o++] = sum;
+    FIELD.sums[o++] = sum2;
+  }
+}
+
+/** Where a card sits in the field, putting it there the first time it is asked. */
+function fieldSlot(card) {
+  if (card._f !== undefined) return card._f;
+  fieldReserve(1);
+  const slot = FIELD.n++;
+  FIELD.hash.set(hexBytes(card.hashFull + card.hashArt), slot * FP_BYTES.hash);
+  FIELD.sig.set(hexBytes(card.sig), slot * FP_BYTES.sig);
+  if (card.gr && card.ar && card.gc) {
+    FIELD.full.set(B64(card.gr), slot * FP_BYTES.full);
+    FIELD.art.set(B64(card.ar), slot * FP_BYTES.art);
+    FIELD.coarse.set(B64(card.gc), slot * FP_BYTES.coarse);
+    FIELD.ranked[slot] = 1;
+    fieldSums(slot);
+  }
+  card._f = slot;
+  return slot;
+}
+
+/** Bytes a card takes in the catalogue files: the hashes and the colour whole, the rank grids at four bits a cell. */
+const CATALOGUE_ROW_BYTES = FP_BYTES.hash + FP_BYTES.sig + (FP_BYTES.full + FP_BYTES.art + FP_BYTES.coarse) / 2;
+
+/** Add one packed fingerprint from a catalogue file; the slot it went to. */
+function fieldAdd(rows, from) {
+  fieldReserve(1);
+  const slot = FIELD.n++;
+  let at = from;
+  for (const k of ['hash', 'sig']) {
+    FIELD[k].set(rows.subarray(at, at + FP_BYTES[k]), slot * FP_BYTES[k]);
+    at += FP_BYTES[k];
+  }
+  for (const k of ['full', 'art', 'coarse']) {
+    const n = FP_BYTES[k], block = FIELD[k];
+    let o = slot * n;
+    for (const end = at + n / 2; at < end; at++) {
+      block[o++] = (rows[at] >> 4) * 17;
+      block[o++] = (rows[at] & 15) * 17;
     }
   }
-  return c._d;
+  FIELD.ranked[slot] = 1;
+  fieldSums(slot);
+  return slot;
+}
+
+/**
+ * One grid of the photo, made ready to be compared with thousands of cards:
+ * the cells worth trusting (see maskedCorrelation, whose arithmetic this is),
+ * centred on their own mean. Null when the lamp has left too little of it.
+ *
+ * `offset` places the grid inside a larger one — a written band is some rows of
+ * the whole-card grid, and is read out of the same block.
+ */
+function queryTerm(grid, offset) {
+  const { ranks, mask } = grid, len = ranks.length;
+  let n = 0, sum = 0;
+  for (let i = 0; i < len; i++) if (mask[i]) { n++; sum += ranks[i]; }
+  if (n < len * 0.45) return null;   // too little left to mean anything
+  const mean = sum / n;
+  const q = new Float64Array(n);
+  // Cells listed only when there is something to skip: read whole, a card's own
+  // sums are already known and one multiplication a cell is all that is left.
+  const at = n < len || offset !== undefined ? new Int32Array(n) : null;
+  let k = 0, qq = 0;
+  for (let i = 0; i < len; i++) {
+    if (!mask[i]) continue;
+    const v = ranks[i] - mean;
+    q[k] = v;
+    if (at) at[k] = i + (offset || 0);
+    qq += v * v;
+    k++;
+  }
+  return { q, at, qq, n };
+}
+
+/** The agreement of one of the photo's grids with one card's, from 0 to 1. */
+function fieldAgreement(term, block, base, sumsAt) {
+  if (term === null) return 0;
+  const q = term.q, n = term.n, at = term.at;
+  let dot = 0, sum = 0, sum2 = 0;
+  if (at === null) {
+    for (let i = 0; i < n; i++) dot += q[i] * block[base + i];
+    sum = FIELD.sums[sumsAt];
+    sum2 = FIELD.sums[sumsAt + 1];
+  } else {
+    for (let i = 0; i < n; i++) {
+      const r = block[base + at[i]];
+      dot += q[i] * r;
+      sum += r;
+      sum2 += r * r;
+    }
+  }
+  const den = Math.sqrt(term.qq * (sum2 - sum * sum / n));
+  return den > 0 ? (dot / den + 1) / 2 : 0;
+}
+
+/** Card names as small numbers, so a name's share of the evidence is an array index away. */
+const NAME_IDS = new Map();
+function nameId(card) {
+  if (card._n === undefined) {
+    const key = nameKey(card);
+    if (!NAME_IDS.has(key)) NAME_IDS.set(key, NAME_IDS.size);
+    card._n = NAME_IDS.get(key);
+  }
+  return card._n;
 }
 
 function matchCard(desc, limit) {
-  const queries = desc.ranks || [];
+  const N = CARDS.length;
+  const W = DESC_FULL.w;
+  const hash = hexBytes(desc.hashFull + desc.hashArt), sig = desc.sig;
+  const queries = (desc.ranks || []).map((q) => ({
+    full: queryTerm(q.full), art: queryTerm(q.art), coarse: queryTerm(q.coarse),
+    bands: REGION_BANDS.map((b, i) => queryTerm(q.bands[i], b.rows[0] * W)),
+  }));
 
-  const scored = CARDS.map((c) => {
-    const hFull = 1 - hamming(desc.hashFull, c.hashFull) / 64;
-    const hArt = 1 - hamming(desc.hashArt, c.hashArt) / 64;
+  const score = new Float64Array(N), fullOf = new Float64Array(N), artOf = new Float64Array(N), sigOf = new Float64Array(N);
+  for (let c = 0; c < N; c++) {
+    const slot = fieldSlot(CARDS[c]);
 
-    const sig = 1 - sigDistance(desc.sig, c.sig);
-    const ref = cardDescriptors(c);
+    let dFull = 0, dArt = 0, h = slot * FP_BYTES.hash;
+    for (let i = 0; i < 8; i++) dFull += POPCOUNT[hash[i] ^ FIELD.hash[h + i]];
+    h += 8;
+    for (let i = 0; i < 8; i++) dArt += POPCOUNT[hash[8 + i] ^ FIELD.hash[h + i]];
+    const hFull = 1 - dFull / 64, hArt = 1 - dArt / 64;
+
+    let drift = 0;
+    for (let i = 0, k = slot * FP_BYTES.sig; i < 72; i++, k++) drift += Math.abs(sig[i] - FIELD.sig[k]);
+    const colour = 1 - Math.min(1, drift / 72 / 110);
 
     // The frame is never placed perfectly, so the best of a few insets is
     // taken rather than insisting the user's crop matched the reference's.
     let nF = 0, nA = 0, nC = 0, words = 0;
-    if (ref) {
+    if (FIELD.ranked[slot]) {
+      const F = slot * FP_BYTES.full, S = slot * 6;
       for (const q of queries) {
-        const f = maskedCorrelation(q.full.ranks, ref.full, q.full.mask);
-        const a = maskedCorrelation(q.art.ranks, ref.art, q.art.mask);
-        const k = maskedCorrelation(q.coarse.ranks, ref.coarse, q.coarse.mask);
-        const fs = f === null ? 0 : (f + 1) / 2;
-        const as = a === null ? 0 : (a + 1) / 2;
-        const ks = k === null ? 0 : (k + 1) / 2;
+        const fs = fieldAgreement(q.full, FIELD.full, F, S);
+        const ks = fieldAgreement(q.coarse, FIELD.coarse, slot * FP_BYTES.coarse, S + 4);
         if (fs + ks > nF + nC) {
-          nF = fs; nA = as; nC = ks;
-          // The written bands, read at the inset that fits best — the same
-          // frame the picture terms just agreed on, so all of them describe
-          // one alignment rather than each picking its own.
+          nF = fs; nC = ks;
+          // The artwork and the written bands, read at the inset that fits
+          // best — the same frame the picture terms just agreed on, so all of
+          // them describe one alignment rather than each picking its own.
+          nA = fieldAgreement(q.art, FIELD.art, slot * FP_BYTES.art, S + 2);
           words = 0;
           for (let b = 0; b < REGION_BANDS.length; b++) {
-            const v = maskedCorrelation(q.bands[b].ranks, ref.bands[b], q.bands[b].mask);
-            words += REGION_BANDS[b].weight * (v === null ? 0 : (v + 1) / 2);
+            words += REGION_BANDS[b].weight * fieldAgreement(q.bands[b], FIELD.full, F, 0);
           }
         }
       }
     }
 
-    const score = (MATCH_WEIGHTS[0] * hFull + MATCH_WEIGHTS[1] * hArt + MATCH_WEIGHTS[2] * sig +
-                   MATCH_WEIGHTS[3] * nF + MATCH_WEIGHTS[4] * nA + MATCH_WEIGHTS[5] * nC +
-                   words) * REGION_NORM;
+    score[c] = (MATCH_WEIGHTS[0] * hFull + MATCH_WEIGHTS[1] * hArt + MATCH_WEIGHTS[2] * colour +
+                MATCH_WEIGHTS[3] * nF + MATCH_WEIGHTS[4] * nA + MATCH_WEIGHTS[5] * nC +
+                words) * REGION_NORM;
+    fullOf[c] = nF || hFull;
+    artOf[c] = nA || hArt;
+    sigOf[c] = colour;
+  }
 
-    return { card: c, score, full: nF || hFull, art: nA || hArt, sig };
-  });
-
-  scored.sort((a, b) => b.score - a.score);
-  const out = scored.slice(0, limit);
+  // The best `limit` cards, best first, ties in catalogue order.
+  const ranked = Float64Array.from(score).sort();
+  const bar = N ? ranked[Math.max(0, N - limit)] : 0;
+  const best = [];
+  for (let c = 0; c < N; c++) if (score[c] >= bar) best.push(c);
+  best.sort((a, b) => score[b] - score[a] || a - b);
+  const out = best.slice(0, limit).map((c) => (
+    { card: CARDS[c], score: score[c], full: fullOf[c], art: artOf[c], sig: sigOf[c] }));
 
   // What a TYPICAL card in the corpus scores against this photo.
   //
@@ -6000,9 +6340,9 @@ function matchCard(desc, limit) {
   // card of 5,577 came in at 36-39% and the median at 53-60%, which means a
   // runner-up shown at "75% match" is not three-quarters right — it is the
   // nearest of thousands of wrong cards.
-  out.baseline = scored.length ? scored[Math.floor(scored.length / 2)].score : 0;
-  out.floor = scored.length ? scored[scored.length - 1].score : 0;
-  out.field = scored.length;
+  out.baseline = N ? ranked[N - 1 - Math.floor(N / 2)] : 0;
+  out.floor = N ? ranked[0] : 0;
+  out.field = N;
 
   // Similarity is not confidence, and showing it as a percentage invites it to
   // be read as one. "75% match" beside "68% match" looks like two thirds of an
@@ -6011,8 +6351,8 @@ function matchCard(desc, limit) {
   // cannot sum to anything.
   //
   // A softmax over the WHOLE field is the honest conversion — it says how much
-  // of the total evidence sits on each card, and it does sum to one. Over all
-  // 5,577 rather than over the handful displayed, so the mass that belongs to
+  // of the total evidence sits on each card, and it does sum to one. Over every
+  // card rather than over the handful displayed, so the mass that belongs to
   // no listed card stays visible instead of being quietly redistributed to the
   // ones that are.
   //
@@ -6020,35 +6360,37 @@ function matchCard(desc, limit) {
   // reason given at MATCH_TEMPERATURE. Every candidate's share is its name's
   // share times its share among that name's printings, so the list still sums
   // to one and nameProbability says how sure the CARD is on its own.
-  const T = MATCH_TEMPERATURE, TP = PRINTING_TEMPERATURE;
-  const peak = scored.length ? scored[0].score : 0;
+  if (!N) return out;
+  const names = new Int32Array(N);
+  for (let c = 0; c < N; c++) names[c] = nameId(CARDS[c]);
+  const peak = ranked[N - 1];
+  const groupMass = new Float64Array(NAME_IDS.size);
+  // Which card is each name's best — it sets what the others of that name are
+  // measured against, and in which language.
+  const groupBest = new Int32Array(NAME_IDS.size).fill(-1);
   let mass = 0;
-  const groupMass = new Map(), groupPeak = new Map();
-  for (const s of scored) {
-    const w = Math.exp((s.score - peak) / T);
+  for (let c = 0; c < N; c++) {
+    const w = Math.exp((score[c] - peak) / MATCH_TEMPERATURE), g = names[c];
     mass += w;
-    const k = nameKey(s.card);
-    groupMass.set(k, (groupMass.get(k) || 0) + w);
-    if (!groupPeak.has(k)) groupPeak.set(k, s.score);   // sorted, so the first is the best
+    groupMass[g] += w;
+    if (groupBest[g] < 0 || score[c] > score[groupBest[g]]) groupBest[g] = c;
   }
   if (mass > 0) {
     // Within a name: the printing's weight, read more softly when it is in
     // another language from the name's best match.
-    const groupLang = new Map();
-    for (const s of scored) { const k = nameKey(s.card); if (!groupLang.has(k)) groupLang.set(k, s.card.language || 'English'); }
-    const within = (s, k) => Math.exp((s.score - groupPeak.get(k)) /
-      ((s.card.language || 'English') === groupLang.get(k) ? TP : LANGUAGE_TEMPERATURE));
+    const language = (c) => CARDS[c].language || 'English';
+    const within = (c, g) => Math.exp((score[c] - score[groupBest[g]]) /
+      (language(c) === language(groupBest[g]) ? PRINTING_TEMPERATURE : LANGUAGE_TEMPERATURE));
     const shownGroups = new Map();
-    for (const entry of out) shownGroups.set(nameKey(entry.card), 0);
-    for (const s of scored) {
-      const k = nameKey(s.card);
-      if (shownGroups.has(k)) shownGroups.set(k, shownGroups.get(k) + within(s, k));
+    for (const entry of out) shownGroups.set(nameId(entry.card), 0);
+    for (let c = 0; c < N; c++) {
+      if (shownGroups.has(names[c])) shownGroups.set(names[c], shownGroups.get(names[c]) + within(c, names[c]));
     }
-    for (const entry of out) {
-      const k = nameKey(entry.card);
-      entry.nameProbability = groupMass.get(k) / mass;
-      entry.probability = entry.nameProbability * within(entry, k) / shownGroups.get(k);
-    }
+    out.forEach((entry, i) => {
+      const g = names[best[i]];
+      entry.nameProbability = groupMass[g] / mass;
+      entry.probability = entry.nameProbability * within(best[i], g) / shownGroups.get(g);
+    });
     let shown = 0;
     for (const entry of out) shown += entry.probability;
     out.otherProbability = Math.max(0, 1 - shown);
@@ -6253,7 +6595,9 @@ const STEP_LABELS = () => [
   ['rectify', 'Flattening to a straight-on view'],
   ['quality', 'Measuring capture quality'],
   ['signals', 'Running authenticity checks'],
-  ['identify', 'Matching against ' + CARDS.length.toLocaleString('en-US') + ' known cards'],
+  ['identify', CATALOGUE.loaded
+    ? 'Matching against ' + CARDS.length.toLocaleString('en-US') + ' known cards'
+    : 'Loading the card catalogue — only slow the first time'],
 ];
 
 function renderSteps(activeIndex) {
@@ -6461,9 +6805,14 @@ function candidateButton(entry, onPick, showSure = true) {
   btn.setAttribute('aria-pressed', 'false');
 
   const img = document.createElement('img');
-  img.src = 'data:image/webp;base64,' + c.thumb;
+  img.src = cardThumbUrl(c);
   img.alt = '';
   img.width = 46;
+  img.height = 64;          // the row keeps its height while the picture is on its way
+  img.decoding = 'async';
+  // No picture is a normal state for a card shown from somebody else's server
+  // (offline, or a blocker): the row still names the card.
+  img.onerror = () => { img.style.visibility = 'hidden'; };
   btn.appendChild(img);
 
   const who = document.createElement('div');
@@ -6481,6 +6830,7 @@ function candidateButton(entry, onPick, showSure = true) {
     (c.language === 'Japanese' ? 'JP' : ''),
     c.setName,
     number,
+    c.finish || '',
     c.rarity || '',
   ].filter(Boolean).join(' · ');
   who.appendChild(nm);
@@ -8071,6 +8421,7 @@ async function analyzeSource(source, onStep, opts) {
 
   step(5);
   await yieldToPaint();
+  if (await catalogueReady(CATALOGUE_WAIT_MS)) step(5);   // said again, with the full count
   const id = identify(rectified, 5);
 
   // Identify first, then look: naming the card lets both inspections be told
@@ -8118,8 +8469,8 @@ async function analyzeSource(source, onStep, opts) {
   const halfTurned = flipped ? !id.halfTurned : id.halfTurned;
 
   const contextLimitations = [
-    'Identification here matches your photo against ' + CARDS.length + ' official card images ' +
-    'baked into this page. Matching artwork identifies which card this is; it says nothing ' +
+    'Identification here matches your photo against ' + CARDS.length.toLocaleString('en-US') +
+    ' official card images. Matching artwork identifies which card this is; it says nothing ' +
     'about whether the card is genuine, because a counterfeit copies the artwork exactly.',
   ];
   contextLimitations.push.apply(contextLimitations, quality.warnings);
@@ -9377,7 +9728,8 @@ function renderBulk(rows) {
 
     if (r.card) {
       const img = document.createElement('img');
-      img.src = 'data:image/webp;base64,' + r.card.thumb;
+      img.src = cardThumbUrl(r.card);
+      img.onerror = () => { img.style.visibility = 'hidden'; };
       img.alt = '';
       li.appendChild(img);
     }
@@ -12892,7 +13244,7 @@ renderSurfaceState();
 // Fire and forget. Nothing awaits this: the scanner is fully usable on the
 // baked corpus from the first frame, and any extra cards simply widen what it
 // recognises as they arrive.
-loadExtraCards();
+loadCards();
 
 let searchTimer = null;
 $('search').addEventListener('input', (e) => {

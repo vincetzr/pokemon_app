@@ -77,7 +77,18 @@ const TURNED = ['base1-58', 'sv3pt5-6', 'swsh45-18', JAPANESE.id, 'base1-4'];
 /** Installed in the page: measurement helpers built on the matcher's own primitives. */
 function pageHelpers() {
   const ones = (n) => new Uint8Array(n).fill(1);
+  // The matcher scores from flat blocks of bytes (FIELD); everything here reads
+  // the text the card was baked with instead, digit by digit, so the two can
+  // only agree by both being right.
+  const hamming = (a, b) => { let d = 0; for (let i = 0; i < a.length; i++) for (let x = parseInt(a[i], 16) ^ parseInt(b[i], 16); x; x >>= 1) d += x & 1; return d; };
+  const sigDistance = (sig, hex) => { let t = 0; for (let i = 0; i < sig.length; i++) t += Math.abs(sig[i] - parseInt(hex.substr(i * 2, 2), 16)); return Math.min(1, t / sig.length / 110); };
+  const cardDescriptors = (c) => {
+    if (!c.gr || !c.ar || !c.gc) return null;
+    const full = B64(c.gr);
+    return { full, art: B64(c.ar), coarse: B64(c.gc), bands: REGION_BANDS.map((b) => bandSlice(full, b.rows)) };
+  };
   window.__ct = {
+    cardDescriptors,
     /** Pearson over every cell: the matcher's maskedCorrelation with nothing masked. */
     r: (a, b) => maskedCorrelation(a, b, ones(a.length)),
     /** The three band rank vectors of a flattened card, at the matcher's first inset. */
@@ -167,22 +178,20 @@ try {
       return { ok: v.length === want.length && v.every((x, i) => x === want[i]) && m.length === want.length &&
         m.every((x, i) => x === mask[want[i]]), first: v[0], last: v[v.length - 1] };
     });
-    // Every card's reference bands against the rows of its own stored grid.
+    // What the matcher reads for every card against the grid that card was
+    // baked with: byte for byte, or — for the catalogue, whose grids are
+    // stored at four bits — a full spread of the sixteen levels.
     let good = 0;
     const bad = [];
     for (const c of CARDS) {
-      const d = cardDescriptors(c);
+      const at = fieldSlot(c) * FP_BYTES.full, read = FIELD.full.subarray(at, at + FP_BYTES.full);
       const stored = c.gr ? B64(c.gr) : null;
-      const ok = !!d && !!stored && d.bands.length === REGION_BANDS.length && REGION_BANDS.every((b, i) => {
-        const n = (b.rows[1] - b.rows[0]) * W;
-        if (d.bands[i].length !== n) return false;
-        for (let k = 0; k < n; k++) if (d.bands[i][k] !== stored[b.rows[0] * W + k]) return false;
-        return true;
-      });
+      const ok = stored ? stored.length === read.length && stored.every((v, i) => v === read[i])
+        : !!FIELD.ranked[c._f] && read.every((v) => v % 17 === 0) && new Set(read).size === 16;
       if (ok) good++; else if (bad.length < 3) bad.push(c.id);
     }
     return { W, H, rows, weights, whole, inOrder, artEnd: art.y + art.height, sliced, cards: CARDS.length,
-      good, bad, shards: CORPUS.extraLoaded };
+      good, bad, shards: CORPUS.extraLoaded, catalogue: CATALOGUE.cards };
   });
   record.definition = def;
   s.check('guard: the bands are the rows the 300/329 sweep was calibrated on — name 0-3, attacks 13-19, strip 19-22 of 22',
@@ -197,9 +206,9 @@ try {
       '; the art window ends at ' + fx(def.artEnd));
   s.check('the slicer cuts exactly the rows it names, in order, and the glare mask cell for cell with them',
     def.sliced.every((x) => x.ok), def.sliced.map((x, i) => BAND_NAMES[i] + ' ' + x.first + '..' + x.last).join(', '));
-  s.check('every card carries its bands as rows of its own stored grid, as stored — lazily loaded shards too, nothing re-baked',
+  s.check('every card is compared on the grid it was baked with — the shards\' and the catalogue\'s too, nothing re-baked',
     def.cards > 2000 && def.good === def.cards,
-    def.good + '/' + def.cards + ' cards, ' + def.shards + ' of them from the shards' + (def.bad.length ? '; not: ' + def.bad.join(' ') : ''));
+    def.good + '/' + def.cards + ' cards, ' + def.shards + ' of them from the shards and ' + def.catalogue + ' from the catalogue' + (def.bad.length ? '; not: ' + def.bad.join(' ') : ''));
 
   /* ---------- eight designs, and the Japanese Charizard, photographed upright */
   const upright = {};

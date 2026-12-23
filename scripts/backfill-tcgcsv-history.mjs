@@ -50,19 +50,42 @@
  * categories, so each archive decompresses whole however few files are wanted
  * — one more reason to want few days rather than few files.
  *
- * Node has no PPMd decoder, so extraction shells out to py7zr.
+ * Node has no PPMd decoder, so extraction shells out to py7zr
+ * (python3 -m pip install py7zr).
+ *
+ * WHAT IT WRITES
+ *
+ *   docs/history/hist-NN.json   the cards the page and its shards carry, with
+ *                               the day's lowest and highest asking price
+ *   docs/history/cat-NNN.json   every card of the catalogue (docs/catalogue),
+ *                               market price only — seven times as many cards,
+ *                               for about the same bytes
+ *
+ *   node scripts/backfill-tcgcsv-history.mjs [--work DIR]
+ *
+ * Each day is kept under --work once read, a few hundred kilobytes, so running
+ * it again after the catalogue changes downloads nothing, and running it next
+ * week downloads one day.
  */
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 const ROOT = new URL('..', import.meta.url).pathname;
-const WORK = join(ROOT, '.cache', 'tcgcsv');
+const arg = (name, fallback) => { const i = process.argv.indexOf('--' + name); return i > 0 ? process.argv[i + 1] : fallback; };
+const WORK = resolve(arg('work', join(ROOT, '.cache', 'tcgcsv')));
 const OUT = join(ROOT, 'docs', 'history');
+/** Downloaded this run. */
+let bytes = 0;
+/** Days fetched and unpacked at once. */
+const AT_ONCE = 2;
 
 const FIRST_DAY = '2024-02-08';       // measured: nothing exists before this
 const CATEGORIES = ['3', '85'];       // Pokemon English, Pokemon Japan
 const BUCKETS = 64;
+/** The catalogue's files. More of them because there are more cards: one is still about what a hist file weighs. */
+const CATALOGUE_BUCKETS = 128;
 // Generic on purpose: a header sent to somebody else's server is no place for
 // the owner's account name.
 const UA = 'card-price-history-backfill/1.0';
@@ -105,7 +128,13 @@ function targetDates(today) {
   for (let d = new Date(weeklyFrom); d < today; d.setUTCDate(d.getUTCDate() + 7)) {
     days.push(iso(d));
   }
-  return [...new Set(days)];
+  // And the newest there is — yesterday's, since a day is archived when it is
+  // over. The weekly steps end anywhere up to six days short of it, which is
+  // the end of the line the reader looks at.
+  const yesterday = new Date(today);
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+  days.push(iso(yesterday));
+  return [...new Set(days)].sort();
 }
 
 /* --- corpus ------------------------------------------------------------- */
@@ -137,26 +166,35 @@ function readCorpus() {
   return out;
 }
 
+/** Every card of docs/catalogue with its TCGplayer products: [[productId, label or ''], ...]. */
+function readCatalogue() {
+  const file = join(ROOT, 'docs', 'catalogue', 'cards.json');
+  if (!existsSync(file)) return [];
+  const m = JSON.parse(readFileSync(file, 'utf8'));
+  return m.number.map((n, i) => ({
+    id: m.sets[m.set[i]][0] + '-' + n,
+    products: [...(m.product[i] ? [[m.product[i], '']] : []), ...((m.also || {})[i] || [])],
+  })).filter((c) => c.products.length);
+}
+
 /* --- one day ------------------------------------------------------------ */
 
-async function fetchDay(date) {
+async function fetchArchive(date) {
   const url = `https://tcgcsv.com/archive/tcgplayer/prices-${date}.ppmd.7z`;
-  let res = null, last = null;
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  let last = null;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    let wait = 1500 * attempt;
     try {
-      res = await fetch(url, { headers: { 'user-agent': UA } });
+      const res = await fetch(url, { headers: { 'user-agent': UA } });
       if (res.status === 404) return null;
-      if (res.ok) break;
+      if (res.ok) return Buffer.from(await res.arrayBuffer());
       last = new Error(`${date}: HTTP ${res.status}`);
+      // Asked to slow down: do, for as long as it says.
+      if (res.status === 429) wait = 1000 * Math.min(300, Number(res.headers.get('retry-after')) || 45);
     } catch (err) { last = err; }
-    res = null;
-    await new Promise((r) => setTimeout(r, 1500 * attempt));
+    await new Promise((r) => setTimeout(r, wait));
   }
-  if (!res) throw last;
-  const buf = Buffer.from(await res.arrayBuffer());
-  const archive = join(WORK, `${date}.7z`);
-  writeFileSync(archive, buf);
-  return { archive, bytes: buf.length };
+  throw last;
 }
 
 /**
@@ -166,7 +204,7 @@ async function fetchDay(date) {
  * one file, and it emits JSON on stdout so nothing has to be parsed by eye.
  */
 function extractDay(archive, date) {
-  const dir = join(WORK, 'x');
+  const dir = join(WORK, 'x-' + date);
   rmSync(dir, { recursive: true, force: true });
   const py = `
 import py7zr, re, json, os, sys
@@ -189,11 +227,29 @@ for root, _, files in os.walk(${JSON.stringify(dir)}):
                              r.get('lowPrice'), r.get('highPrice')])
 json.dump(rows, sys.stdout)
 `;
-  const stdout = execFileSync('python3', ['-c', py], {
-    maxBuffer: 1 << 28, encoding: 'utf8',
+  return new Promise((ok, fail) => {
+    execFile('python3', ['-I', '-c', py], { maxBuffer: 1 << 28, encoding: 'utf8' }, (err, stdout) => {
+      rmSync(dir, { recursive: true, force: true });
+      if (err) return fail(err);
+      try { ok(JSON.parse(stdout)); } catch (e) { fail(e); }
+    });
   });
-  rmSync(dir, { recursive: true, force: true });
-  return JSON.parse(stdout);
+}
+
+/** One day's rows — [productId, printing, market, low, high] — from the cache or the archive; null when there is no archive. */
+async function dayRows(date) {
+  const kept = join(WORK, 'day-' + date + '.json.gz');
+  if (existsSync(kept)) return JSON.parse(gunzipSync(readFileSync(kept)).toString());
+  const body = await fetchArchive(date);
+  if (!body) return null;
+  bytes += body.length;
+  const archive = join(WORK, date + '.7z');
+  writeFileSync(archive, body);
+  try {
+    const rows = await extractDay(archive, date);
+    if (rows.length) writeFileSync(kept, gzipSync(JSON.stringify(rows)));
+    return rows;
+  } finally { rmSync(archive, { force: true }); }
 }
 
 /* --- main --------------------------------------------------------------- */
@@ -217,40 +273,41 @@ for (const [id, v] of corpus) {
   wanted.get(v.productId).push(id);
 }
 
-console.log(`corpus: ${corpus.size} cards with a product id, ${wanted.size} distinct products`);
-console.log(`fetching ${dates.length} days: ${dates[0]} .. ${dates[dates.length - 1]}\n`);
+const catalogue = readCatalogue();
+const wantedByCatalogue = new Map();
+for (const c of catalogue) {
+  for (const [productId, label] of c.products) {
+    if (!wantedByCatalogue.has(productId)) wantedByCatalogue.set(productId, []);
+    wantedByCatalogue.get(productId).push([c.id, label]);
+  }
+}
+
+console.log(`corpus: ${corpus.size} cards with a product id, ${wanted.size} distinct products; ` +
+  `catalogue: ${catalogue.length} cards, ${wantedByCatalogue.size} products`);
+console.log(`reading ${dates.length} days: ${dates[0]} .. ${dates[dates.length - 1]}\n`);
 
 mkdirSync(WORK, { recursive: true });
 // card id -> printing -> [[dateIndex, market, low, high], ...], all in cents.
 const series = new Map();
-let bytes = 0, missing = 0, matchedRows = 0, lastWithData = null;
+// catalogue id -> printing -> [market per date], in cents, null where there was none.
+const market = new Map();
+let missing = 0, matchedRows = 0, next = 0, finished = 0, lastWithData = '';
 
-for (let i = 0; i < dates.length; i++) {
-  const date = dates[i];
-  // Download and extraction fail together or not at all. Extraction used to sit
-  // outside this guard, so a missing py7zr (or one corrupt archive) aborted the
-  // whole run after its first download instead of skipping one day.
-  let got, rows;
-  try {
-    got = await fetchDay(date);
-    if (got) rows = extractDay(got.archive, date);
-  } catch (err) {
-    console.log(`  ${date}  ${err.message.split('\n')[0]} — skipped`);
-    if (got) rmSync(got.archive, { force: true });
-    continue;
-  }
-  if (!got) { missing++; continue; }
-  bytes += got.bytes;
-  lastWithData = date;
-
-  let hits = 0;
+function takeDay(i, rows) {
   for (const [productId, subTypeName, marketPrice, lowPrice, highPrice] of rows) {
-    const ids = wanted.get(productId);
-    if (!ids) continue;
     // Cents, not currency units. The corpus median price is about a dollar, so
     // rounding to whole units would flatten half of it to "1".
     const cents = Math.round(marketPrice * 100);
     if (!Number.isFinite(cents) || cents <= 0) continue;
+    for (const [id, label] of wantedByCatalogue.get(productId) || []) {
+      const printing = label || subTypeName;
+      if (!market.has(id)) market.set(id, new Map());
+      const byPrinting = market.get(id);
+      if (!byPrinting.has(printing)) byPrinting.set(printing, new Array(dates.length).fill(null));
+      byPrinting.get(printing)[i] = cents;
+    }
+    const ids = wanted.get(productId);
+    if (!ids) continue;
     // The band. Every archive row carries a low and a high, so the chart can
     // show the spread the market was quoting rather than a bare mean — which
     // on a thinly traded card is most of what there is to know.
@@ -262,24 +319,35 @@ for (let i = 0; i < dates.length; i++) {
       if (!byPrinting.has(subTypeName)) byPrinting.set(subTypeName, []);
       byPrinting.get(subTypeName).push([i, cents, Math.min(lo, cents), Math.max(hi, cents)]);
     }
-    hits++;
+    matchedRows++;
   }
-  matchedRows += hits;
-  rmSync(got.archive, { force: true });
-  process.stdout.write(`  [${String(i + 1).padStart(3)}/${dates.length}] ${date}  ${hits} matched\r`);
 }
-rmSync(WORK, { recursive: true, force: true });
 
-console.log(`\n\ndownloaded ${(bytes / 1048576).toFixed(0)}MB across ${dates.length - missing} days` +
-  (missing ? ` (${missing} had no archive)` : ''));
+await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+  while (next < dates.length) {
+    const i = next++, date = dates[i];
+    // Download and extraction fail together or not at all: a missing py7zr, or
+    // one corrupt archive, skips a day instead of ending the run.
+    try {
+      const rows = await dayRows(date);
+      if (rows) { takeDay(i, rows); if (date > lastWithData) lastWithData = date; } else missing++;
+    } catch (err) { console.log(`  ${date}  ${err.message.split('\n')[0]} — skipped`); missing++; }
+    finished++;
+    if (finished % 10 === 0 || finished === dates.length) console.log(`  ${finished}/${dates.length} days`);
+  }
+}));
+
+console.log(`\ndownloaded ${(bytes / 1048576).toFixed(0)}MB; ${dates.length - missing} days read` +
+  (missing ? ` (${missing} could not be read — run it again for those)` : ''));
 console.log(`matched ${matchedRows} price rows onto ${series.size} cards`);
 
 // Buckets, so opening one card fetches a few KB rather than the whole history.
 mkdirSync(OUT, { recursive: true });
-const hash = (s) => {
+for (const f of readdirSync(OUT)) if (/^(hist-\d+|cat-\d+)\.json$/.test(f)) rmSync(join(OUT, f));
+const hash = (s, buckets = BUCKETS) => {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
-  return (h >>> 0) % BUCKETS;
+  return (h >>> 0) % buckets;
 };
 
 const files = Array.from({ length: BUCKETS }, () => ({}));
@@ -311,12 +379,34 @@ for (let b = 0; b < BUCKETS; b++) {
   writeFileSync(join(OUT, `hist-${String(b).padStart(2, '0')}.json`), body);
   total += body.length;
 }
+// The catalogue: each printing is the index of its first day, then one market
+// price per day from there on.
+const catFiles = Array.from({ length: CATALOGUE_BUCKETS }, () => ({}));
+let catTotal = 0, catCards = 0;
+for (const [id, byPrinting] of market) {
+  const out = {};
+  for (const [printing, cents] of byPrinting) {
+    let from = cents.findIndex((v) => v !== null), to = cents.length;
+    while (to > from && cents[to - 1] === null) to--;
+    if (from >= 0) out[printing] = [from, ...cents.slice(from, to)];
+  }
+  if (!Object.keys(out).length) continue;
+  catFiles[hash(id, CATALOGUE_BUCKETS)][id] = out;
+  catCards++;
+}
+for (let b = 0; b < CATALOGUE_BUCKETS; b++) {
+  const body = JSON.stringify({ currency: 'USD', source: 'TCGplayer via TCGCSV', dates, cards: catFiles[b] });
+  writeFileSync(join(OUT, `cat-${String(b).padStart(3, '0')}.json`), body);
+  catTotal += body.length;
+}
+console.log(`wrote ${CATALOGUE_BUCKETS} catalogue files, ${(catTotal / 1048576).toFixed(2)}MB, ${catCards} cards`);
+
 writeFileSync(join(OUT, 'index.json'), JSON.stringify({
-  buckets: BUCKETS,
+  buckets: BUCKETS, catalogueBuckets: CATALOGUE_BUCKETS, catalogueCards: catCards,
   cards: Object.values(files).reduce((n, f) => n + Object.keys(f).length, 0),
   points,
   firstDay: dates[0],
-  lastDay: dates[dates.length - 1],
+  lastDay: lastWithData,
   englishFrom: FIRST_DAY,
   japaneseFrom: '2025-01-07',
   source: 'TCGplayer, via the TCGCSV daily archive',

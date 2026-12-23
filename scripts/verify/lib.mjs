@@ -197,7 +197,8 @@ const CORS = {
   'access-control-allow-methods': 'GET, POST, OPTIONS',
 };
 const EXTERNAL = /^https?:\/\/(?!(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/)/i;
-const REFERENCE_HOSTS = /^https:\/\/(images\.pokemontcg\.io|tcgplayer-cdn\.tcgplayer\.com)\//i;
+const REFERENCE_HOSTS = /^https:\/\/(images\.pokemontcg\.io|tcgplayer-cdn\.tcgplayer\.com|assets\.tcgdex\.net)\//i;
+const PRICE_HOSTS = /^https:\/\/api\.tcgdex\.net\//i;
 const VISION_HOSTS = /^https:\/\/(api\.anthropic\.com|generativelanguage\.googleapis\.com|api\.groq\.com|openrouter\.ai)\//i;
 
 /** Where a reference image is cached: test-fixtures/cache/<host>/<path>. */
@@ -240,6 +241,17 @@ export function download(url, dest, { tries = 4 } = {}) {
   return job;
 }
 
+/**
+ * Live prices, as the card database answered on 22 December 2026 — a frozen
+ * copy, so a check on what the page says about a price does not fail because
+ * the market moved overnight. Null for a card that was not copied (the server
+ * answers 404 for those here).
+ */
+export function liveRecord(id) {
+  const file = join(ROOT, 'scripts', 'verify', 'live', id + '.json');
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
+}
+
 /** Reply bodies in each provider's wire format, for vision stubs. */
 export const visionReply = {
   anthropic: (text) => ({ id: 'msg_verify', type: 'message', role: 'assistant', model: 'stub',
@@ -255,11 +267,14 @@ export const visionReply = {
  *               'cache-only' cached image or 404, never the network
  *               'missing'    always 404 — the CDN is down
  *               fn(url)      return a route.fulfill() options object, or null for the default
+ *   prices:     'frozen'     the copies in scripts/verify/live (default)
+ *               'down'       the price service answers 503
+ *               fn(id)       return a record, null for 404, or a route.fulfill() object with a status
  *   vision:     null         every provider answers 503 (default)
  *               fn({url, body, headers}) → {status?, body, headers?}
  */
-export async function installNetwork(ctx, { references = 'cache', vision = null } = {}) {
-  const log = { blocked: [], references: [], referenceMisses: [], vision: [] };
+export async function installNetwork(ctx, { references = 'cache', prices = 'frozen', vision = null } = {}) {
+  const log = { blocked: [], references: [], referenceMisses: [], prices: [], vision: [] };
 
   // Registered first, so it runs last: Playwright tries routes newest-first.
   await ctx.route(EXTERNAL, (route) => {
@@ -283,6 +298,18 @@ export async function installNetwork(ctx, { references = 'cache', vision = null 
     }
     if (!existsSync(file)) return route.fulfill({ status: 404, headers: CORS, body: '' });
     return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': mimeOf(file) }, body: readFileSync(file) });
+  });
+
+  await ctx.route(PRICE_HOSTS, async (route) => {
+    const url = route.request().url();
+    log.prices.push(url);
+    const reply = (status, body) => route.fulfill({ status, headers: { ...CORS, 'content-type': 'application/json' },
+      body: typeof body === 'string' ? body : JSON.stringify(body) }).catch(() => {});
+    if (prices === 'down') return reply(503, { title: 'down for this check' });
+    const id = decodeURIComponent(new URL(url).pathname.split('/').pop());
+    const r = typeof prices === 'function' ? await prices(id, url) : liveRecord(id);
+    if (r && r.status && !r.id) return reply(r.status, r.body || '');
+    return r ? reply(200, r) : reply(404, { title: 'not copied for the checks' });
   });
 
   await ctx.route(VISION_HOSTS, async (route) => {
@@ -342,8 +369,9 @@ function pageHelpers() {
  * Open the app in a fresh context.
  *
  * Options: viewport, device (a Playwright device name, e.g. 'iPad Pro 11'),
- * query (URL query string), references / vision (see installNetwork), storage
- * (localStorage entries set before load), shards (wait for the lazy corpus),
+ * query (URL query string), references / prices / vision (see installNetwork),
+ * storage (localStorage entries set before load), shards (wait for everything
+ * that loads after the page: the shards and the catalogue),
  * contextOptions (passed to newContext), beforeLoad(page, ctx), origin (load
  * the page from that URL prefix instead — e.g. a raw.githack.com path — with
  * everything under it served from this checkout, so behaviour that depends on
@@ -356,13 +384,13 @@ function pageHelpers() {
 export async function openApp(browser, server, opts = {}) {
   const {
     viewport = { width: 430, height: 932 }, device = null, query = '',
-    references = 'cache', vision = null, storage = null, shards = false,
+    references = 'cache', prices = 'frozen', vision = null, storage = null, shards = false,
     contextOptions = {}, beforeLoad = null, timeout = 90000, origin = null,
   } = opts;
   const base = device ? { ...playwright().devices[device] } : { viewport };
   if (device && !playwright().devices[device]) throw new Error('unknown Playwright device: ' + device);
   const ctx = await browser.newContext({ ...base, ...contextOptions });
-  const net = await installNetwork(ctx, { references, vision });
+  const net = await installNetwork(ctx, { references, prices, vision });
   const prefix = origin ? (origin.endsWith('/') ? origin : origin + '/') : null;
   if (prefix) await serveAt(ctx, prefix, server);
   await ctx.addInitScript(pageHelpers);
@@ -408,7 +436,7 @@ export async function waitForApp(page, { shards = false, timeout = 90000 } = {})
     } catch { return false; }
   }, null, { timeout });
   if (shards) {
-    await page.waitForFunction(() => { try { return CORPUS.extraLoaded > 0; } catch { return false; } },
+    await page.waitForFunction(() => { try { return CORPUS.extraLoaded > 0 && CATALOGUE.loaded; } catch { return false; } },
       null, { timeout: Math.max(timeout, 180000) });
   }
 }
@@ -498,6 +526,20 @@ export async function scan(page, file, { frame = 'confirm', timeout = 180000 } =
   const error = outcome === 'error' ? await textOf(page, '#error-text') : null;
   const autoFramed = await page.evaluate(() => (typeof ALIGN === 'object' ? !!ALIGN.autoFramed : null));
   return { outcome, asked, autoFramed, error, summary: outcome === 'report' ? await summarise(page) : null };
+}
+
+/**
+ * Take cards out of the build for the rest of a page's life, as if they had
+ * never been baked — there is always some card a build does not know, and with
+ * the whole English catalogue loaded a check has to make one. Returns how many
+ * records went.
+ */
+export function setAside(page, ids) {
+  return page.evaluate((ids) => {
+    let n = 0;
+    for (let i = CARDS.length - 1; i >= 0; i--) if (ids.includes(CARDS[i].id)) { CARDS.splice(i, 1); n++; }
+    return n;
+  }, ids);
 }
 
 /** Save a screenshot under test-results/verify/ (gitignored) and return its path. */
