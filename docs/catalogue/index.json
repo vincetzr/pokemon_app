@@ -3,32 +3,27 @@
  "source": "TCGdex cards-database ec9cef5d 2026-12-22",
  "cards": 18115,
  "sets": 183,
- "bytesPerCard": 436,
+ "bytesPerCard": 304,
  "parts": [
   {
    "file": "part-0.bin",
    "first": 0,
-   "cards": 4500
+   "cards": 4600
   },
   {
    "file": "part-1.bin",
-   "first": 4500,
-   "cards": 4500
+   "first": 4600,
+   "cards": 4600
   },
   {
    "file": "part-2.bin",
-   "first": 9000,
-   "cards": 4500
+   "first": 9200,
+   "cards": 4600
   },
   {
    "file": "part-3.bin",
-   "first": 13500,
-   "cards": 4500
-  },
-  {
-   "file": "part-4.bin",
-   "first": 18000,
-   "cards": 115
+   "first": 13800,
+   "cards": 4315
   }
  ],
  "meta": "cards.json",

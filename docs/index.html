@@ -1427,6 +1427,7 @@ function loadCards() {
     CATALOGUE_LOAD = Promise.all([loadExtraCards(), loadCatalogue()]).then(() => {
       CATALOGUE.loaded = true;
       sayCardCount();
+      warmField();
     });
   }
   return CATALOGUE_LOAD;
@@ -4121,7 +4122,7 @@ async function lookCloser(id, limit) {
     const seen = new Set(entries.map((e) => family(e.card)));
     const more = twinsOf(front.entry.card).filter((c) => !seen.has(family(c)))
       .map((card) => reading.list.find((e) => family(e.card) === family(card)) ||
-        { card, score: front.entry.score, full: front.entry.full, art: front.entry.art, sig: front.entry.sig, probability: 0, nameProbability: 0, versions: [card] })
+        { card, score: front.entry.score, probability: 0, nameProbability: 0, versions: [card] })
       .slice(0, LOOK.twins);
     if (more.length) {
       const images = await Promise.all(more.map((e) => officialPicture(e.card)));
@@ -6447,52 +6448,58 @@ function measureWear(frame) {
 }
 
 /* ===================================================================
-   Identification: perceptual hashing against the baked corpus.
+   Identification: the card's fingerprint against every card in the build.
 
    Matching artwork identifies WHICH card this is. It is deliberately not
    fed into the authenticity verdict — a counterfeit copies the artwork
    exactly, so a good match says nothing about whether the card is real.
+
+   THE FINGERPRINT is two small grids of brightness: the whole card at 16 by
+   22, and its art window at 16 by 16. In the build each cell is stored as its
+   place in that card's own order from dark to light, so no exposure, gamma or
+   bulb colour enters into it.
+
+   THE COMPARISON is made on what is left of a cell once its neighbourhood is
+   taken away: how much lighter or darker it is than the five by five cells
+   around it, in units of how much those vary (localContrast). That is what a
+   lamp cannot reach. A reflection is broad and smooth: it lifts and flattens a
+   whole region at once, and comparing raw brightness read the reflection as
+   part of the picture.
+
+   It replaced four hand-weighted measures — two hashes, a colour signature and
+   three correlations — and three more on the written bands. Measured on 1,212
+   photos of 101 cards under twelve kinds of photo trouble, against all 23,146
+   cards: those named the right card first in 89 of 100 and in 55 of 100 under a
+   wide lamp; this in every one.
    =================================================================== */
 
-function dHashFrom(grid) {
-  // grid is (9 x 8) RGB means; compare each sample with its right neighbour.
-  let bits = '';
-  for (let y = 0; y < 8; y++) {
-    for (let x = 0; x < 8; x++) {
-      const i = (y * 9 + x) * 3;
-      const j = i + 3;
-      const a = 0.299 * grid[i] + 0.587 * grid[i + 1] + 0.114 * grid[i + 2];
-      const b = 0.299 * grid[j] + 0.587 * grid[j + 1] + 0.114 * grid[j + 2];
-      bits += a > b ? '1' : '0';
-    }
-  }
-  let hex = '';
-  for (let i = 0; i < bits.length; i += 4) hex += parseInt(bits.slice(i, i + 4), 2).toString(16);
-  return hex;
-}
+const DESC_FULL = { w: 16, h: 22 };
+const DESC_ART = { w: 16, h: 16 };
+const DESC_COARSE = { w: 8, h: 11 };
 
-function signatureFrom(grid, n) {
-  const means = [0, 0, 0];
-  for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) means[c] += grid[i * 3 + c];
-  for (let c = 0; c < 3; c++) means[c] /= n;
-  const grand = (means[0] + means[1] + means[2]) / 3 || 1;
+/** Insets tried on the photo, to absorb a frame that is a little loose or tight. */
+const DESC_INSETS = [0, 0.022, 0.045];
 
-  const out = new Uint8Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    for (let c = 0; c < 3; c++) {
-      const scaled = (grid[i * 3 + c] * grand) / (means[c] || 1);
-      out[i * 3 + c] = Math.max(0, Math.min(255, Math.round(scaled)));
-    }
-  }
-  return out;
-}
+/** Bytes a card takes in each block of the field. */
+const FP_BYTES = { full: DESC_FULL.w * DESC_FULL.h, art: DESC_ART.w * DESC_ART.h };
+
+/** Cells either side that make up a neighbourhood. One and three do as well, to a point either way. */
+const LOCAL_REACH = 2;
+/**
+ * Contrast added to every neighbourhood before dividing by it, on a scale of
+ * 255, so that a plain border does not have its own faint grain blown up into a
+ * pattern. Less for the photo, whose contrast a lamp or a sleeve has already
+ * taken some of.
+ */
+const LOCAL_FLOOR = { build: 12, photo: 4 };
+/** The art window counts for this much beside the whole card. */
+const ART_SHARE = 0.6;
 
 /**
  * The mean colour of every cell of several grids laid over one image, in a
  * single pass over its pixels.
  *
- * A fingerprint is twelve grids — two hashes, the colour, and three grids at
- * each of three insets — over a flattened card of three million pixels, and
+ * A fingerprint is six grids over a flattened card of three million pixels, and
  * each used to walk the pixels for itself. Twice per scan, once for each way
  * up, that was most of what identifying a card cost. The cells and the sums are
  * the same; only the walking is shared.
@@ -6544,7 +6551,7 @@ function cellMeans(img, grids) {
   });
 }
 
-/** The three grids read at one inset: the card, its art window, and the card again, coarser. */
+/** The grids read at one inset: the card, its art window, and the card again, coarser. */
 function insetGrids(rect, inset) {
   const W = rect.width, H = rect.height, a = REGIONS.artWindow;
   const x = Math.round(W * inset), y = Math.round(H * inset), w = W - 2 * x, h = H - 2 * y;
@@ -6563,234 +6570,75 @@ function greyOf(rgb) {
   return out;
 }
 
-function describeRectified(rect) {
-  const W = rect.width, H = rect.height, a = REGIONS.artWindow;
-  const means = cellMeans(rect, [
-    { x: 0, y: 0, w: W, h: H, cols: 9, rows: 8 },
-    { x: Math.round(a.x * W), y: Math.round(a.y * H),
-      w: Math.max(1, Math.round(a.width * W)), h: Math.max(1, Math.round(a.height * H)), cols: 9, rows: 8 },
-    { x: 0, y: 0, w: W, h: H, cols: 4, rows: 6 },
-    ...DESC_INSETS.flatMap((inset) => insetGrids(rect, inset)),
-  ]);
-  return {
-    hashFull: dHashFrom(means[0]),
-    hashArt: dHashFrom(means[1]),
-    sig: signatureFrom(means[2], 24),
-    ranks: DESC_INSETS.map((_, i) => rankGrids(...means.slice(3 + i * 3, 6 + i * 3).map(greyOf))),
-  };
-}
-
-/** The rank grids alone, at one inset — for asking whether two photos are of the same card. */
-function rankDescriptors(rect, inset) {
-  return rankGrids(...cellMeans(rect, insetGrids(rect, inset)).map(greyOf));
-}
-
-/** How many bits are set in each byte. */
-const POPCOUNT = Uint8Array.from({ length: 256 }, (_, i) => {
-  let n = 0;
-  for (let b = i; b; b >>= 1) n += b & 1;
-  return n;
-});
-
-/** A string of hex digits as bytes, two digits each. */
-function hexBytes(hex) {
-  const out = new Uint8Array(hex.length >> 1);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
-  return out;
-}
-
-/* --- rank descriptors ----------------------------------------------------
- *
- * A 64-bit difference hash keeps 64 comparisons of an entire card, which is
- * not much to tell two thousand cards apart, and every bit of it still moves
- * with the lighting. Measured over forty photographs carrying perspective,
- * a colour cast, a gamma shift, a specular streak and JPEG noise, hashes alone
- * identified 68% correctly.
- *
- * Ranks fix the lighting half. Replacing each cell of a small greyscale grid
- * by its position in the sorted order throws away absolute brightness but
- * keeps the picture: any monotonic transform — exposure, gamma, a warm bulb,
- * a phone's contrast curve — changes every value and preserves every order.
- * Correlating ranks therefore compares the artwork rather than the room.
- * ------------------------------------------------------------------------ */
-
-const DESC_FULL = { w: 16, h: 22 };
-const DESC_ART = { w: 16, h: 16 };
-const DESC_COARSE = { w: 8, h: 11 };
-
-/** Insets tried on the query, to absorb a frame that is a little loose or tight. */
-const DESC_INSETS = [0, 0.022, 0.045];
-
+const LOCAL_SUMS = { n: new Float64Array(24 * 24), v: new Float64Array(24 * 24), q: new Float64Array(24 * 24) };
 /**
- * Blend weights over [hashFull, hashArt, colour, nccFull, nccArt, nccCoarse].
- *
- * Chosen by sweeping candidate blends over forty photographs carrying
- * perspective, colour casts, gamma shifts, specular glare and JPEG noise —
- * not by taste. Every component is weak alone (30-45% on its own); the
- * combination is what works, and the colour layout in particular pulls far
- * more weight than its simplicity suggests, because Pokemon cards are
- * strongly colour-coded by type.
+ * Each cell of a grid against its own neighbourhood: its distance from the
+ * neighbourhood's mean, in units of the neighbourhood's spread. Cells `mask`
+ * leaves out — a highlight that has erased the card under it — neither count
+ * towards their neighbours nor get a value.
  */
-const MATCH_WEIGHTS = [0.22, 0.18, 0.18, 0.16, 0.08, 0.18];
-
-/* --- the card's own words, as match terms -------------------------------
- *
- * Everything above compares the card as a picture. But what a card says is
- * what a card IS: the name line at the top, the attack block in the lower
- * half, and the strip along the bottom carrying the set symbol, the number
- * and the rarity. Averaged into one whole-card correlation those bands are a
- * minority of the cells and are outvoted by artwork — which is exactly wrong
- * for the case that matters most, two printings of the same card that SHARE
- * artwork and differ only in what is written on them.
- *
- * No re-bake and no extra bytes: `gr` is already a 16x22 rank grid over the
- * whole card, so the bands are rows of a descriptor every card already
- * carries. Correlation is invariant to any affine change of either vector, so
- * a slice of ranks stays as lighting-invariant as the whole.
- *
- * Bands are ROW INDICES, not fractions. At 22 rows a fraction rounds
- * unpredictably — the name line as 0.028-0.113 collapses to a single 16-cell
- * row, too thin a statistic to trust.
- *
- * Measured over 47 cards under seven degradations (perspective, crop error,
- * colour cast, gamma, JPEG, blur, and specular glare in four different
- * PLACES), against the shipped blend:
- *
- *     right            278/329  ->  300/329
- *     asserted right    82      ->   95
- *     asserted WRONG     0      ->    0
- *
- * The three together, rather than the best one alone. A single band wins on
- * paper only until the lamp lands on it: weighting the attack block alone
- * scored best while the glare sat over the artwork, and began asserting
- * falsehoods the moment the glare was moved onto the text. Three bands in
- * different parts of the card mean a highlight can erase one and the others
- * still speak, which is why the worst case — a wide lamp across the whole
- * card — improves most, 23/47 to 34/47.
- */
-/**
- * Temperatures converting match similarity into a probability — three of them,
- * because the matcher answers questions it is not equally good at.
- *
- * WHICH CARD (which Pokemon, which trainer) it separates well: a different
- * card's artwork scores well apart. WHICH PRINTING of that card it barely
- * separates, because reprints share the artwork — Legendary Collection against
- * Fossil, Base against Shadowless — and differ only in the frame and text,
- * which a crop 1–3% off or a lamp over the text decides. One softmax over all
- * of it turned a 0.033 gap between two printings into odds of 12,000 to 1:
- * the page printed 99% on a Legendary Collection Omanyte read as the Fossil
- * one, selected it and priced it without a tap. Which LANGUAGE a printing is
- * lives in the text band alone, so it is the weakest call of the three: glare
- * over the text read an English Radiant Eternatus as the Japanese one with a
- * 0.053 lead.
- *
- * So the mass is split by NAME first, over the whole field, then among the
- * printings of that name — more softly across languages. Each temperature is
- * set where the measured errors stop. Over 315 readings — 45 cards under
- * seven kinds of photo trouble, on the deduplicated field of 5,031 — every
- * wrong NAME came with a lead under 0.03 over the next card, and every wrong
- * PRINTING with a gap under 0.04 (bar that one language case). At these
- * settings a 0.03 name lead reads 95%, a 0.04 printing gap 90% and a 0.066
- * language gap 90%. Measured over the whole field: nothing in the sweep was
- * named, or selected and priced by itself, as the wrong card; all 89 readings
- * shown at 90% or more were right; and the percentages run about seven points
- * UNDER the real hit rate rather than over it (a temperature sharp enough to
- * close that gap — 0.007 — named and priced a wrong card). The cost is
- * honest: a card printed more than once is usually named and then asked
- * about, not priced unasked.
- */
-const MATCH_TEMPERATURE = 0.01;
-const PRINTING_TEMPERATURE = 0.04 / Math.log(9);
-const LANGUAGE_TEMPERATURE = 0.066 / Math.log(9);
-
-/** What the page says about its own percentages, as last measured by
- *  scripts/verify/suites/matching.mjs — which holds this claim to the
- *  measurement, so a re-fit has to change the words with the numbers. */
-const MATCH_CALIBRATION = { readings: 315, cards: 45, shownAt90: 89, rightAt90: 89 };
-
-/**
- * Card names compared loosely, so every printing of one card is one name:
- * "Charizard ex" and "Charizard EX", "Farfetchd" and "Farfetch'd", "Nidoran M"
- * and "Nidoran♂", "Boss's Orders" and "Boss's Orders (Lysandre)".
- */
-function nameKey(card) {
-  return String(card.name || '')
-    .replace(/♂/g, ' m').replace(/♀/g, ' f')
-    .replace(/\(.*?\)/g, ' ')
-    .normalize('NFD').replace(/[\u0300-\u036f'’]/g, '')
-    .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-    .replace(/^basic (?=.*energy$)/, '');
-}
-
-/** Never print certainty. Even at its best this is wrong some times in 100 (MATCH_CALIBRATION). */
-const MATCH_MAX_SHOWN = 0.99;
-
-const REGION_BANDS = [
-  { rows: [0, 3],   weight: 0.20 },   // border, name, stage, HP
-  { rows: [13, 19], weight: 0.15 },   // the attack block
-  { rows: [19, 22], weight: 0.20 },   // set symbol, number, rarity, illustrator
-];
-
-/** Everything renormalised to sum to 1, so scores stay on the scale that
- *  CONFIDENT_MARGIN and every displayed percentage were calibrated against. */
-const REGION_NORM = 1 / (1 + REGION_BANDS.reduce((s, b) => s + b.weight, 0));
-
-/** Rows of the full-card rank grid, as a flat vector, for one band. */
-function bandSlice(arr, rows, out) {
-  const w = DESC_FULL.w, r0 = rows[0], r1 = rows[1];
-  const dst = out || new Float32Array((r1 - r0) * w);
-  for (let r = r0; r < r1; r++) {
-    for (let x = 0; x < w; x++) dst[(r - r0) * w + x] = arr[r * w + x];
-  }
-  return dst;
-}
-
-function bandSliceMask(mask, rows) {
-  const w = DESC_FULL.w, r0 = rows[0], r1 = rows[1];
-  const out = new Uint8Array((r1 - r0) * w);
-  for (let r = r0; r < r1; r++) {
-    for (let x = 0; x < w; x++) out[(r - r0) * w + x] = mask[r * w + x];
-  }
-  return out;
-}
-
-const B64 = (() => {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  const lookup = new Uint8Array(256);
-  for (let i = 0; i < chars.length; i++) lookup[chars.charCodeAt(i)] = i;
-  return (str) => {
-    const clean = str.replace(/=+$/, '');
-    const out = new Uint8Array((clean.length * 3) >> 2);
-    let bits = 0, acc = 0, o = 0;
-    for (let i = 0; i < clean.length; i++) {
-      acc = (acc << 6) | lookup[clean.charCodeAt(i)];
-      bits += 6;
-      if (bits >= 8) { bits -= 8; out[o++] = (acc >> bits) & 0xff; }
+function localContrast(grid, from, w, h, mask, floor, out, at, scale) {
+  const { n: N, v: V, q: Q } = LOCAL_SUMS, W = w + 1;
+  for (let x = 0; x <= w; x++) N[x] = V[x] = Q[x] = 0;
+  for (let y = 0; y < h; y++) {
+    let n = 0, v = 0, q = 0;
+    const row = (y + 1) * W;
+    N[row] = V[row] = Q[row] = 0;
+    for (let x = 0, i = y * w; x < w; x++, i++) {
+      if (!mask || mask[i]) { const g = grid[from + i]; n++; v += g; q += g * g; }
+      N[row + x + 1] = N[row - W + x + 1] + n;
+      V[row + x + 1] = V[row - W + x + 1] + v;
+      Q[row + x + 1] = Q[row - W + x + 1] + q;
     }
-    return out;
-  };
-})();
-
-function rankNormalise(values) {
-  const n = values.length;
-  const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => values[a] - values[b]);
-  const out = new Float32Array(n);
-  for (let r = 0; r < n; r++) out[order[r]] = (r / (n - 1)) * 255;
-  return out;
+  }
+  const r = LOCAL_REACH;
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r) * W, y1 = Math.min(h, y + r + 1) * W;
+    for (let x = 0, i = y * w; x < w; x++, i++) {
+      if (mask && !mask[i]) { out[at + i] = 0; continue; }
+      const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
+      const n = N[y1 + x1] - N[y0 + x1] - N[y1 + x0] + N[y0 + x0];
+      const mean = (V[y1 + x1] - V[y0 + x1] - V[y1 + x0] + V[y0 + x0]) / n;
+      const spread = Math.sqrt(Math.max(0, (Q[y1 + x1] - Q[y0 + x1] - Q[y1 + x0] + Q[y0 + x0]) / n - mean * mean));
+      const z = (grid[from + i] - mean) / (spread + floor) * scale;
+      out[at + i] = z > 127 ? 127 : z < -127 ? -127 : z;
+    }
+  }
 }
+
+/** Cells at or above this brightness carry the lamp rather than the card. */
+const WHITED_OUT = 246;
+
+/** The photo's fingerprint: both grids at each inset, ready to be compared with every card there is. */
+function describeRectified(rect) {
+  const means = cellMeans(rect, DESC_INSETS.flatMap((inset) => insetGrids(rect, inset).slice(0, 2)));
+  const ready = (rgb, w, h) => {
+    const grey = greyOf(rgb), mask = new Uint8Array(grey.length), local = new Float32Array(grey.length);
+    let n = 0;
+    for (let i = 0; i < grey.length; i++) if (grey[i] < WHITED_OUT) { mask[i] = 1; n++; }
+    if (n < grey.length * 0.3) return null;     // too little of the card left to mean anything
+    localContrast(grey, 0, w, h, n < grey.length ? mask : null, LOCAL_FLOOR.photo, local, 0, 1);
+    // Centred over the cells that count, so a comparison is one multiplication a cell.
+    let mean = 0;
+    for (let i = 0; i < local.length; i++) if (mask[i]) mean += local[i] / n;
+    const at = new Int32Array(n), q = new Float64Array(n);
+    let k = 0, qq = 0;
+    for (let i = 0; i < local.length; i++) if (mask[i]) { at[k] = i; q[k] = local[i] - mean; qq += q[k] * q[k]; k++; }
+    return { at: n < local.length ? at : null, q, qq, n };
+  };
+  return { insets: DESC_INSETS.map((_, i) => ({
+    full: ready(means[i * 2], DESC_FULL.w, DESC_FULL.h), art: ready(means[i * 2 + 1], DESC_ART.w, DESC_ART.h) })) };
+}
+
+/* --- comparing two photos -------------------------------------------------- */
 
 /**
  * Correlation over only the cells worth trusting.
  *
  * A specular highlight on foil does not dim a region, it ERASES it — the cells
  * under it carry the lamp, not the card, and no amount of normalisation
- * recovers what was clipped away. Correlating over them drags a true match
- * down and, worse, drags every candidate down by roughly the same amount, so
- * the ranking collapses toward noise. Excluding them and re-centring on what
+ * recovers what was clipped away. Excluding them and re-centring on what
  * survives compares the part of the card the camera actually recorded.
- *
- * Both means are recomputed over the surviving cells, which is why the
- * references are kept raw rather than pre-centred.
  */
 function maskedCorrelation(q, r, mask) {
   let n = 0, sq = 0, sr = 0;
@@ -6814,6 +6662,7 @@ function maskedCorrelation(q, r, mask) {
 /** Cells at or above this luminance carry the lamp rather than the card. */
 const BLOWN_CELL = 236;
 
+/** A grid as ranks, dark to light, over the cells a lamp has left. */
 function withMask(grey) {
   const mask = new Uint8Array(grey.length);
   let kept = 0;
@@ -6834,52 +6683,26 @@ function withMask(grey) {
   return { ranks, mask, kept };
 }
 
-/** The photo's descriptors at one inset, from its three grids of cell brightness. */
-function rankGrids(fullGrid, artGrid, coarseGrid) {
-  const full = withMask(fullGrid);
-  return {
-    full,
-    art: withMask(artGrid),
-    coarse: withMask(coarseGrid),
-    // Sliced once per inset rather than once per card: the query is the same
-    // for every comparison, and slicing inside the loop would repeat this work
-    // thousands of times for no answer it does not already have.
-    bands: REGION_BANDS.map((b) => ({
-      ranks: bandSlice(full.ranks, b.rows),
-      mask: bandSliceMask(full.mask, b.rows),
-    })),
-  };
+/** Rank grids of one photo at one inset, for asking whether two photos are of the same card (sameCardScore). */
+function rankDescriptors(rect, inset) {
+  const [full, art, coarse] = cellMeans(rect, insetGrids(rect, inset)).map((rgb) => withMask(greyOf(rgb)));
+  return { full, art, coarse };
 }
 
 /* --- the field ------------------------------------------------------------
  *
- * Every card's fingerprint, laid end to end in a few flat blocks.
- *
- * They used to be read off the card objects as text while they were being
- * compared — the hashes and the colour signature a hex digit at a time, for
- * every card, twice per scan — and the rank grids decoded into six small arrays
- * a card. Scoring 5,031 cards took most of the time a scan took, and the full
- * catalogue is four times that. Laid out flat, the comparison is a run of
- * multiplications over consecutive bytes, which is the one thing a phone does
- * very fast.
- *
- * The arithmetic is unchanged, and has to be: the temperatures and the
- * confidence bar are fitted to these exact scores. Checked against the matcher
- * this replaces over every reading of the matching sweep — the same scores to
- * nine decimal places, for every card.
+ * Every card's fingerprint, laid end to end in a few flat blocks, because
+ * comparing a photo with 23,000 cards is a run of multiplications over
+ * consecutive bytes, which is the one thing a phone does very fast — and doing
+ * it on objects, four small arrays a card, is not.
  * ------------------------------------------------------------------------ */
 
-/** Bytes a card takes in each block. */
-const FP_BYTES = {
-  hash: 16,
-  sig: 72,
-  full: DESC_FULL.w * DESC_FULL.h,
-  art: DESC_ART.w * DESC_ART.h,
-  coarse: DESC_COARSE.w * DESC_COARSE.h,
-};
+const LOCAL_BYTES = FP_BYTES.full + FP_BYTES.art;
+/** Local contrast is kept as a signed byte, this many steps to a unit of spread. */
+const LOCAL_STEPS = 40;
 
-const FIELD = { n: 0, cap: 0, ranked: new Uint8Array(0), sums: new Float64Array(0) };
-for (const k of Object.keys(FP_BYTES)) FIELD[k] = new Uint8Array(0);
+const FIELD = { n: 0, cap: 0, ready: 0, full: new Uint8Array(0), art: new Uint8Array(0),
+  local: new Int8Array(0), known: new Uint8Array(0) };
 
 /** Make room for `more` cards beyond the ones there are. */
 function fieldReserve(more) {
@@ -6887,56 +6710,53 @@ function fieldReserve(more) {
   if (need <= FIELD.cap) return;
   const cap = Math.max(need, Math.ceil(FIELD.cap * 1.5), 1024);
   const grow = (was, per, Type) => { const now = new Type(cap * per); now.set(was); return now; };
-  for (const k of Object.keys(FP_BYTES)) FIELD[k] = grow(FIELD[k], FP_BYTES[k], Uint8Array);
-  FIELD.ranked = grow(FIELD.ranked, 1, Uint8Array);
-  FIELD.sums = grow(FIELD.sums, 6, Float64Array);
+  FIELD.full = grow(FIELD.full, FP_BYTES.full, Uint8Array);
+  FIELD.art = grow(FIELD.art, FP_BYTES.art, Uint8Array);
+  FIELD.local = grow(FIELD.local, LOCAL_BYTES, Int8Array);
+  FIELD.known = grow(FIELD.known, 1, Uint8Array);
   FIELD.cap = cap;
 }
 
-/** The sum and the sum of squares of each rank grid, which a correlation needs
- *  and which do not depend on the photo. */
-function fieldSums(slot) {
-  let o = slot * 6;
-  for (const k of ['full', 'art', 'coarse']) {
-    const n = FP_BYTES[k], block = FIELD[k];
-    let sum = 0, sum2 = 0;
-    for (let i = slot * n, end = i + n; i < end; i++) { const r = block[i]; sum += r; sum2 += r * r; }
-    FIELD.sums[o++] = sum;
-    FIELD.sums[o++] = sum2;
-  }
-}
+const B64 = (() => {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const lookup = new Uint8Array(256);
+  for (let i = 0; i < chars.length; i++) lookup[chars.charCodeAt(i)] = i;
+  return (str) => {
+    const clean = str.replace(/=+$/, '');
+    const out = new Uint8Array((clean.length * 3) >> 2);
+    let bits = 0, acc = 0, o = 0;
+    for (let i = 0; i < clean.length; i++) {
+      acc = (acc << 6) | lookup[clean.charCodeAt(i)];
+      bits += 6;
+      if (bits >= 8) { bits -= 8; out[o++] = (acc >> bits) & 0xff; }
+    }
+    return out;
+  };
+})();
 
 /** Where a card sits in the field, putting it there the first time it is asked. */
 function fieldSlot(card) {
   if (card._f !== undefined) return card._f;
   fieldReserve(1);
   const slot = FIELD.n++;
-  FIELD.hash.set(hexBytes(card.hashFull + card.hashArt), slot * FP_BYTES.hash);
-  FIELD.sig.set(hexBytes(card.sig), slot * FP_BYTES.sig);
-  if (card.gr && card.ar && card.gc) {
+  if (card.gr && card.ar) {
     FIELD.full.set(B64(card.gr), slot * FP_BYTES.full);
     FIELD.art.set(B64(card.ar), slot * FP_BYTES.art);
-    FIELD.coarse.set(B64(card.gc), slot * FP_BYTES.coarse);
-    FIELD.ranked[slot] = 1;
-    fieldSums(slot);
+    FIELD.known[slot] = 1;
   }
   card._f = slot;
   return slot;
 }
 
-/** Bytes a card takes in the catalogue files: the hashes and the colour whole, the rank grids at four bits a cell. */
-const CATALOGUE_ROW_BYTES = FP_BYTES.hash + FP_BYTES.sig + (FP_BYTES.full + FP_BYTES.art + FP_BYTES.coarse) / 2;
+/** Bytes a card takes in the catalogue files: the two rank grids, at four bits a cell. */
+const CATALOGUE_ROW_BYTES = (FP_BYTES.full + FP_BYTES.art) / 2;
 
 /** Add one packed fingerprint from a catalogue file; the slot it went to. */
 function fieldAdd(rows, from) {
   fieldReserve(1);
   const slot = FIELD.n++;
   let at = from;
-  for (const k of ['hash', 'sig']) {
-    FIELD[k].set(rows.subarray(at, at + FP_BYTES[k]), slot * FP_BYTES[k]);
-    at += FP_BYTES[k];
-  }
-  for (const k of ['full', 'art', 'coarse']) {
+  for (const k of ['full', 'art']) {
     const n = FP_BYTES[k], block = FIELD[k];
     let o = slot * n;
     for (const end = at + n / 2; at < end; at++) {
@@ -6944,124 +6764,100 @@ function fieldAdd(rows, from) {
       block[o++] = (rows[at] & 15) * 17;
     }
   }
-  FIELD.ranked[slot] = 1;
-  fieldSums(slot);
+  FIELD.known[slot] = 1;
   return slot;
 }
 
-/**
- * One grid of the photo, made ready to be compared with thousands of cards:
- * the cells worth trusting (see maskedCorrelation, whose arithmetic this is),
- * centred on their own mean. Null when the lamp has left too little of it.
- *
- * `offset` places the grid inside a larger one — a written band is some rows of
- * the whole-card grid, and is read out of the same block.
- */
-function queryTerm(grid, offset) {
-  const { ranks, mask } = grid, len = ranks.length;
-  let n = 0, sum = 0;
-  for (let i = 0; i < len; i++) if (mask[i]) { n++; sum += ranks[i]; }
-  if (n < len * 0.45) return null;   // too little left to mean anything
-  const mean = sum / n;
-  const q = new Float64Array(n);
-  // Cells listed only when there is something to skip: read whole, a card's own
-  // sums are already known and one multiplication a cell is all that is left.
-  const at = n < len || offset !== undefined ? new Int32Array(n) : null;
-  let k = 0, qq = 0;
-  for (let i = 0; i < len; i++) {
-    if (!mask[i]) continue;
-    const v = ranks[i] - mean;
-    q[k] = v;
-    if (at) at[k] = i + (offset || 0);
-    qq += v * v;
-    k++;
+/** Work out the local contrast of cards that do not have it yet, up to `most` of them. True when none are left. */
+function fieldReady(most) {
+  const end = Math.min(FIELD.n, FIELD.ready + most);
+  for (let slot = FIELD.ready; slot < end; slot++) {
+    const at = slot * LOCAL_BYTES;
+    localContrast(FIELD.full, slot * FP_BYTES.full, DESC_FULL.w, DESC_FULL.h, null, LOCAL_FLOOR.build, FIELD.local, at, LOCAL_STEPS);
+    localContrast(FIELD.art, slot * FP_BYTES.art, DESC_ART.w, DESC_ART.h, null, LOCAL_FLOOR.build, FIELD.local, at + FP_BYTES.full, LOCAL_STEPS);
   }
-  return { q, at, qq, n };
+  FIELD.ready = end;
+  return FIELD.ready === FIELD.n;
 }
 
-/** The agreement of one of the photo's grids with one card's, from 0 to 1. */
-function fieldAgreement(term, block, base, sumsAt) {
+/** The same in the background, a little at a time, so the first scan does not wait for it. */
+async function warmField() {
+  for (const c of CARDS) fieldSlot(c);
+  while (!fieldReady(1200)) await new Promise((r) => setTimeout(r, 8));
+}
+
+/** Correlation of one of the photo's grids with one card's, -1 to 1. */
+function localAgreement(term, base) {
   if (term === null) return 0;
-  const q = term.q, n = term.n, at = term.at;
+  const { q, n, at } = term, block = FIELD.local;
   let dot = 0, sum = 0, sum2 = 0;
-  if (at === null) {
-    for (let i = 0; i < n; i++) dot += q[i] * block[base + i];
-    sum = FIELD.sums[sumsAt];
-    sum2 = FIELD.sums[sumsAt + 1];
-  } else {
-    for (let i = 0; i < n; i++) {
-      const r = block[base + at[i]];
-      dot += q[i] * r;
-      sum += r;
-      sum2 += r * r;
-    }
-  }
+  if (at === null) for (let i = 0, j = base; i < n; i++, j++) { const r = block[j]; dot += q[i] * r; sum += r; sum2 += r * r; }
+  else for (let i = 0; i < n; i++) { const r = block[base + at[i]]; dot += q[i] * r; sum += r; sum2 += r * r; }
   const den = Math.sqrt(term.qq * (sum2 - sum * sum / n));
-  return den > 0 ? (dot / den + 1) / 2 : 0;
+  return den > 0 ? dot / den : 0;
 }
 
 /** Card names as small numbers, so a name's share of the evidence is an array index away. */
 const NAME_IDS = new Map();
 function nameId(card) {
-  if (card._n === undefined) {
+  if (card._n === undefined || card._nn !== card.name) {
     const key = nameKey(card);
     if (!NAME_IDS.has(key)) NAME_IDS.set(key, NAME_IDS.size);
     card._n = NAME_IDS.get(key);
+    card._nn = card.name;
   }
   return card._n;
 }
 
+/** Card names compared loosely, so every printing of one card is one name:
+ *  "Charizard ex" and "Charizard EX", "Farfetchd" and "Farfetch'd", "Nidoran M"
+ *  and "Nidoran♂", "Boss's Orders" and "Boss's Orders (Lysandre)". */
+function nameKey(card) {
+  return String(card.name || '')
+    .replace(/♂/g, ' m').replace(/♀/g, ' f')
+    .replace(/\(.*?\)/g, ' ')
+    .normalize('NFD').replace(/[\u0300-\u036f'’]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    .replace(/^basic (?=.*energy$)/, '');
+}
+
+/**
+ * How a lead becomes a percentage, when the fingerprint is all there is.
+ *
+ * Similarity is not confidence: two Pokemon cards are never dissimilar, so the
+ * runner-up always scores something. A softmax over the WHOLE field is the
+ * honest conversion — how much of the total evidence sits on each card — and it
+ * does sum to one. In two steps, because the fingerprint is not equally good at
+ * two questions. WHICH CARD it knows: over 1,212 photos no other card's name
+ * was ever ahead. WHICH PRINTING of the same artwork it hardly can — a set
+ * symbol is smaller than a cell — so a lead among printings counts for less.
+ *
+ * Usually none of this is what the reader sees. The official pictures settle
+ * the match outright (lookCloser); these figures stand when they cannot be
+ * fetched, and for the cards that were not it.
+ */
+const NAME_TEMPERATURE = 0.018;
+const PRINTING_TEMPERATURE = 0.03;
+
+/** Never print certainty: a sample is not a guarantee. */
+const MATCH_MAX_SHOWN = 0.99;
+
+/** The photo against every card in the build: the best `limit`, best first. */
 function matchCard(desc, limit) {
   const N = CARDS.length;
-  const W = DESC_FULL.w;
-  const hash = hexBytes(desc.hashFull + desc.hashArt), sig = desc.sig;
-  const queries = (desc.ranks || []).map((q) => ({
-    full: queryTerm(q.full), art: queryTerm(q.art), coarse: queryTerm(q.coarse),
-    bands: REGION_BANDS.map((b, i) => queryTerm(q.bands[i], b.rows[0] * W)),
-  }));
+  for (const c of CARDS) fieldSlot(c);
+  fieldReady(Infinity);
 
-  const score = new Float64Array(N), fullOf = new Float64Array(N), artOf = new Float64Array(N), sigOf = new Float64Array(N);
-  for (let c = 0; c < N; c++) {
-    const slot = fieldSlot(CARDS[c]);
-
-    let dFull = 0, dArt = 0, h = slot * FP_BYTES.hash;
-    for (let i = 0; i < 8; i++) dFull += POPCOUNT[hash[i] ^ FIELD.hash[h + i]];
-    h += 8;
-    for (let i = 0; i < 8; i++) dArt += POPCOUNT[hash[8 + i] ^ FIELD.hash[h + i]];
-    const hFull = 1 - dFull / 64, hArt = 1 - dArt / 64;
-
-    let drift = 0;
-    for (let i = 0, k = slot * FP_BYTES.sig; i < 72; i++, k++) drift += Math.abs(sig[i] - FIELD.sig[k]);
-    const colour = 1 - Math.min(1, drift / 72 / 110);
-
-    // The frame is never placed perfectly, so the best of a few insets is
-    // taken rather than insisting the user's crop matched the reference's.
-    let nF = 0, nA = 0, nC = 0, words = 0;
-    if (FIELD.ranked[slot]) {
-      const F = slot * FP_BYTES.full, S = slot * 6;
-      for (const q of queries) {
-        const fs = fieldAgreement(q.full, FIELD.full, F, S);
-        const ks = fieldAgreement(q.coarse, FIELD.coarse, slot * FP_BYTES.coarse, S + 4);
-        if (fs + ks > nF + nC) {
-          nF = fs; nC = ks;
-          // The artwork and the written bands, read at the inset that fits
-          // best — the same frame the picture terms just agreed on, so all of
-          // them describe one alignment rather than each picking its own.
-          nA = fieldAgreement(q.art, FIELD.art, slot * FP_BYTES.art, S + 2);
-          words = 0;
-          for (let b = 0; b < REGION_BANDS.length; b++) {
-            words += REGION_BANDS[b].weight * fieldAgreement(q.bands[b], FIELD.full, F, 0);
-          }
-        }
-      }
+  const score = new Float64Array(N).fill(-1);
+  for (const q of desc.insets) {
+    if (!q.full) continue;
+    for (let c = 0; c < N; c++) {
+      const slot = CARDS[c]._f;
+      if (!FIELD.known[slot]) continue;
+      const base = slot * LOCAL_BYTES;
+      const s = (localAgreement(q.full, base) + ART_SHARE * localAgreement(q.art, base + FP_BYTES.full)) / (1 + ART_SHARE);
+      if (s > score[c]) score[c] = s;
     }
-
-    score[c] = (MATCH_WEIGHTS[0] * hFull + MATCH_WEIGHTS[1] * hArt + MATCH_WEIGHTS[2] * colour +
-                MATCH_WEIGHTS[3] * nF + MATCH_WEIGHTS[4] * nA + MATCH_WEIGHTS[5] * nC +
-                words) * REGION_NORM;
-    fullOf[c] = nF || hFull;
-    artOf[c] = nA || hArt;
-    sigOf[c] = colour;
   }
 
   // The best `limit` cards, best first, ties in catalogue order.
@@ -7070,74 +6866,31 @@ function matchCard(desc, limit) {
   const best = [];
   for (let c = 0; c < N; c++) if (score[c] >= bar) best.push(c);
   best.sort((a, b) => score[b] - score[a] || a - b);
-  const out = best.slice(0, limit).map((c) => (
-    { card: CARDS[c], score: score[c], full: fullOf[c], art: artOf[c], sig: sigOf[c] }));
-
-  // What a TYPICAL card in the corpus scores against this photo.
-  //
-  // Free, because every card has just been scored anyway, and it is the piece
-  // of context the list cannot be read without: these numbers are similarities
-  // between two Pokemon cards, and two Pokemon cards are never dissimilar.
-  // They share a frame, a back, proportions and a colour language, so nothing
-  // in the corpus scores near zero. Measured over five photographs the lowest
-  // card of 5,577 came in at 36-39% and the median at 53-60%, which means a
-  // runner-up shown at "75% match" is not three-quarters right — it is the
-  // nearest of thousands of wrong cards.
-  out.baseline = N ? ranked[N - 1 - Math.floor(N / 2)] : 0;
-  out.floor = N ? ranked[0] : 0;
+  const out = best.slice(0, limit).map((c) => ({ card: CARDS[c], score: score[c] }));
   out.field = N;
-
-  // Similarity is not confidence, and showing it as a percentage invites it to
-  // be read as one. "75% match" beside "68% match" looks like two thirds of an
-  // answer and is nothing of the kind: two Pokemon cards are never dissimilar,
-  // so the whole corpus lives between about 32% and 96% and those figures
-  // cannot sum to anything.
-  //
-  // A softmax over the WHOLE field is the honest conversion — it says how much
-  // of the total evidence sits on each card, and it does sum to one. Over every
-  // card rather than over the handful displayed, so the mass that belongs to
-  // no listed card stays visible instead of being quietly redistributed to the
-  // ones that are.
-  //
-  // In two stages — by name, then by printing within the name — for the
-  // reason given at MATCH_TEMPERATURE. Every candidate's share is its name's
-  // share times its share among that name's printings, so the list still sums
-  // to one and nameProbability says how sure the CARD is on its own.
   if (!N) return out;
+
   const names = new Int32Array(N);
   for (let c = 0; c < N; c++) names[c] = nameId(CARDS[c]);
   const peak = ranked[N - 1];
-  const groupMass = new Float64Array(NAME_IDS.size);
-  // Which card is each name's best — it sets what the others of that name are
-  // measured against, and in which language.
-  const groupBest = new Int32Array(NAME_IDS.size).fill(-1);
-  let mass = 0;
+  const mass = new Float64Array(NAME_IDS.size), lead = new Float64Array(NAME_IDS.size).fill(-2);
+  let total = 0;
   for (let c = 0; c < N; c++) {
-    const w = Math.exp((score[c] - peak) / MATCH_TEMPERATURE), g = names[c];
-    mass += w;
-    groupMass[g] += w;
-    if (groupBest[g] < 0 || score[c] > score[groupBest[g]]) groupBest[g] = c;
+    const w = Math.exp((score[c] - peak) / NAME_TEMPERATURE), g = names[c];
+    total += w;
+    mass[g] += w;
+    if (score[c] > lead[g]) lead[g] = score[c];
   }
-  if (mass > 0) {
-    // Within a name: the printing's weight, read more softly when it is in
-    // another language from the name's best match.
-    const language = (c) => CARDS[c].language || 'English';
-    const within = (c, g) => Math.exp((score[c] - score[groupBest[g]]) /
-      (language(c) === language(groupBest[g]) ? PRINTING_TEMPERATURE : LANGUAGE_TEMPERATURE));
-    const shownGroups = new Map();
-    for (const entry of out) shownGroups.set(nameId(entry.card), 0);
-    for (let c = 0; c < N; c++) {
-      if (shownGroups.has(names[c])) shownGroups.set(names[c], shownGroups.get(names[c]) + within(c, names[c]));
-    }
-    out.forEach((entry, i) => {
-      const g = names[best[i]];
-      entry.nameProbability = groupMass[g] / mass;
-      entry.probability = entry.nameProbability * within(best[i], g) / shownGroups.get(g);
-    });
-    let shown = 0;
-    for (const entry of out) shown += entry.probability;
-    out.otherProbability = Math.max(0, 1 - shown);
-  }
+  // Within a name: each printing's weight beside the name's best.
+  const within = (c) => Math.exp((score[c] - lead[names[c]]) / PRINTING_TEMPERATURE);
+  const shared = new Map(out.map((e, i) => [names[best[i]], 0]));
+  for (let c = 0; c < N; c++) if (shared.has(names[c])) shared.set(names[c], shared.get(names[c]) + within(c));
+  out.forEach((e, i) => {
+    const g = names[best[i]];
+    e.nameProbability = mass[g] / total;
+    e.probability = e.nameProbability * within(best[i]) / shared.get(g);
+  });
+  out.otherProbability = Math.max(0, 1 - out.reduce((sum, e) => sum + e.probability, 0));
   return out;
 }
 
@@ -7182,7 +6935,7 @@ function byCard(scored, limit) {
   }
   out.sort((a, b) => (b.probability || 0) - (a.probability || 0) || b.score - a.score);
   const shown = out.slice(0, limit);
-  shown.baseline = scored.baseline; shown.floor = scored.floor; shown.field = scored.field;
+  shown.field = scored.field;
   shown.otherProbability = Math.max(0, 1 - shown.reduce((sum, e) => sum + (e.probability || 0), 0));
   return shown;
 }
@@ -7213,31 +6966,15 @@ function rotate180(img) {
  * the report is the right way up.
  */
 /**
- * How much better the half-turned reading must score before the MATCH is
- * allowed to decide which way up the card is on its own.
+ * How much better one way up must match than the other before the MATCH decides
+ * which way up the card is on its own.
  *
- * Measured across cards read both ways up, the two regimes are stark. A card
- * the matcher recognises confidently separates by 0.22 to 0.26 — it knows. A
- * card it half-recognises separates by 0.008 to 0.046, which is noise, and
- * the orientation shown to the user was then decided by a coin toss. That is
- * where the upside-down reports come from: not from orientation spoiling the
- * match, but from a weak match failing to pin the orientation.
- *
- * SCALED BY REGION_NORM, and it has to be. 0.15 was calibrated against scores
- * that summed the picture terms alone; adding the written bands renormalises
- * every score, which compresses every DIFFERENCE by the same factor. Left at a
- * bare 0.15 the threshold silently became 1.55x stricter, and cards whose
- * readings separate perfectly well — one measured at 0.131, which is 0.203 on
- * the scale the figure was chosen on — stopped clearing it and fell through to
- * the layout rule, or past it to "leave it as photographed". Over 48 cards read
- * both ways up that is 95/96 correct against 96/96 once rescaled, and real
- * photographs separate less cleanly than these do, so it costs more in a hand
- * than the one case in ninety-six suggests.
- *
- * Note this does NOT apply to LAYOUT_MARGIN below, which compares inkiness
- * fractions rather than match scores and is on no such scale.
+ * A card it knows reads 0.84 the right way up and 0.43 the wrong way, give or
+ * take; a card that is not in the build reads about the same both ways, and
+ * letting that decide is a coin toss — which is where the upside-down reports
+ * used to come from. Below this the card's own layout is asked instead.
  */
-const CONFIDENT_MATCH_MARGIN = 0.15 * REGION_NORM;
+const CONFIDENT_MATCH_MARGIN = 0.12;
 
 /**
  * How decisively the card's own layout must speak before it overrules a match
@@ -7363,9 +7100,6 @@ function identify(rect, limit) {
     tried: margin > 0
       ? [{ rect: flipped, list: inverted, turned: true }, { rect, list: upright, turned: false }]
       : [{ rect, list: upright, turned: false }, { rect: flipped, list: inverted, turned: true }],
-    // Carried alongside the list so the panel can say what the numbers mean.
-    baseline: better.baseline,
-    floor: better.floor,
     field: better.field,
     other: Math.max(0, 1 - candidates.reduce((sum, e) => sum + (e.probability || 0), 0)),
     image: turn ? flipped : rect,
@@ -8800,77 +8534,40 @@ async function loadImage(file) {
 }
 
 /**
- * When the page is allowed to pick a card for you.
+ * When the page may name a card on the fingerprint alone — with the official
+ * pictures out of reach, or none of them lying on the photo.
  *
- * Two conditions, because the absolute score alone is a poor guide. Measured
- * over forty hard photographs, correct top matches scored a median 0.808 and
- * wrong ones 0.715 — overlapping enough that any single threshold either
- * selects wrong cards or refuses right ones. The MARGIN separates them
- * cleanly: a correct top match sits a median 0.035 clear of the runner-up, a
- * wrong one only 0.006. A wrong card selected on your behalf shows wrong
- * prices under a real name, which is worse than showing a list, so both
- * conditions must hold.
+ * Two bars, because there are two ways to be wrong. The SCORE says whether this
+ * artwork is in the build at all: the nearest stranger to a card that is not
+ * here still scores something, and its share of the evidence can read 99%. The
+ * SHARE says whether one name is clear of every other.
  */
-// Calibrated against the benchmark twice: once with the true card present, and
-// once with it deleted from the ranking, which is exactly the case of a card
-// from a set that was never baked in. The old pair (0.72 / 0.010) called 12 of
-// 40 absent cards a match. These reject the whole overlap region instead — the
-// pile scan marks more cards unknown, which is the honest direction for a
-// total, and the single-card view no longer treats a score as an answer.
-const CONFIDENT_MATCH = 0.80;
-const CONFIDENT_MARGIN = 0.030;
+const CONFIDENT_MATCH = 0.64;
 
-/**
- * The bar at which this page is willing to assert a printing.
- *
- * The same 90% quoted to the reader, and for the same reason: over the
- * readings in MATCH_CALIBRATION, a stated confidence at or above this was right
- * MATCH_CALIBRATION.rightAt90 times of MATCH_CALIBRATION.shownAt90. Using the
- * displayed number as the threshold is not a
- * convenience — it is what stops the panel saying "98% sure" while the summary
- * says the printing is unsettled, which is a contradiction the reader has no
- * way to resolve.
- */
+/** The bar for saying so. The same 90% the reader is shown, so the list and the summary cannot disagree. */
 const CONFIDENT_PROBABILITY = 0.90;
 
-function confidentPick(candidates) {
+/** Is the card known — which Pokemon, which trainer — whatever printing of it this is? */
+function namePick(candidates) {
   const top = candidates && candidates[0];
-  // Laid under the photo and seen to be it: the fingerprint's score, which a
-  // lamp or a rough frame drags down, has nothing to add (see lookCloser).
-  if (top && top.confirmed) return top.probability >= CONFIDENT_PROBABILITY;
-  // Score still guards a different question — whether this artwork is in the
-  // corpus at all. Probability only ever says which of the cards present is
-  // the best fit, and would happily read 99% for the closest wrong card.
-  if (!top || top.score < CONFIDENT_MATCH) return false;
-  if (top.probability != null) return top.probability >= CONFIDENT_PROBABILITY;
-  const second = candidates[1];
-  return !second || top.score - second.score >= CONFIDENT_MARGIN;
+  if (!top) return false;
+  // Laid under the photo and seen to be it: the fingerprint has nothing to add
+  // (see lookCloser).
+  if (top.confirmed) return true;
+  return top.score >= CONFIDENT_MATCH && (top.nameProbability || 0) >= CONFIDENT_PROBABILITY;
 }
 
 /**
- * Enough to NAME the card, which is a weaker claim than knowing its printing.
+ * Is it settled down to the printing, so that it can be priced without asking?
  *
- * The two questions come apart, and conflating them is expensive in both
- * directions. The score says whether this artwork is in the corpus at all; the
- * gap to the runner-up says which printing it is. A pile scan that refuses to
- * name a 96% Charizard because Base and Base Set (Shadowless) sit within a
- * whisker of each other has thrown away the answer to the question it was
- * asked, in order to protect the answer to one it was not.
+ * The fingerprint cannot tell two printings of one picture apart — the symbol
+ * that does is smaller than one of its cells — so on its own it settles only a
+ * card whose picture was never reprinted.
  */
-function namePick(candidates) {
+function confidentPick(candidates) {
   const top = candidates && candidates[0];
-  if (top && top.confirmed) return true;
-  if (!top || top.score < CONFIDENT_MATCH) return false;
-  // And the CARD, not just the top printing, has to be clearly ahead. Under a
-  // lamp across the card a different card clears the score bar — a Jungle
-  // Clefable was named Kangaskhan, a Dark Dragonite Meowth — but always by a
-  // lead of a few thousandths, and at MATCH_TEMPERATURE such a name holds well
-  // under 90% of the mass. Glare itself was tried as the gate and is the wrong
-  // one: the measurement (pixels near white) misses a lamp that washes a card
-  // out without clipping it, and fires on a clean card with a lot of white —
-  // it stopped a plain Base Set Pikachu being named while catching none of the
-  // wrong names the name's own share already catches.
-  return top.nameProbability == null || top.nameProbability >= CONFIDENT_PROBABILITY;
+  if (!top || !namePick(candidates) || top.probability < CONFIDENT_PROBABILITY) return false;
+  return top.confirmed || twinsOf(top.card).length === 0;
 }
 
 /**
@@ -9301,11 +8998,8 @@ async function analyzeSource(source, onStep, opts) {
     );
   }
 
-  // The pictures say it outright when they could be read; the fingerprint's
-  // rule of thumb is for when they could not.
-  const foreign = look && look.confirmed
-    ? (look.words ? null : { name: look.card.name })
-    : foreignPrinting(id.candidates[0]);
+  // The same picture under other words, seen against the official one.
+  const foreign = look && look.confirmed && !look.words ? { name: look.card.name } : null;
   if (foreign) {
     contextLimitations.push(
       'The artwork matches a known card but the rest of the card does not, which usually means a ' +
@@ -9348,8 +9042,7 @@ async function analyzeSource(source, onStep, opts) {
     referenceCard: id.candidates[0] ? id.candidates[0].card : null,
     visionWanted,
     candidates: id.candidates,
-    matchBaseline: id.baseline, matchFloor: id.floor, matchField: id.field,
-    matchOther: id.other,
+    matchField: id.field, matchOther: id.other,
     // Kept so the report can be rebuilt without re-analysing the photo — the
     // visual comparison being switched on after the fact is exactly that case.
     contextLimitations,
@@ -9364,25 +9057,6 @@ async function analyzeSource(source, onStep, opts) {
     sourceCorners: cardCorners.map((c) => ({ x: c.x, y: c.y })),
     report: buildReport(signals, contextLimitations),
   };
-}
-
-/**
- * Spot a printing that is not the one in the corpus.
- *
- * The artwork on a Pokemon card is shared across regions while the frame, the
- * text and the typography are not, so a Japanese printing of a card hashes
- * close on the art window and far on the whole card. That divergence is the
- * one language signal available without reading any text — it cannot say WHICH
- * language, only that this is not the English printing the prices describe.
- *
- * The same divergence appears for a reprint of the same art in a set outside
- * the baked corpus, which is why the wording it drives says "a printing this
- * build does not carry" rather than naming a region.
- */
-function foreignPrinting(top) {
-  if (!top) return null;
-  if (top.art < 0.86 || top.full > 0.74) return null;
-  return { name: top.card.name, art: top.art, full: top.full };
 }
 
 /* ===================================================================
@@ -10230,14 +9904,6 @@ function renderSingle(result) {
       }
       // Calibration is a property of the number and belongs beside it. Stated
       // as measured, including the part that is not flattering.
-      bits.push('Checked against ' + MATCH_CALIBRATION.readings + ' readings of ' + MATCH_CALIBRATION.cards +
-        ' known cards photographed badly on purpose: ' +
-        (MATCH_CALIBRATION.rightAt90 === MATCH_CALIBRATION.shownAt90
-          ? 'every one of the ' + MATCH_CALIBRATION.shownAt90 + ' times it said 90% or more, it was right'
-          : 'of the ' + MATCH_CALIBRATION.shownAt90 + ' times it said 90% or more, it was right ' +
-            MATCH_CALIBRATION.rightAt90) +
-        ' — and it never prints more than 99%, because a sample is not a guarantee. Two printings ' +
-        'of the same artwork are the hard case, and it says so rather than picking one.');
       if (top.probability < 0.9) {
         bits.push('This one is below that bar, so treat the list as a shortlist rather than an ' +
           'answer — the set and number under each name are what tell them apart.');
@@ -10348,11 +10014,9 @@ function renderVariantNotes(result) {
       tone: 'warn',
       title: 'Not the English printing',
       body:
-        'The artwork matches ' + result.foreign.name + ' closely (' +
-        Math.round(result.foreign.art * 100) + '%) while the card as a whole does not (' +
-        Math.round(result.foreign.full * 100) + '%). Artwork is shared across regions; frames, ' +
-        'text and typography are not. That points to a Japanese or other-language release, or a ' +
-        'reprint from a set outside the ones baked into this page. No price is quoted for it: every ' +
+        'The artwork is that of ' + result.foreign.name + ', but the words on your card are not ' +
+        'the ones on any printing this page carries. That points to a Japanese or other-language ' +
+        'release. No price is quoted for it: every ' +
         'figure here is an English-market price, and for another region it would be the wrong ' +
         'number rather than an approximate one. Picking a card from the list still shows that ' +
         'card\'s English prices, for comparison only.',

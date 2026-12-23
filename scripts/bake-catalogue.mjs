@@ -21,7 +21,7 @@
  *   index.json   versions, counts and the list of parts
  *   cards.json   names, numbers, sets, rarities, product ids — column by column,
  *                because 16,000 objects with the same eleven keys are mostly keys
- *   part-N.bin   the fingerprints, 436 bytes a card (see PACKED below)
+ *   part-N.bin   the fingerprints, 304 bytes a card (see ROW below)
  *   alias.json   which TCGdex card each card ALREADY in the build is, so its
  *                live price can be looked up — and its name as printed, where
  *                the one in the build has lost an accent or an apostrophe
@@ -30,10 +30,10 @@
  * split every match between them, which is what happened with 151, Prismatic
  * Evolutions and Crown Zenith once.
  *
- * PACKED. The five parts of a fingerprint one after another: 16 bytes of hash,
- * 72 of colour, then the three rank grids at four bits a cell. Sixteen levels
- * instead of 256 lose nothing that can be measured (scripts/verify/suites/
- * catalogue.mjs holds it to that) and halve what a phone has to download.
+ * ROW. The two rank grids the page compares — the whole card at 16 by 22, the
+ * art window at 16 by 16 — at four bits a cell. Sixteen levels instead of 256
+ * lose nothing that can be measured (scripts/verify/suites/catalogue.mjs holds
+ * it to that) and halve what a phone has to download.
  */
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -50,7 +50,7 @@ const RATE = Number(arg('rate', '12'));       // image requests a second, at mos
 /** Use the images already on disk and ask no server for anything. */
 const OFFLINE = process.argv.includes('--offline');
 const OUT = join(ROOT, 'docs/catalogue');
-const PART_CARDS = 4500;
+const PART_CARDS = 4600;
 
 /** Digital-only sets (Pokemon TCG Pocket). Nothing to hold, nothing to scan. */
 const DIGITAL_SERIE = 'tcgp';
@@ -230,7 +230,10 @@ const nibbles = (bytes, out, at) => {
   for (let i = 0; i < bytes.length; i += 2) out[at + (i >> 1)] = (Math.round(bytes[i] / 17) << 4) | Math.round(bytes[i + 1] / 17);
   return at + (bytes.length >> 1);
 };
+/** What the cache keeps of each image: every part any version of the matcher has used. */
 const PACKED = BYTES.hash + BYTES.sig + (BYTES.full + BYTES.art + BYTES.coarse) / 2;
+/** What is shipped: the two rank grids out of the middle of it. */
+const ROW_AT = BYTES.hash + BYTES.sig, ROW = (BYTES.full + BYTES.art) / 2;
 
 const { sets, cards } = readDatabase();
 log('database:', cards.length, 'English cards in', sets.length, 'sets');
@@ -278,8 +281,8 @@ for (const f of readdirSync(OUT)) if (/^(index|cards|alias|part-\d+)\.(json|bin)
 
 const parts = [];
 for (let i = 0; i < ready.length; i += PART_CARDS) {
-  const slice = ready.slice(i, i + PART_CARDS), buf = Buffer.alloc(slice.length * PACKED);
-  slice.forEach((c, k) => buf.set(cached.get(c.id), k * PACKED));
+  const slice = ready.slice(i, i + PART_CARDS), buf = Buffer.alloc(slice.length * ROW);
+  slice.forEach((c, k) => buf.set(cached.get(c.id).subarray(ROW_AT, ROW_AT + ROW), k * ROW));
   const file = 'part-' + parts.length + '.bin';
   writeFileSync(join(OUT, file), buf);
   parts.push({ file, first: i, cards: slice.length });
@@ -309,7 +312,7 @@ try { commit = execFileSync('git', ['-C', DB, 'log', '-1', '--format=%h %cs']).t
 const stamp = new Date().toISOString().slice(0, 10);
 writeFileSync(join(OUT, 'index.json'), JSON.stringify({
   version: stamp, source: 'TCGdex cards-database ' + commit, cards: ready.length, sets: usedSets.length,
-  bytesPerCard: PACKED, parts, meta: 'cards.json', alias: 'alias.json',
+  bytesPerCard: ROW, parts, meta: 'cards.json', alias: 'alias.json',
 }, null, 1) + '\n');
 
 const size = (f) => statSync(join(OUT, f)).size;
