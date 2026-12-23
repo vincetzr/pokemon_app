@@ -2786,6 +2786,9 @@ function geometrySignal(input) {
           ? 'The outline was offered for you to check because it was not found confidently, and ' +
             'it was analysed as offered. That is not a measurement of the card\'s edge, so its ' +
             'proportions are not scored. Identification and pricing are unaffected.'
+          : input.method === 'picture'
+            ? 'The outline found in the photo was not quite the card\'s, and was put right by laying the official picture over it. ' +
+              'That says where the card is, not what shape it is, so its proportions are not scored.'
           : input.method === 'frame'
             ? 'The card was framed by the edges of the image itself, so the proportions are the ' +
               'image\'s rather than a measurement of the card.'
@@ -8903,6 +8906,113 @@ async function analyzePhoto(file, onStep, opts) {
   return better ? analyzeSource(source, onStep, { ...options, corners: better.corners, measured: better.measured, framedBy: better.framedBy }) : first;
 }
 
+/** How wide a copy of the photo the wider search looks at. Its corners are good to a third of a percent, and a match puts them right (snapFrame). */
+const GLANCE = 320;
+
+/**
+ * Every outline in a photo that could be a card's, the most solid first.
+ *
+ * detectCard is told where to look, and models the surface the card lies on
+ * from the strip round that place. Told the wrong place it samples the card
+ * itself, and finds a panel of it or nothing: two modern cards lying off to one
+ * side, filling most of the frame, came back as the middle of the photo. Asked
+ * at nine places, two sizes each, one of them is right, and the right outline is
+ * the one with nothing missing from it — 0.88 of its box and more was card, on
+ * seven such photos, against 0.38 to 0.87 of the wrong ones.
+ */
+function outlines(source) {
+  const k = Math.min(1, GLANCE / source.width), w = Math.round(source.width * k), h = Math.round(source.height * k);
+  const rgb = boxResize(source, w, h), image = new ImageData(w, h), found = [];
+  for (let i = 0; i < w * h; i++) { for (let c = 0; c < 3; c++) image.data[i * 4 + c] = rgb[i * 3 + c]; image.data[i * 4 + 3] = 255; }
+  const near = Math.hypot(source.width, source.height) * 0.02;
+  const look = (region) => {
+    let det = null;
+    try { det = detectCard(image, region); } catch { return; }
+    if (!cardOutline(det)) return;
+    const corners = det.corners.map((c) => ({ x: c.x / k, y: c.y / k })), solid = det.solidity || 0;
+    const had = found.find((f) => cornersApart(f.corners, corners) < near);
+    if (!had) found.push({ corners, solid });
+    else if (solid > had.solid) Object.assign(had, { corners, solid });
+  };
+  look();
+  const g = computeGuide(w, h);
+  for (const size of [1, 0.72]) {
+    for (const dy of [0, -0.13, 0.13]) {
+      for (const dx of [0, -0.17, 0.17]) {
+        const e = { x: g.x + g.w * (1 - size) / 2 + dx * w, y: g.y + g.h * (1 - size) / 2 + dy * h, w: g.w * size, h: g.h * size };
+        look({ expect: e, roi: expandRect(e, CAPTURE_ROI_MARGIN, w, h) });
+      }
+    }
+  }
+  return found.sort((a, b) => b.solid - a.solid);
+}
+
+/** How far apart two frames are, corner by corner, in pixels. */
+function cornersApart(a, b) {
+  return a.reduce((sum, c, i) => sum + Math.hypot(c.x - b[i].x, c.y - b[i].y), 0) / a.length;
+}
+
+/**
+ * A frame for a photo whose outline was not found surely enough to go ahead on:
+ * the first with a known card on it, held against that card's official picture.
+ * Null when there is none, and then the reader is asked.
+ *
+ * It used to ask at once. Of 56 photos of cards lying small, to one side or at
+ * a slant it asked on 17, and on 15 of those the outline it asked about was
+ * right.
+ */
+async function frameByCard(source, detection) {
+  const tried = [];
+  if (detection) tried.push(detection.corners);
+  for (const o of outlines(source)) if (!tried.some((c) => cornersApart(c, o.corners) < Math.hypot(source.width, source.height) * 0.02)) tried.push(o.corners);
+  for (const corners of tried.slice(0, 5)) {
+    await yieldToPaint();
+    const id = identify(rectifyCard(source, corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), 5);
+    if (!namePick(id.candidates)) continue;
+    const look = await lookCloser(id, 5);
+    // With no picture to be had, a match that needs none.
+    if (look && look.confirmed ? true : (!look || !look.fetched) && id.candidates[0].score >= CONFIDENT_MATCH) return corners;
+  }
+  // Nobody's front. The best of them may still be a back.
+  if (tried.length && (await compareBack(rectifyCard(source, tried[0], RECTIFIED_WIDTH, RECTIFIED_HEIGHT))).state !== 'unread') return tried[0];
+  return null;
+}
+
+/** A frame this far out, as a share of the card's width, is worth cutting out again; past the second, it is not this that is wrong. */
+const SNAP = { worth: 0.012, most: 0.25 };
+
+/**
+ * The frame the card was cut out with, put right by the official picture that
+ * was laid over it: where the picture's own corners fall in the photo. Null when
+ * the frame was right already.
+ *
+ * An outline found in a photo can be out by a few percent, by a shadow or a
+ * dark edge on a dark table. Nothing says so but the card, and what suffers is
+ * whatever is read near the edges: one genuine card was said to be printed
+ * differently because a tenth of it had been cut off.
+ */
+function snapFrame(corners, look, turned) {
+  const { picture, map } = look.layer, px = picturePixels(picture), unit = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const H = solveHomography(unit.map(([x, y]) => ({ x, y })), corners);
+  let out = unit.map(([u, v]) => {
+    // The point of the photo's grid that lies on this corner of the picture.
+    let x = u * LAY_W, y = v * LAY_H;
+    for (let round = 0; round < 8; round++) {
+      const q = mapAt(map, x, y);
+      x += (u * px.w - q[0]) * LAY_W / px.w;
+      y += (v * px.h - q[1]) * LAY_H / px.h;
+    }
+    const a = turned ? 1 - x / LAY_W : x / LAY_W, b = turned ? 1 - y / LAY_H : y / LAY_H, d = H[6] * a + H[7] * b + H[8];
+    return { x: (H[0] * a + H[1] * b + H[2]) / d, y: (H[3] * a + H[4] * b + H[5]) / d };
+  });
+  if (turned) out = [out[2], out[3], out[0], out[1]];
+  const side = (q, i, j) => Math.hypot(q[i].x - q[j].x, q[i].y - q[j].y);
+  const width = (side(corners, 0, 1) + side(corners, 3, 2)) / 2, off = cornersApart(corners, out) / width;
+  const shape = (side(out, 0, 1) + side(out, 3, 2)) / (side(out, 0, 3) + side(out, 1, 2));
+  if (!(off >= SNAP.worth && off <= SNAP.most) || Math.abs(shape - CARD_ASPECT) / CARD_ASPECT > 0.12) return null;
+  return out;
+}
+
 /**
  * When an AUTOMATIC frame gives a match nobody could stand behind, try the
  * other frames there are and keep one the matcher is sure of.
@@ -8910,9 +9020,9 @@ async function analyzePhoto(file, onStep, opts) {
  * Measured on frame-filling photos, tight crops and screenshots, the automatic
  * frame lands on the artwork window or an inner panel and the match scores
  * 0.66 to 0.70, while the right frame scores 0.80 to 0.97 — so the match score
- * is the arbiter. The candidates are the whole-photo detection, and the whole
- * image itself when the photograph is card-shaped (a crop or a screenshot of a
- * card). Nothing changes unless one of them clears CONFIDENT_MATCH; a card
+ * is the arbiter. The candidates are the whole-photo detection, the outlines
+ * the wider search finds, and the whole image itself when the photograph is
+ * card-shaped (a crop or a screenshot of a card). Nothing changes unless one of them clears CONFIDENT_MATCH; a card
  * that is simply not in the build clears it with none of them.
  */
 function rescueFrame(source, result) {
@@ -8925,16 +9035,18 @@ function rescueFrame(source, result) {
     const blind = detectCard(source);
     if (blind && blind.method === 'contour') quads.push({ corners: blind.corners, measured: blind });
   } catch { /* nothing to offer */ }
+  for (const o of outlines(source).slice(0, 3)) quads.push({ corners: o.corners, measured: null, framedBy: 'search' });
   if (H > W && Math.abs(W / H - CARD_ASPECT) / CARD_ASPECT <= ASPECT_TOLERANCE.nominal) {
     quads.push({ corners: [{ x: 0, y: 0 }, { x: W - 1, y: 0 }, { x: W - 1, y: H - 1 }, { x: 0, y: H - 1 }],
       measured: null, framedBy: 'image' });
   }
   const was = result.sourceCorners || [];
-  const diag = Math.hypot(W, H);
+  const diag = Math.hypot(W, H), tried = [];
   let best = null;
   for (const q of quads) {
     const moved = was.length === 4 ? q.corners.reduce((m, c, i) => m + Math.hypot(c.x - was[i].x, c.y - was[i].y), 0) / 4 : diag;
-    if (moved < diag * 0.02) continue;   // the frame already tried
+    if (moved < diag * 0.02 || tried.some((t) => cornersApart(t, q.corners) < diag * 0.02)) continue;   // a frame already tried
+    tried.push(q.corners);
     let id;
     try { id = identify(rectifyCard(source, q.corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), 3); } catch { continue; }
     const score = id.candidates[0] ? id.candidates[0].score : 0;
@@ -9041,7 +9153,7 @@ async function analyzeSource(source, onStep, opts) {
     cardCorners = slabCardQuad(detection.corners);
   }
 
-  const rectified = rectifyCard(source, cardCorners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT);
+  let rectified = rectifyCard(source, cardCorners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT);
 
   // Pixels across the card in the ORIGINAL photo. Rectification can upscale
   // but cannot add detail the camera never captured, so this is the honest
@@ -9087,10 +9199,23 @@ async function analyzeSource(source, onStep, opts) {
   step(5);
   await yieldToPaint();
   if (await catalogueReady(CATALOGUE_WAIT_MS)) step(5);   // said again, with the full count
-  const id = identify(rectified, 5);
+  let id = identify(rectified, 5);
   step(6);
   await yieldToPaint();
-  const look = await lookCloser(id, 5);
+  let look = await lookCloser(id, 5);
+  // The picture that lies on the photo knows where the card's corners are
+  // better than the outline did. Where that was out, the card is cut out again.
+  const snapped = look && look.confirmed ? snapFrame(cardCorners, look, id.halfTurned) : null;
+  if (snapped) {
+    const again = rectifyCard(source, snapped, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), id2 = identify(again, 5), look2 = await lookCloser(id2, 5);
+    if (look2 && look2.confirmed && family(look2.card) === family(look.card)) {
+      cardCorners = snapped;
+      rectified = again;
+      id = id2;
+      look = look2;
+      signals[0] = geometrySignal({ measuredAspect: 0, detectionConfidence: 0, method: 'picture', subject });
+    }
+  }
   // Nobody's front: perhaps it is a back. Anyone thinking of fakes may well
   // show that first, and "none of the cards is clearly yours" is no answer.
   const turned = (look && look.confirmed) || namePick(id.candidates) ? null : await compareBack(rectified);
@@ -12853,6 +12978,18 @@ async function openAligner(file) {
   // because in that case the aspect term is measuring the wrong thing.
   if (usable && outline && detection.confidence >= (holder ? 0.32 : 0.55)) {
     ALIGN.corners = ALIGN.detected.map((c) => ({ x: c.x, y: c.y }));
+    ALIGN.moved = false;
+    ALIGN.autoFramed = true;
+    await analyseAligned();
+    return;
+  }
+  // Not found surely enough to go ahead on. The card itself can say whether an
+  // outline is right, and usually does; only when it cannot is the reader asked.
+  const framed = await frameByCard(source, outline ? detection : null);
+  if (framed) {
+    ALIGN.corners = framed.map((c) => ({ x: c.x, y: c.y }));
+    ALIGN.detected = framed.map((c) => ({ x: c.x, y: c.y }));
+    ALIGN.detection = null;       // not measured surely enough to score its proportions
     ALIGN.moved = false;
     ALIGN.autoFramed = true;
     await analyseAligned();
