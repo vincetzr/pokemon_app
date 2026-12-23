@@ -7651,6 +7651,15 @@ function namePick(candidates) {
  * across is exactly the failure being fixed, so the test is how close the
  * measured proportions are to a CARD's, with size only breaking a tie.
  */
+/**
+ * When a found outline counts as lying off to one side of the guide (see
+ * photoRegion): its centre more than this share of the guide away from the
+ * guide's centre, along an axis on which it also reaches more than
+ * OFF_GUIDE_REACH of the guide past the guide's edge.
+ */
+const OFF_GUIDE_SHIFT = 0.05;
+const OFF_GUIDE_REACH = 0.02;
+
 function photoRegion(source) {
   // A photo from the library was never held inside the live guide, so where
   // the viewfinder last saw a card says nothing about it — and a photo of the
@@ -7673,30 +7682,87 @@ function photoRegion(source) {
   try { aimed = detectCard(source, { roi: region.roi, expect: region.expect }); } catch { /* */ }
   try { blind = detectCard(source); } catch { /* */ }
 
-  // A card cut off by the edge of the region searched is a card the region was
-  // not centred on. The region is the live guide, centred in the frame; a card
-  // a quarter of the frame to one side poked out of it, the detection came back
-  // clipped (aspect 0.62 against 0.72) and the wrong card was read. Search again
-  // with the region moved onto it.
+  // A card the region was not centred on is searched for again with the
+  // region moved onto it. Two things give one away.
+  //
+  // It is cut off by the edge of the region searched. The region is the live
+  // guide, centred in the frame; a card a quarter of the frame to one side
+  // poked out of it, the detection came back clipped (aspect 0.62 against
+  // 0.72) and the wrong card was read.
+  //
+  // Or it reaches out past the guide, off to one side. That puts card in the
+  // band around the guide, and the band is where the SURFACE is learned from
+  // (surfaceModel): a card lying across it is learned as desk, the tolerance
+  // swells until the surface proposal finds nothing, and what is left to win is
+  // a bright panel INSIDE the card. Measured on a Shining Fates Cinderace V and
+  // a 151 Charizard ex a fifth of the frame left of centre, the outline came
+  // back as the card's skewed inner panel (IoU 0.70 and 0.69 against the
+  // card); the aligner put the first in front of the reader as "found
+  // automatically" and fell back to a blind default for the second, and both,
+  // accepted, were read as other cards (Poltchageist, Magcargo ex). Base Set
+  // cards at the same offsets came through only because a yellow border is
+  // nothing like the desk. Moved onto the card, the band is desk again.
+  //
+  // Off to one SIDE, not merely past the guide: a card held closer than the
+  // guide reaches past it all round from the middle, moving the region would
+  // change nothing, and that case is surfaceModel's (it samples the outer half
+  // of the band for exactly that reason).
   if (aimed && aimed.method === 'contour') {
     const xs = aimed.corners.map((c) => c.x), ys = aimed.corners.map((c) => c.y);
     const x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
     const y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
-    const r = region.roi, m = 8, W = source.width, H = source.height;
+    const r = region.roi, e = region.expect, m = 8, W = source.width, H = source.height;
     const cut = (x0 <= r.x + m && r.x > m) || (x1 >= r.x + r.w - m && r.x + r.w < W - m) ||
                 (y0 <= r.y + m && r.y > m) || (y1 >= r.y + r.h - m && r.y + r.h < H - m);
-    if (cut) {
+    const offX = Math.abs((x0 + x1) / 2 - (e.x + e.w / 2)) > e.w * OFF_GUIDE_SHIFT;
+    const offY = Math.abs((y0 + y1) / 2 - (e.y + e.h / 2)) > e.h * OFF_GUIDE_SHIFT;
+    const past = (offX && (x0 < e.x - e.w * OFF_GUIDE_REACH || x1 > e.x + e.w * (1 + OFF_GUIDE_REACH))) ||
+                 (offY && (y0 < e.y - e.h * OFF_GUIDE_REACH || y1 > e.y + e.h * (1 + OFF_GUIDE_REACH)));
+    if (cut || past) {
       const dx = (x0 + x1) / 2 - (region.expect.x + region.expect.w / 2);
       const dy = (y0 + y1) / 2 - (region.expect.y + region.expect.h / 2);
       const shift = (q) => ({ x: Math.max(0, Math.min(W - q.w, q.x + dx)), y: Math.max(0, Math.min(H - q.h, q.y + dy)), w: q.w, h: q.h });
       const moved = { expect: shift(region.expect), roi: shift(region.roi) };
       try {
         const again = detectCard(source, { roi: moved.roi, expect: moved.expect });
-        if (score(again) > score(aimed)) { aimed = again; region = moved; }
+        // Which of the two outlines is the card. Mostly the one nearer a card's
+        // proportions — but a card's inner panels are card-shaped too, by
+        // design, so when one outline lies inside the other that decides it:
+        // the outer one is the card, if it is card-shaped, and the inner one a
+        // part of it. On proportions alone, a small card off to one side traded
+        // its whole outline (IoU 0.97 against the card) for a slightly inset
+        // one whose aspect happened to be a hair nearer (0.91), on three cards
+        // of eight; and the Cinderace V's whole outline beat its inner panel's
+        // by under a hundredth. Card-shaped and not merely holder-shaped: on
+        // dark wood grain the outer outline was the card with a stretch of
+        // desk below it, which happens to measure like a slab.
+        const shaped = (d) => score(d) >= 0 &&
+          Math.abs(d.measuredAspect - CARD_ASPECT) / CARD_ASPECT <= ASPECT_TOLERANCE.suspicious;
+        const take = score(again) < 0 ? false
+          : outlineWithin(again, aimed) ? false
+            : outlineWithin(aimed, again) && shaped(again) ? true
+              : score(again) > score(aimed);
+        if (take) { aimed = again; region = moved; }
       } catch { /* keep the first */ }
     }
   }
   return score(aimed) >= score(blind) ? region : undefined;
+}
+
+/**
+ * Whether outline `a` lies inside outline `b` — their bounding boxes, with a
+ * margin of 1% of `b`'s size so the same outline found twice counts as inside
+ * itself.
+ */
+function outlineWithin(a, b) {
+  if (!a || !b || a.method !== 'contour' || b.method !== 'contour') return false;
+  const box = (d) => {
+    const xs = d.corners.map((c) => c.x), ys = d.corners.map((c) => c.y);
+    return { x0: Math.min.apply(null, xs), x1: Math.max.apply(null, xs), y0: Math.min.apply(null, ys), y1: Math.max.apply(null, ys) };
+  };
+  const p = box(a), q = box(b);
+  const mx = (q.x1 - q.x0) * 0.01, my = (q.y1 - q.y0) * 0.01;
+  return p.x0 >= q.x0 - mx && p.x1 <= q.x1 + mx && p.y0 >= q.y0 - my && p.y1 <= q.y1 + my;
 }
 
 async function analyzePhoto(file, onStep, opts) {
@@ -8683,9 +8749,15 @@ function renderSingle(result) {
   const canReframe = !!(ALIGN.source && !ALIGN.moved) && !refConfirmed;
   $('sec-reframe').hidden = !canReframe;
   if (canReframe) {
-    $('reframe-note').textContent = refConfirmed
-      ? 'The card\'s edges were found automatically, and the flattened card matched the official ' +
-        'image — so the frame is right.'
+    // Worded from whether edges were found at all. A frame nobody found — the
+    // rectangle the aligner starts from when detection comes back with nothing
+    // card-shaped, analysed as it stood — was described as "found
+    // automatically" too, under a match that had read the desk around a small
+    // card as a different card.
+    $('reframe-note').textContent = !ALIGN.detected
+      ? 'The card\'s edges were not found in this photo, so it was read in a frame placed in the ' +
+        'middle of the photo rather than on the card. If the match below looks wrong, that is the ' +
+        'reason: adjust the frame onto the card\'s corners and scan again.'
       : confidentPick(result.candidates)
         ? 'The card\'s edges were found automatically.'
         : 'The card\'s edges were found automatically — if the match below looks wrong, or the ' +
@@ -11000,6 +11072,20 @@ const ALIGN = {
 const HANDLE_HIT = 30;
 const HANDLE_R = 11;
 
+/**
+ * Whether a detected outline is worth showing the reader as the card's edges:
+ * shaped like a card (within the proportions tolerance) or like a grading
+ * holder, and not the search region itself — a region running into the edge
+ * of where it was allowed to look at three or more corners is that region,
+ * whatever it measures. Deliberately says nothing about SIZE; see openAligner.
+ */
+function cardOutline(det) {
+  if (!det || det.method !== 'contour' || !(det.measuredAspect > 0)) return false;
+  const shaped = Math.abs(det.measuredAspect - CARD_ASPECT) / CARD_ASPECT <= ASPECT_TOLERANCE.suspicious ||
+    looksLikeSlab(det.measuredAspect);
+  return shaped && !(det.clippedCorners >= 3);
+}
+
 function defaultCorners(w, h) {
   let ch = h * 0.78;
   let cw = ch * CARD_ASPECT;
@@ -11130,10 +11216,16 @@ function updateAlignNote() {
   const off = Math.abs(aspect - CARD_ASPECT) / CARD_ASPECT;
 
   const parts = [];
+  // Said from what actually happened. With no outline found, the frame starts
+  // as a rectangle in the middle of the photo, and a reader shown it with no
+  // word of that has no reason to think it is not on the card.
   parts.push(
-    ALIGN.detected && !ALIGN.moved
-      ? 'The card\'s edges were found automatically. Drag any corner if the frame is not sitting on them.'
-      : 'Drag the four corners onto the corners of the card.'
+    ALIGN.moved
+      ? 'Drag the four corners onto the corners of the card.'
+      : ALIGN.detected
+        ? 'The card\'s edges were found automatically. Drag any corner if the frame is not sitting on them.'
+        : 'The card\'s edges could not be found in this photo, so the frame starts in the middle of it, ' +
+          'not on the card. Drag the four corners onto the corners of the card.'
   );
   parts.push('Frame is ' + Math.round(w) + ' pixels across' +
     (w >= RESOLUTION_TIERS.compare
@@ -11206,9 +11298,28 @@ async function openAligner(file) {
       : detectCard(source);
   } catch { detection = null; }
 
+  // Two questions, which one number used to answer.
+  //
+  // WHETHER the outline found is put in front of the reader as the card's
+  // edges is a question about the outline: is it shaped like a card, or a
+  // holder, and is it something other than the search region itself? It was
+  // decided on detection.confidence, which blends that with how much of the
+  // photo the card FILLS — so a card lying small in the photo was found almost
+  // exactly and then thrown away for being small. Measured at 30% of the
+  // photo's height, three cards of eight were outlined at IoU 0.94-0.98 with
+  // confidence 0.43-0.44 against a bar of 0.45; the aligner opened on a blind
+  // rectangle in the middle of the photo instead (IoU 0.15), and accepted as
+  // it stood that read the desk as a Shining Fates card. The other way round,
+  // the whole search region — cut off at all four corners and 28% off a
+  // card's proportions — cleared the bar on size alone and was offered as
+  // "found automatically" (IoU 0.18 against the card).
+  //
+  // WHETHER to go ahead without asking stays the fill-weighted bar below: a
+  // card that small is still worth a look at its frame before it is analysed.
   const usable = !!detection && detection.method === 'contour' && detection.confidence >= 0.45;
-  ALIGN.detected = usable ? detection.corners.map((c) => ({ x: c.x, y: c.y })) : null;
-  ALIGN.detection = usable ? detection : null;
+  const outline = !!detection && cardOutline(detection);
+  ALIGN.detected = outline ? detection.corners.map((c) => ({ x: c.x, y: c.y })) : null;
+  ALIGN.detection = outline ? detection : null;
 
   // If the card's edges were found cleanly, do not make the user confirm them.
   // Dragging corners is a repair tool, not a step — asking for it on every
@@ -11218,16 +11329,13 @@ async function openAligner(file) {
   // aspect regardless threw, the rejection went unhandled, and the page sat on
   // the progress panel for good — neither a report, nor the aligner, nor an error.
   const holder = !!detection && looksLikeSlab(detection.measuredAspect);
-  const shapeKnown = !!detection && (
-    Math.abs(detection.measuredAspect - CARD_ASPECT) / CARD_ASPECT <= ASPECT_TOLERANCE.suspicious ||
-    holder);
 
   // Detection confidence blends how much of the frame is filled with how close
   // the shape is to a CARD's proportions — so a graded holder is penalised for
   // being holder-shaped and can never clear a card's bar, however cleanly its
   // edges were found. The bar drops when the shape is a recognised holder,
   // because in that case the aspect term is measuring the wrong thing.
-  if (usable && shapeKnown && detection.confidence >= (holder ? 0.32 : 0.55)) {
+  if (usable && outline && detection.confidence >= (holder ? 0.32 : 0.55)) {
     ALIGN.corners = ALIGN.detected.map((c) => ({ x: c.x, y: c.y }));
     ALIGN.moved = false;
     ALIGN.autoFramed = true;
