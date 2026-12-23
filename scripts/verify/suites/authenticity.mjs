@@ -1,25 +1,28 @@
 /**
- * The authenticity half of the report, on the faults the audit reproduced:
+ * Is it real: the comparison with the official picture, the back, the tests by
+ * hand and the paid inspection, and the one verdict made of them.
  *
- *  - crude copies — a hue-rotated card, a washed-out reprint, a text box moved,
- *    another card's artwork pasted in — got the green "Consistent with
- *    genuine" and "Nothing looks wrong", because the official-image comparison
- *    measured colour and never used it, and its median could not see a third
- *    of the card disagreeing;
- *  - with no check that reads the fine print, a pass was still shown green;
- *  - the paid visual inspection: an unparseable score became 0, an
- *    unconfirmed top match was stated to the model as fact (genuine cards from
- *    outside the build came out "Red flags"), the Anthropic request carried a
- *    schema keyword the API does not take and threw the error away, no key
- *    was ever checked, the whole report waited on the provider with no
- *    timeout, the card was sent upside down, and the summary at the top was
- *    never redrawn when the check landed;
- *  - the key was kept where any other repository served from raw.githack.com
- *    could read it.
+ * There are two ways to fail a reader here. One is to vouch for a copy: a
+ * green-dyed Charizard, a washed-out reprint, a text box set too low and
+ * another card's artwork all once got "Nothing looks wrong". The other is to
+ * doubt a genuine card because of the light it was photographed in, which
+ * teaches people to ignore the page. So each part of the comparison is tried on
+ * genuine cards in every kind of trouble a photo has, and on altered ones,
+ * where it has to say WHICH part is wrong and draw its outline there.
+ *
+ * And what it cannot do is held in place too: a copy printed from a good scan
+ * has the official print, passes, and has to be told that it could.
+ *
+ * The paid inspection had faults of its own, each with a check below: an
+ * unparseable score became 0, a guess at the card was stated to the model as a
+ * fact, a refused request threw its reason away, the report waited on the
+ * provider with no limit, the card was sent upside down, the summary was never
+ * redrawn when the answer landed, and the key was kept where any other project
+ * served from raw.githack.com could read it.
  */
 import { createRequire } from 'node:module';
-import { launch, openApp, scan, serve, suite, textOf, visionReply, waitForApp } from '../lib.mjs';
-import { cardImage, counterfeit, feed, photo, relit } from '../fixtures.mjs';
+import { launch, openApp, scan, serve, setAside, suite, textOf, visionReply, waitForApp } from '../lib.mjs';
+import { altered, cardBack, cardImage, counterfeit, feed, foil, lamp, lit, photo, relit, scanOf } from '../fixtures.mjs';
 
 const sharp = createRequire(import.meta.url)('sharp');
 const s = suite('authenticity');
@@ -34,18 +37,26 @@ const serious = { what: 'The holo pattern covers the wrong region', whereOnCard:
 
 /** What the authenticity half shows, as plain data. */
 const state = (page) => page.evaluate(() => {
-  const r = LAST_RESULT, t = (id) => (document.getElementById(id) || {}).textContent || '';
+  const r = LAST_RESULT, t = (id) => ((document.getElementById(id) || {}).textContent || '').replace(/\s+/g, ' ').trim();
   const sig = (id) => r.report.signals.find((x) => x.id === id) || {};
   const ref = sig('reference'), vis = sig('vision');
   return {
-    top: r.candidates[0].card.id, verdict: r.report.verdict, pill: t('verdict-pill').trim(),
+    top: (r.candidates[0] || { card: {} }).card.id, name: t('sum-name'), verdict: r.report.verdict, pill: t('verdict-pill'),
     blurb: t('verdict-blurb'), real: t('sum-real'), next: t('sum-next'), limits: r.report.limitations.join(' | '),
-    ref: { status: ref.status, score: ref.score, colourOff: !!ref.colourOff, bandOff: ref.bandOff || null,
-      colour: ref.measurements && ref.measurements.colourDeviation, summary: ref.summary || '' },
+    rows: Object.fromEntries([...document.querySelectorAll('#checks li')].map((li) => [li.querySelector('b').textContent,
+      { state: li.dataset.state, say: li.lastElementChild.textContent }])),
+    ref: { status: ref.status, flag: ref.flag || null, colour: ref.colour, colourOff: ref.colourOff || null, summary: ref.summary || '',
+      parts: Object.fromEntries((ref.parts || []).map((p) => [p.part, p.state])), boxes: ref.outliers || [],
+      kept: (ref.measurements || {}).printPresent, strength: (ref.measurements || {}).colourStrength, turned: (ref.measurements || {}).coloursTurned },
+    back: r.back ? r.back.state : null, shownBack: !!r.shownBack,
     vision: { status: vis.status, score: vis.score, whyShort: vis.whyShort || null, pending: !!vis.pending,
       providerError: !!vis.providerError, summary: vis.summary || '', identityConfirmed: vis.identityConfirmed },
   };
 });
+/** A few words of it, for a check's detail. */
+const brief = (x) => x.top + ' | ' + x.pill + ' | ' + Object.entries(x.ref.parts).map(([p, v]) => p + ' ' + v).join(', ') + ' | ' + (x.ref.colourOff || x.ref.colour);
+/** The page saying that all is well with the card, in any of the ways it has. */
+const vouched = (x) => /nothing looks wrong|consistent with genuine|passes every/i.test(x.pill + ' ' + x.real);
 const visionSettled = (page, ms = 20000) => page.waitForFunction(() => {
   const v = LAST_RESULT && LAST_RESULT.report.signals.find((x) => x.id === 'vision');
   return v && !v.pending;
@@ -73,68 +84,328 @@ async function likeness(a, b) {
   return n / Math.sqrt(dx * dy);
 }
 
+
+/** These one after the other, and what came of each. */
+async function each(jobs, work) {
+  const out = [];
+  for (const job of jobs) out.push(await work(job));
+  return out;
+}
+const scanned = async (page, file) => {
+  const from = await file, o = await scan(page, from);
+  if (o.outcome !== 'report') throw new Error('no report for ' + from.split('/').pop() + ', but ' + o.outcome);
+  return state(page);
+};
+/** A phone's photo of a card filling most of the frame. */
+const NEAR = { width: 2400, height: 1800, fill: 0.8 };
+const under = async (id, name, light, opts = NEAR) => photo(id, { source: await lit(name + '-' + id, await scanOf(id), light(name)), ...opts });
+const hand = (page, test, answer) => page.click('#hands .hand[data-key="' + test + '-' + answer + '"]');
+/** What the page's list of checks calls each part of a card. */
+const ROW = { name: 'Name and HP', art: 'Artwork', text: 'Attacks and text', strip: 'Number and set symbol' };
+const HANDS = { light: /light shines through/, edge: /no dark layer/, feel: /card stock/, beside: /card you trust/ };
+/** Photograph the back, through the button, as the reader does. */
+async function turnOver(page, file) {
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#btn-back')]);
+  await chooser.setFiles(file);
+  await page.waitForFunction(() => !document.getElementById('btn-back').disabled, null, { timeout: 30000 });
+  return { ...await state(page), note: await textOf(page, '#back-state') };
+}
+
+/** A provider that never answers, asked while everything else is looked at: thirty seconds is a long time to watch. */
+async function neverAnswered() {
+  const app = await openApp(browser, server, { shards: true, storage: ANTHROPIC, vision: () => new Promise(() => {}) });
+  await scan(app.page, await photo('base1-2'));
+  const from = Date.now(), answered = await visionSettled(app.page, 45000), st = await state(app.page), errors = app.errors.slice();
+  const after = Date.now() - from;
+  await app.close();
+  return { answered, after, st, errors };
+}
+
+/**
+ * The sections, each with a page of its own. Three are worked at a time, for
+ * most of what one does is wait; what each found is kept, and told in order.
+ */
+const sections = [];
+const section = (title, work) => sections.push({ title, work, said: [] });
+async function workThrough() {
+  let next = 0;
+  const run = async (x) => {
+    try { await x.work({ check: (...told) => x.said.push(told) }); } catch (err) { x.said.push(['it ran to its end', false, err.message.split('\n')[0]]); }
+  };
+  await Promise.all([0, 1, 2].map(async () => { while (next < sections.length) await run(sections[next++]); }));
+  for (const x of sections) { s.section(x.title); for (const told of x.said) s.check(...told); }
+}
+
 try {
-  /* ---------------------------------------------------------------- */
-  s.section('a genuine card, with nothing that reads the fine print');
-  {
-    const app = await openApp(browser, server, { shards: true });
-    const { page } = app;
-    await scan(page, await photo('base1-4'));
-    const st = await state(page);
-    s.check('the official image supports it', st.ref.status === 'ok', st.ref.status + ' ' + st.ref.score + ' colour ' + st.ref.colour);
-    s.check('but the verdict is "nothing contradicts it", not a green "consistent with genuine"',
-      st.verdict === 'no_contradiction' && /Nothing contradicts it/.test(st.pill), st.verdict + ' / ' + st.pill);
-    s.check('and the summary says what did and did not run, not "Nothing looks wrong"',
-      !/Nothing looks wrong/.test(st.real) && /Nothing measured contradicts/.test(st.real) && /detailed visual comparison/.test(st.real),
-      st.real.slice(0, 160));
-    s.check('the comparison no longer claims to rule out "a crude copy" without qualification',
-      /a reprint made from it passes/.test(st.ref.summary), st.ref.summary.slice(0, 80));
-
-    for (const [id, light] of [['base1-4', 'warm'], ['base1-4', 'cool'], ['base1-2', 'vivid'], ['swsh45-18', 'muted'], ['sv3pt5-6', 'dim']]) {
-      await scan(page, await relit(id, light));
-      const g = await state(page);
-      s.check(id + ' under ' + light + ' light is still supported by its official image',
-        g.top === id && g.ref.status === 'ok' && !g.ref.colourOff, g.top + ' ' + g.ref.status + ' colour ' + g.ref.colour);
-    }
-    s.check('no page errors', app.errors.length === 0, app.errors[0]);
-    await app.close();
-  }
+  const hanging = neverAnswered();
+  hanging.catch(() => {});   // looked at where it is awaited
 
   /* ---------------------------------------------------------------- */
-  s.section('crude copies are no longer vouched for');
-  {
+  section('a genuine card is never doubted for its light', async (s) => {
     const app = await openApp(browser, server, { shards: true });
     const { page } = app;
-    const fakes = [
-      ['base1-4', 'hue', { deg: 60 }, 'colour'],
-      ['swsh45-18', 'hue', { deg: 180 }, 'colour'],
-      ['swsh45-18', 'washed', {}, 'colour'],
-      ['base1-4', 'shifttext', { dy: 0.03 }, 'band'],
-      ['base1-4', 'artswap', { other: 'base1-2' }, 'any'],
+    const cases = [
+      ...[['base1-4', 'warm'], ['base1-2', 'cool'], ['sv3pt5-6', 'dim'], ['xy7-54', 'vivid'], ['swsh45-18', 'muted'], ['sm12-241', 'muted']]
+        .map(([id, light]) => ({ kind: light + ' light', id, file: relit(id, light, NEAR) })),
+      { kind: 'glare on the art', id: 'swsh45-18', file: photo('swsh45-18', { ...NEAR, glare: { x: 0.6, y: 0.3, r: 0.35, strength: 0.95 } }) },
+      { kind: 'glare on the text', id: 'swsh45-18', gone: 'text', file: under('swsh45-18', 'text', lamp) },
+      { kind: 'glare on the text', id: 'sv3pt5-6', gone: 'text', file: under('sv3pt5-6', 'text', lamp) },
+      { kind: 'glare on the number', id: 'base1-4', gone: 'strip', file: under('base1-4', 'number', lamp) },
+      { kind: 'glare on the number', id: 'sv3pt5-6', gone: 'strip', file: under('sv3pt5-6', 'number', lamp) },
+      { kind: 'blur', id: 'base1-2', file: photo('base1-2', { ...NEAR, blur: 5 }) },
+      { kind: 'blur', id: 'swsh4-188', file: photo('swsh4-188', { ...NEAR, blur: 3 }) },
+      { kind: 'foil', id: 'base1-4', file: under('base1-4', 'stars', foil) },
+      { kind: 'foil', id: 'swsh4-188', file: under('swsh4-188', 'lines', foil) },
+      { kind: 'foil', id: 'swsh45-18', file: under('swsh45-18', 'reverse', foil) },
     ];
-    for (const [id, kind, opts, expect] of fakes) {
-      await scan(page, await photo(id, { source: await counterfeit(id, kind, opts) }));
-      const f = await state(page);
-      const label = id + ' ' + kind + (opts.deg ? ' ' + opts.deg + '°' : '');
-      s.check(label + ': the comparison withholds its support',
-        f.ref.status !== 'ok' && (expect === 'any' || (expect === 'colour' ? f.ref.colourOff : !!f.ref.bandOff)),
-        f.ref.status + (f.ref.colourOff ? ' colourOff ' + f.ref.colour : '') + (f.ref.bandOff ? ' bandOff ' + f.ref.bandOff : ''));
-      s.check(label + ': and nothing on the page calls it consistent with genuine',
-        f.verdict !== 'consistent_with_genuine' && f.verdict !== 'no_contradiction' && !/Nothing looks wrong/.test(f.real),
-        f.verdict + ' / ' + f.real.slice(0, 100));
-      if (expect !== 'any') {
-        s.check(label + ': the summary says what was noticed',
-          expect === 'colour' ? /Its colours are off/.test(f.real) : /Part of it does not match/.test(f.real), f.real.slice(0, 140));
-      }
-      s.check(label + ': without accusing it', f.verdict !== 'red_flags', f.verdict);
+    const seen = await each(cases, async (c) => ({ ...c, ...await scanned(page, c.file) }));
+    for (const kind of [...new Set(cases.map((c) => c.kind))]) {
+      const of = seen.filter((x) => x.kind === kind);
+      const wrong = of.filter((x) => !(x.top === x.id && x.ref.status === 'ok' && !x.ref.flag && !x.ref.boxes.length && !x.ref.colourOff &&
+        /nothing looks wrong/i.test(x.pill) && !Object.values(x.rows).some((r) => /warn|bad/.test(r.state))));
+      s.check(kind + ': the card is compared, and nothing about it is doubted', wrong.length === 0, wrong.map(brief).join('; ') || of.map((x) => x.id).join(', '));
+    }
+    const gone = seen.filter((x) => x.gone), named = { text: /hid the attack text/i, strip: /hid the number line/i };
+    s.check('what the glare took is said to be hidden, not to match', gone.length === 4 &&
+      gone.every((x) => x.ref.parts[x.gone] === 'hidden' && /hidden by glare/i.test(x.rows[ROW[x.gone]].say)) && gone.filter((x) => named[x.gone].test(x.ref.summary)).length >= 3,
+      gone.map((x) => x.id + ' ' + x.gone + ' ' + x.ref.parts[x.gone]).join(', '));
+
+    // The number of a modern card taken by a lamp, from further off. Its name
+    // and all of its text are plain English, and the build has a Japanese twin.
+    const far = await scanned(page, under('sv3pt5-6', 'number', lamp, {}));
+    s.check('an English card with its number in a lamp is not taken for the Japanese one', far.top === 'sv3pt5-6' && !/another language/.test(far.name) && far.ref.status === 'ok',
+      far.name + ' | ' + brief(far));
+
+    const plain = await scanned(page, photo('base1-4', NEAR));
+    s.check('a plain photo of one matches in every part and in its colours', Object.keys(plain.ref.parts).length === 4 &&
+      Object.values(plain.ref.parts).every((v) => v === 'match') && plain.ref.colour === 'match', brief(plain));
+    s.check('and that is not called proof: the verdict is not green, and says that a good copy could match too',
+      plain.verdict === 'no_contradiction' && /good copy can match too/i.test(plain.real) && /tests by hand/i.test(plain.real) &&
+        await page.evaluate(() => document.getElementById('verdict-pill').classList.contains('tone-unknown')), plain.real);
+    s.check('no page errors', app.errors.length === 0, app.errors[0]);
+    await app.close();
+  });
+
+  /* ---------------------------------------------------------------- */
+  section('an altered card: which part, and where', async (s) => {
+    const app = await openApp(browser, server, { shards: true });
+    const { page } = app;
+    // Where on the card each alteration was made: left, top, right, bottom, as shares of it.
+    const TEXT = [0.06, 0.56, 0.94, 0.89], NAME = [0.15, 0.02, 0.95, 0.115], ART = [0.3, 0.18, 0.7, 0.44], NUMBER = [0.06, 0.9, 0.95, 1];
+    const fakes = [
+      { is: 'Charizard dyed by 60 degrees', id: 'base1-4', off: 'turned', make: ['hue', { deg: 60 }], says: /colours are not/i },
+      { is: 'Cinderace V dyed by 180', id: 'swsh45-18', off: 'turned', make: ['hue', { deg: 180 }], says: /colours are not/i },
+      { is: 'a washed-out Cinderace V', id: 'swsh45-18', off: 'weak', make: ['washed', {}], says: /colours are much paler/i },
+      { is: 'a washed-out Pikachu', id: 'sm12-241', off: 'weak', make: ['washed', {}], says: /colours are much paler/i },
+      { is: 'Charizard with its text 2.6 mm low', id: 'base1-4', part: 'text', at: TEXT, make: ['shifttext', { dy: 0.03 }], says: /attack text does not match/i },
+      { is: 'Pikachu VMAX with its text 1.3 mm low', id: 'swsh4-188', part: 'text', at: TEXT, make: ['shifttext', { dy: 0.015 }], says: /attack text does not match/i },
+      { is: 'Pikachu VMAX with the name of Cinderace V', id: 'swsh4-188', part: 'name', at: NAME, from: 'swsh45-18', says: /name line does not match/i },
+      { is: 'Charizard with a patch of Blastoise in its art', id: 'base1-4', part: 'art', at: ART, from: 'base1-2', says: /artwork does not match/i },
+      { is: 'Pikachu VMAX with another card\'s number', id: 'swsh4-188', part: 'strip', at: NUMBER, from: 'swsh45-18', says: /number line does not match/i },
+    ];
+    const file = async (f) => photo(f.id, { ...NEAR, source: f.make ? await counterfeit(f.id, ...f.make) : await altered(f.id, f.part, f.from) });
+    const seen = await each(fakes, async (f) => ({ ...f, ...await scanned(page, file(f)) }));
+    for (const f of seen) {
+      const others = Object.entries(f.ref.parts).filter(([p]) => p !== f.part);
+      s.check(f.is + ': it says so, of that and of nothing else', f.says.test(f.ref.summary) && f.says.test(f.real) && others.every(([, v]) => v !== 'differs') &&
+        (f.part ? f.ref.parts[f.part] === 'differs' && !f.ref.colourOff && (f.rows[ROW[f.part]] || {}).state === 'warn'
+          : f.ref.colourOff === f.off && !f.ref.boxes.length && f.rows.Colours.state === 'warn'), brief(f));
+      if (!f.part) continue;
+      const out = 0.04, inside = (b) => b.x >= f.at[0] - out && b.y >= f.at[1] - out && b.x + b.w <= f.at[2] + out && b.y + b.h <= f.at[3] + out;
+      const wide = Math.max(...f.ref.boxes.map((b) => b.x + b.w)) - Math.min(...f.ref.boxes.map((b) => b.x));
+      s.check('  and its outline lies on it', f.ref.boxes.length > 0 && f.ref.boxes.every(inside) && wide >= 0.3 * (f.at[2] - f.at[0]),
+        f.ref.boxes.map((b) => [b.x, b.y, b.x + b.w, b.y + b.h].map((v) => v.toFixed(2)).join(' ')).join('; '));
+    }
+    s.check('each of them is somewhere to look: "Look closer", never "Red flags" and never vouched for',
+      seen.every((f) => f.verdict === 'look_closer' && /^look closer/i.test(f.pill) && /^look closer/i.test(f.real) && !vouched(f)),
+      [...new Set(seen.map((f) => f.verdict + ' / ' + f.pill))].join(', '));
+    s.check('and the innocent reasons for it are given: a finger, a sticker, a lamp', seen.every((f) => (f.part ? /finger|sticker/ : /lamp|filter/).test(f.blurb)));
+    s.check('with what to do about it: the outlined places, or daylight', seen.every((f) => (f.part ? /outlined/ : /daylight/).test(f.next)), seen[0].next);
+
+    s.check('no page errors', app.errors.length === 0, app.errors[0]);
+    await app.close();
+  });
+
+  section('a pale copy, a small wrong name, and two cards made into one', async (s) => {
+    const app = await openApp(browser, server, { shards: true });
+    const { page } = app;
+    // The commonest crude copy of all is a pale one. Haze fades a print too, so
+    // the page may not be able to call it wrong, but it cannot call it right.
+    const pale = await each(['base1-4'], async (id) => scanned(page, photo(id, { ...NEAR, source: await counterfeit(id, 'washed', {}) })));
+    s.check('a washed-out Charizard is not told that its colours match', pale.every((x) => x.ref.colour !== 'match' && !/colours match/i.test(x.real)),
+      pale.map((x) => x.top + ' ' + (x.ref.colourOff || x.ref.colour) + ', ' + x.ref.strength + ' as strong').join('; '));
+    const named = await scanned(page, photo('swsh45-18', { ...NEAR, source: await altered('swsh45-18', 'name', 'swsh4-188') }));
+    s.check('nor is Cinderace V under the name "Pikachu VMAX, HP 310" told that its name matches', named.ref.parts.name !== 'match', brief(named) + ' | ' + named.ref.kept);
+
+    // Another card's artwork in this one's frame: that it is no one card is
+    // what can be said, and that is refused rather than flagged.
+    const mixed = await each([['base1-4', 'artswap', 'base1-2', 'Blastoise'], ['base1-4', 'textswap', 'base1-2', 'Charizard']],
+      async ([id, kind, other, art]) => ({ art, kind, ...await scanned(page, photo(id, { ...NEAR, source: await counterfeit(id, kind, { other }) })) }));
+    for (const m of mixed) {
+      s.check(m.kind + ' (' + m.art + '\'s artwork, another card\'s words): refused, saying that the words are not that card\'s',
+        m.ref.status !== 'ok' && m.ref.summary.includes(m.art) && /words are not/i.test(m.ref.summary) && m.ref.parts.text === 'other' && m.ref.parts.name === 'other' &&
+          !vouched(m) && m.verdict !== 'red_flags', brief(m));
+    }
+
+    // Drawn, in the enlarged view: on the card and on the official picture alike.
+    const low = await scanned(page, photo('base1-4', { ...NEAR, source: await counterfeit('base1-4', 'shifttext', { dy: 0.03 }) }));
+    const amber = () => page.evaluate(() => {
+      const c = document.getElementById('inspect-canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - 240) + Math.abs(d[i + 1] - 178) + Math.abs(d[i + 2] - 60) < 24) n++;
+      return n / c.width;
+    });
+    const both = async () => {
+      const out = [];
+      for (const view of ['card', 'official']) { await page.click('#btn-view-' + view); out.push(await amber()); }
+      return out;
+    };
+    await page.click('#btn-compare');
+    const views = await both(), note = await textOf(page, '#inspect-note');
+    // The card has some of that amber in its own print, so what counts is what goes when the outlines do.
+    await page.evaluate(() => { referenceOf(LAST_RESULT).outliers = []; });
+    const bare = await both();
+    s.check('“Compare with the official card” shows either of them, one laid over the other, with the outlines drawn on both', low.ref.boxes.length > 0 &&
+      /official picture, laid/i.test(note) && /dashed/i.test(note) && views.every((v, i) => v - bare[i] > 1), views.map((v, i) => (v - bare[i]).toFixed(1) + ' widths of outline').join(', '));
+    await page.evaluate(() => closeInspector());
+    s.check('no page errors', app.errors.length === 0, app.errors[0]);
+    await app.close();
+  });
+
+  /* ---------------------------------------------------------------- */
+  section('what it cannot see, and says so', async (s) => {
+    const app = await openApp(browser, server, { shards: true });
+    const { page } = app;
+    const copies = await each([['base1-4', 'lowres', { k: 3 }], ['swsh4-188', 'blursharp', {}]],
+      async ([id, kind, o]) => ({ kind, ...await scanned(page, photo(id, { ...NEAR, source: await counterfeit(id, kind, o) })) }));
+    for (const c of copies) {
+      s.check('a copy made from a scan (' + c.kind + ') is not told from the card, and the page says that it could be one',
+        c.ref.status === 'ok' && !c.ref.flag && /cannot see a copy made from a good scan/i.test(c.ref.summary) && /good copy/i.test(c.real) && /does not rule out a good copy/i.test(c.blurb) &&
+          c.verdict !== 'consistent_with_genuine', brief(c));
     }
     s.check('no page errors', app.errors.length === 0, app.errors[0]);
     await app.close();
-  }
+  });
 
   /* ---------------------------------------------------------------- */
-  s.section('the detailed inspection: what is sent');
-  {
+  section('the tests by hand outrank the photo, both ways', async (s) => {
+    const app = await openApp(browser, server, { shards: true });
+    const { page } = app;
+    const before = await scanned(page, photo('base1-4', NEAR));
+    const green = () => page.evaluate(() => document.getElementById('verdict-pill').classList.contains('tone-good') && !!document.querySelector('#sum-real .tone-good'));
+    const wrong = [];
+    for (const [test, why] of Object.entries(HANDS)) {
+      await hand(page, test, 'bad');
+      const x = await state(page);
+      if (!/red flags/i.test(x.pill) || !/red flags/i.test(x.real) || !why.test(x.real)) wrong.push(test + ': ' + x.real);
+      await hand(page, test, 'bad');
+      if ((await state(page)).real !== before.real) wrong.push(test + ' was not taken back');
+    }
+    s.check('any one of them wrong is red flags, says which, and tapped again is taken back', wrong.length === 0, wrong.join('; '));
+    for (const test of ['light', 'edge', 'feel']) await hand(page, test, 'good');
+    const three = await state(page), threeGreen = await green();
+    await hand(page, 'beside', 'good');
+    const four = await state(page);
+    s.check('all four right, and not three, give the green verdict', !threeGreen && three.real === before.real && await green() && /all four tests/i.test(four.real), four.real);
+    s.check('which still does not say that the card is genuine', !/\bis (?:genuine|real|authentic)\b/i.test(four.real + four.blurb) && /grading company/i.test(four.blurb), four.blurb);
+    await hand(page, 'beside', 'good');
+    s.check('one of them taken back takes the green back', !await green() && (await state(page)).real === before.real);
+    await hand(page, 'beside', 'bad');
+    s.check('one wrong among three right is red flags, though the print matches', /red flags/i.test((await state(page)).pill));
+    const flagged = await scanned(page, photo('base1-4', { ...NEAR, source: await counterfeit('base1-4', 'shifttext', { dy: 0.03 }) }));
+    const clean = await page.evaluate(() => document.querySelectorAll('#hands [aria-pressed="true"]').length);
+    for (const test of Object.keys(HANDS)) await hand(page, test, 'good');
+    const still = await state(page);
+    s.check('the next card starts with none of them answered; and all four right do not clear a print that differs',
+      clean === 0 && /look closer/i.test(flagged.pill) && /look closer/i.test(still.pill) && !vouched(still), clean + ' answered | ' + still.real);
+    s.check('no page errors', app.errors.length === 0, app.errors[0]);
+    await app.close();
+  });
+
+  /* ---------------------------------------------------------------- */
+  section('a doubt is never shown under "nothing looks wrong"', async (s) => {
+    const app = await openApp(browser, server, { shards: true });
+    const { page } = app;
+    await scanned(page, photo('base1-4', NEAR));
+    const said = await page.evaluate(() => {
+      const r = LAST_RESULT, out = [];
+      for (const doubted of r.report.signals) {
+        for (const score of [20, 50, 69]) {
+          for (const rest of [r.report.signals, r.report.signals.map((s) => ({ ...s, status: 'ok', score: 100, pending: false }))]) {
+            const report = buildReport(rest.map((s) => (s.id === doubted.id ? { ...s, status: 'ok', score, pending: false, summary: 'A doubt from ' + s.id + '.' } : s)), []);
+            const hands = Object.fromEntries(HANDS.map((h) => [h.id, 'good']));
+            for (const result of [{ ...r, report }, { ...r, report, hands }, { ...r, report, back: { state: 'match', say: 'The back matches.' } }]) {
+              const line = verdictLine(result);
+              out.push({ id: doubted.id, score, label: line.label, tone: line.tone, short: line.short });
+            }
+          }
+        }
+      }
+      return out;
+    });
+    const hidden = said.filter((x) => !['warn', 'bad'].includes(x.tone) || /nothing looks|consistent|passes/i.test(x.label) || !x.short.includes('A doubt from ' + x.id));
+    s.check('whichever check has it, however mild, whatever the others and the hands say: the doubt itself leads', said.length >= 90 && hidden.length === 0,
+      hidden.slice(0, 3).map((x) => x.id + ' at ' + x.score + ': ' + x.label).join('; ') || said.length + ' reports');
+    s.check('no page errors', app.errors.length === 0, app.errors[0]);
+    await app.close();
+  });
+
+  /* ---------------------------------------------------------------- */
+  section('the back', async (s) => {
+    const app = await openApp(browser, server, { shards: true });
+    const { page } = app;
+    // The photos are made from one of the page's two pictures of the back, so
+    // here the page is left with only the other.
+    await page.route('**/pictures/back-1.webp', (route) => route.fulfill({ status: 404, body: '' }));
+    const back = async (o = {}, how = {}) => photo('back', { ...NEAR, ...how, source: await cardBack(o) });
+    const row = (x) => x.rows['Back of the card'] || {};
+    const front = await scanned(page, photo('base1-4', NEAR));
+    s.check('before it is asked for, nothing is said of it', front.back === null && !front.rows['Back of the card'] && !/front and back/.test(front.real));
+    const asFront = await turnOver(page, await photo('base1-2', NEAR));
+    s.check('a front is not taken for a back, and is not held against the card', asFront.back === 'unread' && /does not look like the back/i.test(asFront.note) &&
+      row(asFront).state === 'none' && asFront.real === front.real, asFront.note);
+    const right = await turnOver(page, await back());
+    s.check('the right back: it matches, and the verdict says front and back', right.back === 'match' && row(right).state === 'good' && /front and back/i.test(right.real) && !/tone-good/.test(right.pill), right.real);
+    const again = await turnOver(page, await photo('base1-2', NEAR));
+    s.check('and a poor photo after it does not undo that', again.back === 'match' && /does not look like/i.test(again.note), again.back + ' | ' + again.note);
+    const over = await turnOver(page, await back({}, { angle: 180 }));
+    s.check('upside down it is the same back', over.back === 'match' && /matches/i.test(over.note), over.note);
+    const lights = [];
+    for (const light of ['warm', 'cool', 'dim']) lights.push(await turnOver(page, await relit('back', light, { ...NEAR, source: await cardBack() })));
+    s.check('and under warm, cool and dim light', lights.every((x) => x.back === 'match'), lights.map((x) => x.back).join(', '));
+    const dark = await turnOver(page, await back({ covered: '#101010' }));
+    s.check('with a dark block over part of it, it does not match: look closer, not red flags', dark.back === 'differs' && row(dark).state === 'warn' && /look closer/i.test(dark.pill) &&
+      /look closer/i.test(dark.real) && /cover/i.test(dark.note), dark.real);
+    const label = await turnOver(page, await back({ covered: '#c9b79a' }));
+    s.check('with a pale label over part of it, that is said, and it is not called a match', label.back !== 'match' || /cover|hid/i.test(label.note), label.back + ' | ' + label.note);
+    const brown = await turnOver(page, await back({ hue: 180 }));
+    s.check('a brown back is not the official one', brown.back === 'differs' && /colours/i.test(brown.note), brown.back + ' | ' + brown.note);
+    const purple = await turnOver(page, await back({ hue: -60 }));
+    s.check('nor is a teal one, and its colours are what is said to be wrong', purple.back === 'differs' && /design of the back is right but its colours are not/i.test(purple.note), purple.back + ' | ' + purple.note);
+    s.check('no page errors', app.errors.length === 0, app.errors[0]);
+    await app.close();
+  });
+
+  /* ---------------------------------------------------------------- */
+  section('the back scanned first, then the front', async (s) => {
+    const app = await openApp(browser, server, { shards: true, storage: ANTHROPIC, vision: () => ({ body: visionReply.anthropic(reply({})) }) });
+    const { page } = app;
+    const first = await scanned(page, photo('back', { ...NEAR, source: await cardBack() }));
+    s.check('it is known for a back, and what to do next is its front', first.shownBack && first.back === 'match' && /back of a card/i.test(first.name) && /scan its front/i.test(first.next), first.name + ' | ' + first.next);
+    s.check('no card is priced from it, and nothing is sent to be inspected', !/[$€]\s?\d/.test(await textOf(page, '#sum-worth')) && !first.vision.pending && app.net.vision.length === 0,
+      app.net.vision.length + ' request(s)');
+    s.check('what the back can say is said, and no more', /this back matches/i.test(first.real) && /good copy can match too/i.test(first.real), first.real);
+    const then = await scanned(page, photo('base1-4', NEAR)), carried = then.rows['Back of the card'] || {};
+    s.check('the front scanned next takes the back with it, and says where it is from', then.top === 'base1-4' && then.back === 'match' && carried.state === 'good' && /photo before/i.test(carried.say) &&
+      /front and back/i.test(then.real), carried.say);
+    const after = await scanned(page, photo('base1-58', NEAR));
+    s.check('and the card after that does not', after.back === null && !after.rows['Back of the card'], String(after.back));
+    s.check('no page errors', app.errors.length === 0, app.errors[0]);
+    await app.close();
+  });
+
+  /* ---------------------------------------------------------------- */
+  section('the detailed inspection: what is sent', async (s) => {
     let calls = 0;
     const app = await openApp(browser, server, {
       shards: true, storage: ANTHROPIC,
@@ -160,20 +431,20 @@ try {
     const st = await state(page);
     s.check('a clean answer makes the verdict "consistent with genuine"', st.verdict === 'consistent_with_genuine', st.verdict);
     s.check('and the summary at the top says so — it is redrawn when the check lands',
-      /Nothing looks wrong/.test(st.real) && /including the detailed visual comparison/.test(st.real), st.real.slice(0, 120));
+      /^Consistent with genuine/.test(st.real) && /fine print/.test(st.real) && (st.rows['Fine print'] || {}).state === 'good', st.real.slice(0, 120));
     s.check('no page errors', app.errors.length === 0, app.errors[0]);
     await app.close();
-  }
+  });
 
   /* ---------------------------------------------------------------- */
-  s.section('the detailed inspection: an identity that is not confirmed');
-  {
+  section('the detailed inspection: an identity that is not confirmed', async (s) => {
     const app = await openApp(browser, server, {
       shards: true, storage: ANTHROPIC,
       vision: () => ({ body: visionReply.anthropic(reply({ concerns: [serious], consistencyScore: 10 })) }),
     });
     const { page } = app;
-    await scan(page, await photo('sm12-241'));   // not in this build
+    await setAside(page, ['sm12-241']);   // a card this build does not know
+    await scan(page, await photo('sm12-241'));
     await visionSettled(page);
     const req = app.net.vision.find((r) => /\/v1\/messages/.test(r.url));
     const brief = briefOf(req);
@@ -182,15 +453,14 @@ try {
     const st = await state(page);
     s.check('and a low score given without a confirmed identity cannot make it "Red flags"', st.verdict !== 'red_flags',
       st.verdict + ' (vision ' + st.vision.score + ', identity confirmed ' + st.vision.identityConfirmed + ')');
-    s.check('the concern is still put in front of the reader', /found a problem/.test(st.real) && /not confidently identified/.test(st.real),
+    s.check('the concern is still put in front of the reader', /^Look closer/.test(st.real) && /holo pattern/.test(st.real) && /not told for certain which card/.test(st.blurb),
       st.real.slice(0, 160));
     s.check('no page errors', app.errors.length === 0, app.errors[0]);
     await app.close();
-  }
+  });
 
   /* ---------------------------------------------------------------- */
-  s.section('the detailed inspection: replies that are not a clean 0–100');
-  {
+  section('the detailed inspection: replies that are not a clean 0–100', async (s) => {
     let next = null;
     const app = await openApp(browser, server, {
       shards: true, storage: { 'pcs.anthropic.key': 'AIzaVerifyVerifyVerifyVerify00', 'pcs.vision.model': 'gemini-3.5-flash' },
@@ -204,6 +474,8 @@ try {
       ['no score at all', { consistencyScore: undefined }, (st) => st.vision.status !== 'ok' && /no usable score/.test(st.vision.whyShort)],
       ['imageUsable "false"', { imageUsable: 'false', unusableReason: 'too much glare' }, (st) => st.vision.status === 'insufficient_data'],
       ['a low score with nothing wrong named', { consistencyScore: 12 }, (st) => st.vision.status !== 'ok'],
+      ['a middling score, with its reason', { consistencyScore: 60, concerns: [{ ...serious, severity: 'moderate' }] },
+        (st) => st.vision.score === 60 && /^Look closer/.test(st.real) && /holo pattern/.test(st.real)],
     ];
     for (const [label, o, ok] of cases) {
       next = () => ({ body: visionReply.openai(reply(o)) });
@@ -215,21 +487,18 @@ try {
     }
     s.check('no page errors', app.errors.length === 0, app.errors[0]);
     await app.close();
-  }
+  });
 
   /* ---------------------------------------------------------------- */
-  s.section('the detailed inspection: a provider that fails or is slow');
-  {
+  section('the detailed inspection: a provider that fails or is slow', async (s) => {
     let mode = 'slow';
     const app = await openApp(browser, server, {
       shards: true, storage: ANTHROPIC,
       vision: async () => {
-        if (mode === 'slow') { await new Promise((r) => setTimeout(r, 8000)); return { body: visionReply.anthropic(reply({})) }; }
+        if (mode === 'slow') { await new Promise((r) => setTimeout(r, 6000)); return { body: visionReply.anthropic(reply({})) }; }
         if (mode === 'rejected') return { status: 401, body: { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } } };
         if (mode === 'rate') return { status: 429, body: { type: 'error', error: { type: 'rate_limit_error', message: 'Number of requests has exceeded your rate limit' } } };
-        if (mode === 'bad') return { status: 400, body: { type: 'error', error: { type: 'invalid_request_error', message: 'output_config.format.schema: maxItems is not supported' } } };
-        await new Promise((r) => setTimeout(r, 40000));
-        return { body: visionReply.anthropic(reply({})) };
+        return { status: 400, body: { type: 'error', error: { type: 'invalid_request_error', message: 'output_config.format.schema: maxItems is not supported' } } };
       },
     });
     const { page } = app;
@@ -239,7 +508,7 @@ try {
     await scan(page, file);
     const shownAfter = Date.now() - t0;
     const early = await state(page);
-    s.check('the report is on screen without waiting for the provider', shownAfter < 7000 && early.vision.pending,
+    s.check('the report is on screen without waiting for the provider', early.vision.pending,
       'report after ' + (shownAfter / 1000).toFixed(1) + ' s, vision ' + (early.vision.pending ? 'still running' : early.vision.status));
     s.check('with the price beside it', /\$/.test(await textOf(page, '#sum-worth')));
     await visionSettled(page);
@@ -268,19 +537,16 @@ try {
     s.check('a refused request shows the provider\'s own reason, not just "HTTP 400"',
       /maxItems is not supported/.test(st.vision.summary), st.vision.summary.slice(0, 140));
 
-    mode = 'hang';
-    await scan(page, file);
-    const answered = await visionSettled(page, 45000);
-    st = await state(page);
+    const hung = await hanging;
     s.check('a provider that never answers is abandoned after 30 seconds and says so',
-      answered && /did not answer within 30 seconds/.test(st.vision.whyShort || ''), st.vision.whyShort);
+      hung.answered && hung.after > 25000 && /did not answer within 30 seconds/.test(hung.st.vision.whyShort || '') && !hung.errors.length,
+      hung.st.vision.whyShort + ', after ' + (hung.after / 1000).toFixed(0) + ' s');
     s.check('no page errors', app.errors.length === 0, app.errors[0]);
     await app.close();
-  }
+  });
 
   /* ---------------------------------------------------------------- */
-  s.section('entering a key');
-  {
+  section('entering a key', async (s) => {
     let models = () => ({ body: { data: [{ id: 'claude-opus-5-5', type: 'model' }, { id: 'claude-haiku-5-5', type: 'model' }] } });
     let messages = () => ({ body: visionReply.anthropic(reply({})) });
     const app = await openApp(browser, server, {
@@ -291,7 +557,7 @@ try {
     await scan(page, await photo('base1-4'));
     const before = await textOf(page, '#sum-real');
     const enable = async (key) => {
-      await page.evaluate(() => { const d = document.getElementById('report-details'); if (d) d.open = true; });
+      await page.evaluate(() => { document.getElementById('deeper').open = true; });
       await page.fill('#vision-key', key);
       await page.click('#btn-vision-save');
       await page.waitForFunction(() => !/Checking/.test(document.getElementById('vision-state').textContent), null, { timeout: 30000 }).catch(() => {});
@@ -308,7 +574,7 @@ try {
       listed.length === 1 && listed[0].headers['x-api-key'] === 'sk-ant-verify-good', listed.length + ' model-list request(s)');
     s.check('and the model is taken from that list', r.stored[1] === 'claude-opus-5-5', String(r.stored[1]));
     s.check('it runs on the card on screen, and the summary at the top is redrawn',
-      /including the detailed visual comparison/.test(r.real) && r.real !== before, r.real.slice(0, 100));
+      /^Consistent with genuine/.test(r.real) && /fine print/.test(r.real) && r.real !== before, r.real.slice(0, 100));
     s.check('the panel says it has checked this card, not "it runs on the next scan"',
       /checked the card above/.test(r.state) && !/next scan/.test(r.state), r.state.slice(0, 120));
     await page.click('#btn-vision-clear');
@@ -327,17 +593,16 @@ try {
       !r.stored[0] && /rejected the first time it was used/.test(r.state), r.state.slice(0, 140));
     s.check('no page errors', app.errors.length === 0, app.errors[0]);
     await app.close();
-  }
+  });
 
   /* ---------------------------------------------------------------- */
-  s.section('a local model server that answers with a web page');
-  {
+  section('a local model server that answers with a web page', async (s) => {
     const app = await openApp(browser, server, {});
     const { page } = app;
     await page.route('http://localhost:11434/**', (route) => route.fulfill({
       status: 200, headers: { 'content-type': 'text/html', 'access-control-allow-origin': '*' }, body: '<html>captive portal</html>' }));
     await scan(page, await photo('base1-4'));   // the key panel lives in the report
-    await page.evaluate(() => { const d = document.getElementById('report-details'); if (d) d.open = true; });
+    await page.evaluate(() => { document.getElementById('deeper').open = true; });
     await page.fill('#vision-key', 'http://localhost:11434');
     await page.click('#btn-vision-save');
     const done = await page.waitForFunction(() => !/Checking/.test(document.getElementById('vision-state').textContent), null, { timeout: 20000 })
@@ -347,11 +612,10 @@ try {
     s.check('and says the address answered with something other than a model list', /not with a list of models/.test(text), text.slice(0, 140));
     s.check('without a page error', app.errors.length === 0, app.errors[0]);
     await app.close();
-  }
+  });
 
   /* ---------------------------------------------------------------- */
-  s.section('a key on a host that serves other people\'s pages');
-  {
+  section('a key on a host that serves other people\'s pages', async (s) => {
     const origin = 'https://raw.githack.com/someone/pokemon_app/branch/docs/';
     const app = await openApp(browser, server, { origin });
     const { page } = app;
@@ -376,10 +640,10 @@ try {
     await other.close();
     s.check('no page errors', app.errors.length === 0, app.errors[0]);
     await app.close();
-  }
+  });
+
   /* ---------------------------------------------------------------- */
-  s.section('picking a different card moves the authenticity half with it');
-  {
+  section('picking a different card moves the authenticity half with it', async (s) => {
     const app = await openApp(browser, server, { shards: true });
     const { page } = app;
     // Charizard's frame and text with Blastoise's artwork: the match reads it
@@ -393,13 +657,15 @@ try {
     }, null, { timeout: 20000 }).catch(() => {});
     const after = await state(page);
     s.check('the official-image comparison is made again against the card picked',
-      /Blastoise/.test(before.ref.summary) && !/Blastoise/.test(after.ref.summary),
+      /Blastoise/.test(before.ref.summary) && /Charizard/.test(after.ref.summary) && !/Blastoise/.test(after.ref.summary) && !vouched(after),
       'before: ' + before.ref.summary.slice(0, 70) + ' | after: ' + after.ref.summary.slice(0, 70));
-    s.check('and the summary is redrawn for it', after.real !== before.real || after.verdict !== before.verdict,
+    s.check('and the summary is redrawn for it', after.real !== before.real && after.name === 'Charizard',
       after.verdict + ' / ' + after.real.slice(0, 100));
     s.check('no page errors', app.errors.length === 0, app.errors[0]);
     await app.close();
-  }
+  });
+
+  await workThrough();
 } finally {
   await browser.close();
 }
@@ -414,7 +680,7 @@ try {
     const app = await openApp(camera, server, { shards: true });
     const { page } = app;
     await scan(page, await photo(scanned));
-    await page.evaluate(() => { const d = document.getElementById('report-details'); if (d) d.open = true; });
+    await page.evaluate(() => { document.getElementById('deeper').open = true; });
     await page.click('#btn-surface-start');
     await page.waitForFunction(() => {
       const t = document.getElementById('surface-state').textContent;

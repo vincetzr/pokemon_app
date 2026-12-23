@@ -478,6 +478,95 @@ export async function lit(name, source, draw) {
   });
 }
 
+/** Where each part of a card is, as shares of its width and height, well inside the frame that is the same on every card of its era. */
+const ALTERED = {
+  name: { x: 0.2, y: 0.045, w: 0.72, h: 0.05 },
+  art: { x: 0.3, y: 0.18, w: 0.4, h: 0.26 },
+  strip: { x: 0.06, y: 0.952, w: 0.88, h: 0.026 },
+};
+
+/**
+ * A card with one part of it altered, as a flattened card image: the same place
+ * on another card, `from`, pasted over it. These are the finer relations of
+ * counterfeit()'s artswap: another card's name line, a patch in the middle of
+ * the artwork, or another card's number along the bottom.
+ */
+export async function altered(id, part, from) {
+  const box = ALTERED[part];
+  if (!box) throw new Error('unknown part ' + part);
+  return cached(keyOf('altered-' + id + '-' + part, { from, box, v: 1 }) + '.png', async (out) => {
+    const { width: W, height: H } = await sharp(cardImage(id)).metadata();
+    const left = Math.round(W * box.x), top = Math.round(H * box.y);
+    const patch = await sharp(await sharp(cardImage(from)).resize({ width: W, height: H, fit: 'fill' }).png().toBuffer())
+      .extract({ left, top, width: Math.round(W * box.w), height: Math.round(H * box.h) }).png().toBuffer();
+    await sharp(cardImage(id)).ensureAlpha().composite([{ input: patch, left, top }]).png().toFile(out);
+  });
+}
+
+/**
+ * The back of a card as a flattened image, from the first of the page's two
+ * official pictures of it, with the corners a card has:
+ *
+ *   hue      its colours turned by so many degrees (the wrong blue)
+ *   covered  a block of this plain colour over part of it, as a label or a finger
+ *
+ * A check that wants a second opinion of it rather than the picture agreeing
+ * with itself has the page fetch only the other one.
+ */
+export async function cardBack({ hue = 0, covered: over = null } = {}) {
+  return cached(keyOf('back', { hue, over, v: 1 }) + '.png', async (out) => {
+    const src = join(DOCS, 'pictures', 'back-1.webp'), { width: W, height: H } = await sharp(src).metadata();
+    const svg = (inner) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">${inner}</svg>`);
+    const layers = over ? [{ input: svg(`<rect x="${0.2 * W}" y="${0.62 * H}" width="${0.32 * W}" height="${0.16 * H}" fill="${over}"/>`) }] : [];
+    layers.push({ input: svg(`<rect width="${W}" height="${H}" rx="${0.0465 * W}" fill="#fff"/>`), blend: 'dest-in' });
+    const card = hue ? sharp(await sharp(src).modulate({ hue }).png().toBuffer()) : sharp(src);
+    await card.ensureAlpha().composite(layers).png().toFile(out);
+  });
+}
+
+const FOILS = ['stars', 'lines', 'reverse'];
+
+/**
+ * What light does on foil, as the SVG lit() adds to a card's picture: star
+ * confetti in the art window (an old holo), fine diagonal lines over the whole
+ * card (a V), or a Poké Ball pattern everywhere but the art (a reverse holo).
+ * Seeded, so it is the same foil on every machine, and brightest in one band
+ * across the card, because light on foil is nowhere even.
+ */
+export const foil = (kind) => (W, H) => {
+  const r = rng(FOILS.indexOf(kind) * 7919 + 5005), mm = W / 63, n = (v) => v.toFixed(1), out = [];
+  const tint = () => `hsl(${Math.round(r() * 360)} 90% 80%)`;
+  if (kind === 'stars') {
+    for (let i = 0; i < 230; i++) {
+      const R = mm * (0.6 + 1.3 * r()), cx = W * (0.09 + 0.82 * r()), cy = H * (0.11 + 0.42 * r());
+      const points = Array.from({ length: 10 }, (_, k) => { const a = Math.PI * k / 5, q = k % 2 ? R * 0.4 : R; return n(cx + q * Math.sin(a)) + ',' + n(cy - q * Math.cos(a)); });
+      out.push(`<polygon fill="${tint()}" opacity="${(0.45 + 0.55 * r()).toFixed(2)}" points="${points.join(' ')}"/>`);
+    }
+  } else if (kind === 'lines') {
+    for (let x = -0.6 * H; x < W; x += mm * 0.95) out.push(`<line x1="${n(x)}" y1="${H}" x2="${n(x + 0.6 * H)}" y2="0" stroke="${tint()}" stroke-width="${n(mm * 0.42)}"/>`);
+  } else {
+    for (let y = 0, row = 0; y < H; y += mm * 5, row++) {
+      for (let x = (row % 2) * mm * 2.5; x < W; x += mm * 5) {
+        if (x > 0.08 * W && x < 0.92 * W && y > 0.1 * H && y < 0.54 * H) continue;
+        out.push(`<path fill="${tint()}" d="M${n(x - mm * 1.5)} ${n(y)}a${n(mm * 1.5)} ${n(mm * 1.5)} 0 1 1 ${n(mm * 3)} 0h${n(-mm)}a${n(mm / 2)} ${n(mm / 2)} 0 1 0 ${n(-mm)} 0z` +
+          `M${n(x - mm * 1.5)} ${n(y + mm * 0.4)}a${n(mm * 1.5)} ${n(mm * 1.5)} 0 0 0 ${n(mm * 3)} 0z"/>`);
+      }
+    }
+  }
+  const turn = Math.round(360 * r()), peak = (0.35 + 0.3 * r()).toFixed(2);
+  return `<defs><linearGradient id="g" gradientTransform="rotate(${turn} 0.5 0.5)"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/>` +
+    `<stop offset="${peak}" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0.35"/></linearGradient>` +
+    `<mask id="m"><rect width="${W}" height="${H}" fill="url(#g)"/></mask></defs><g mask="url(#m)" opacity="0.8">${out.join('')}</g>`;
+};
+
+/** A lamp's reflection that has gone all the way to white, over the bottom strip or over the attack text. */
+const LAMPS = { number: [0.5, 0.965, 0.75, 0.07], text: [0.5, 0.725, 0.78, 0.18] };
+export const lamp = (over) => (W, H) => {
+  const [cx, cy, rx, ry] = LAMPS[over];
+  return `<defs><filter id="s" x="-20%" y="-60%" width="140%" height="220%"><feGaussianBlur stdDeviation="${(0.012 * W).toFixed(1)}"/></filter></defs>` +
+    `<ellipse cx="${cx * W}" cy="${cy * H}" rx="${rx * W}" ry="${ry * H}" fill="#fff" filter="url(#s)"/>`;
+};
+
 /**
  * What a hand-held photo does to a flattened card, in seven kinds: the frame a
  * little tight and tilted (the frame is never on the card's edge), an exposure
