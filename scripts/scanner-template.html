@@ -1293,7 +1293,7 @@ const SHARD_INDEX = 'corpus/index.json';
  * with no key in the URL a browser that had them — the owner's iPad — kept its
  * copy however the files changed. Bump this whenever docs/corpus is rewritten.
  */
-const SHARDS_VERSION = '2026-12-04';
+const SHARDS_VERSION = '2026-12-23';
 const shardUrl = (name) => new URL(name + '?v=' + encodeURIComponent(SHARDS_VERSION), location.href).href;
 
 async function loadExtraCards() {
@@ -3110,6 +3110,25 @@ function blurAbstention() {
 /** How long to wait for one official picture before going on without it. */
 const REFERENCE_TIMEOUT_MS = 8000;
 
+/** Each Base Set card's two prints: the common one, whose picture frame throws a shadow, and the earlier Shadowless. By family. */
+let PRINTS = null;
+/**
+ * The prints of one card that look different from each other. For nearly every
+ * card that is the card itself; for Base Set it is the common print and the
+ * Shadowless one, which sell at very different prices. A foil pattern is not a
+ * print: the official pictures do not show it.
+ */
+function printsOf(card) {
+  if (!PRINTS || PRINTS.of !== CARDS.length) {
+    PRINTS = new Map();
+    PRINTS.of = CARDS.length;
+    for (const c of CARDS) if (/shadowless/i.test(c.setName || '')) PRINTS.set(family(c), [null, c]);
+    for (const c of CARDS) { const two = PRINTS.size && !particularVersion(c) && PRINTS.get(family(c)); if (two && !two[0]) two[0] = c; }
+  }
+  const two = PRINTS.get(family(card));
+  return two && two[0] ? two : [card];
+}
+
 /**
  * Where a card's official picture can be fetched from, best first.
  *
@@ -3119,20 +3138,27 @@ const REFERENCE_TIMEOUT_MS = 8000;
  * a particular PRODUCT (a Shadowless card, a Poke Ball pattern, a Japanese
  * printing) is shown by TCGplayer's picture of that product, because the
  * database has one picture for all of them.
+ *
+ * Base Set is the exception that cost most. Every publisher's scans of it are
+ * of the rare Shadowless 1st Edition, whose lettering and frame are not those
+ * of the common print — so of 22 common Base Set cards all 22 were taken for
+ * their Base Set 2 reprints, which are. The common print is shown by
+ * TCGplayer's own small picture of it first, and the database's picture stands
+ * for the Shadowless one.
  */
 function officialPictures(card) {
   if (!card) return [];
   const id = String(card.id || ''), urls = [];
   const pid = id.slice(0, 4) === 'tcg-' ? id.slice(4) : String(card.product || (card.conditions && card.conditions.productId) || '');
   const product = /^\d+$/.test(pid) ? 'https://tcgplayer-cdn.tcgplayer.com/product/' + pid + '_in_1000x1000.jpg' : null;
-  if ((particularVersion(card) || (card.language && card.language !== 'English')) && product) return [product];
-  const alias = card.tcgdex || CARD_ALIASES[id];
+  const alias = card.tcgdex || CARD_ALIASES[id], two = printsOf(card), less = two.length > 1 && card === two[1];
+  if (!less && (particularVersion(card) || (card.language && card.language !== 'English')) && product) return [product];
   if (card.image) urls.push(card.image + '/high.webp');
   else if (alias && !card.tcgdex) {
     const cut = alias.lastIndexOf('-'), set = alias.slice(0, cut), serie = CATALOGUE.series[set];
     if (serie) urls.push('https://assets.tcgdex.net/en/' + serie + '/' + set + '/' + encodeURIComponent(alias.slice(cut + 1)) + '/high.webp');
   }
-  if (product) urls.push(product);
+  if (product) { if (two.length > 1 && !less) urls.unshift(product); else urls.push(product); }
   const m = /^([a-z0-9]+)-([a-z0-9]+)$/i.exec(id);
   if (m && !card.tcgdex) urls.push('https://images.pokemontcg.io/' + m[1] + '/' + m[2] + '_hires.png');
   return urls;
@@ -3444,6 +3470,8 @@ const LAY_PASSES = [[2, 16, 8, 12, false], [1, 20, 4, 20, false], [0, 24, 4, 36,
 const LAY_MIN_TILES = 14;
 /** How much softer than the picture the photo might be: Gaussian widths tried, in pixels of the 600-wide grid. */
 const LAY_SOFTNESS = [0, 0.8, 1.4, 2.1, 3];
+/** A picture narrower than this is softer than a good photo, and then it is the photo that is made softer. */
+const LAY_COARSE = 480;
 
 /**
  * Lay the photo over one picture. Null when the two do not correspond — which
@@ -3474,7 +3502,19 @@ function layOver(photo, picture, colour) {
     map = fit;
   }
   const seen = pictureThrough(px, map, colour);
-  const layer = { picture, map, err: map.err, held: map.held, bare: seen.bare, rgb: seen.rgb, sharp: seen.luma, luma: seen.luma };
+  // `photo` is the photo as it is compared with this picture, `luma` the
+  // picture as it is compared with the photo: one of the two made as soft as the
+  // other.
+  const layer = { picture, map, err: map.err, held: map.held, bare: seen.bare, rgb: seen.rgb, sharp: seen.luma, luma: seen.luma,
+    photo: photo.levels[0], noise: null, coarse: 0 };
+  if (picture.naturalWidth < LAY_COARSE) {
+    layer.coarse = softnessOf(photo, layer, true);
+    if (layer.coarse) {
+      layer.photo = blurred(photo.levels[0], LAY_W, LAY_H, layer.coarse);
+      layer.noise = layNoise(photo, layer);
+      return layer;
+    }
+  }
   // A photo is always softer than the official picture, and small print is the
   // first thing softness takes: blurred digits against crisp ones agree no
   // better than two different numbers do. So the picture is given the photo's
@@ -3489,15 +3529,32 @@ function layOver(photo, picture, colour) {
   return layer;
 }
 
-/** The blur that makes a picture agree best with the photo, over a spread of its busier tiles. */
-function softnessOf(photo, layer) {
+/**
+ * Two layers read at one sharpness.
+ *
+ * The only picture there is of the common Base Set print is 320 pixels wide.
+ * Beside a sharp picture of its reprint everything on it is a little soft, and
+ * the photo then looks more like the reprint for no better reason than that. So
+ * the sharp one, and the photo with it, are seen as the small one would have
+ * shown them.
+ */
+function evened(photo, A, B) {
+  if (!A.coarse === !B.coarse) return [A, B];
+  const soft = A.coarse ? A : B, sharp = A.coarse ? B : A;
+  const matched = { ...sharp, luma: blurred(sharp.sharp, LAY_W, LAY_H, Math.hypot(soft.coarse, photo.soft || 0)), photo: soft.photo, noise: soft.noise };
+  return A.coarse ? [A, matched] : [matched, B];
+}
+
+/** The blur that makes a picture agree best with the photo — or, `other` way round, the photo with a small picture — over a spread of its busier tiles. */
+function softnessOf(photo, layer, other) {
   let best = 0, most = -1;
   for (const sigma of LAY_SOFTNESS) {
-    const luma = blurred(layer.sharp, LAY_W, LAY_H, sigma);
+    const picture = other ? layer.sharp : blurred(layer.sharp, LAY_W, LAY_H, sigma);
+    const mine = other ? blurred(photo.levels[0], LAY_W, LAY_H, sigma) : photo.levels[0];
     let sum = 0, n = 0;
     for (let y = 14; y + LAY_TILE <= LAY_H - 14; y += 58) {
       for (let x = 14; x + LAY_TILE <= LAY_W - 14; x += 54) {
-        if (!layReadable(photo, x, y) || !fitTile(photo.levels[0], luma, LAY_W, LAY_H, x, y, LAY_TILE, 1, 60)) continue;
+        if (!layReadable(photo, x, y) || !fitTile(mine, picture, LAY_W, LAY_H, x, y, LAY_TILE, 1, 60)) continue;
         if (TILE.v > 0.4) { sum += TILE.v; n++; }
       }
     }
@@ -3533,8 +3590,8 @@ function layReadable(photo, x, y) {
  * already known to match.
  */
 function layAgreement(photo, layer, x, y, reach) {
-  if (!fitTile(photo.levels[0], layer.luma, LAY_W, LAY_H, x, y, LAY_TILE, reach || 2, 25)) return null;
-  const grain = photo.noise || 0, seen = TILE.spread;
+  if (!fitTile(layer.photo, layer.luma, LAY_W, LAY_H, x, y, LAY_TILE, reach || 2, 25)) return null;
+  const grain = (layer.noise === null ? photo.noise : layer.noise) || 0, seen = TILE.spread;
   if (!grain) return TILE.v;
   const printed = seen - grain;
   return printed < grain * 0.8 ? null : Math.min(1, TILE.v * Math.sqrt(seen / printed));
@@ -3546,7 +3603,7 @@ function layNoise(photo, layer) {
   for (let y = 14; y + LAY_TILE <= LAY_H - 14; y += 40) {
     for (let x = 14; x + LAY_TILE <= LAY_W - 14; x += 40) {
       if (!layReadable(photo, x, y) || !layCovered(layer, x, y)) continue;
-      if (fitTile(photo.levels[0], layer.luma, LAY_W, LAY_H, x, y, LAY_TILE, 2, 4) && TILE.v > 0.5) left.push(TILE.spread * (1 - TILE.v * TILE.v));
+      if (fitTile(layer.photo, layer.luma, LAY_W, LAY_H, x, y, LAY_TILE, 2, 4) && TILE.v > 0.5) left.push(TILE.spread * (1 - TILE.v * TILE.v));
     }
   }
   // The quieter third: what is left of a tile holds the grain and also every
@@ -3574,6 +3631,7 @@ const LAY_STRIP_SAYS = { weight: 0.02, margin: 0.12 };
  * except in the number.
  */
 function tellApart(photo, A, B) {
+  [A, B] = evened(photo, A, B);
   const like = (x, y) => {
     let v = null;
     if (fitTile(A.luma, B.luma, LAY_W, LAY_H, x, y, LAY_TILE, 2, 25)) v = TILE.v;
@@ -3656,7 +3714,7 @@ function levelled(luma, x0, y0, out) {
 
 /** One tile of photo against one of picture: what they share, and what each has. */
 function printShared(photo, layer, x, y, dx, dy) {
-  const mine = levelled(photo.levels[0], x, y, PRINT_A), own = levelled(layer.luma, x + dx, y + dy, PRINT_B);
+  const mine = levelled(layer.photo, x, y, PRINT_A), own = levelled(layer.luma, x + dx, y + dy, PRINT_B);
   let both = 0;
   for (let k = 0; k < PRINT_A.length; k++) both += PRINT_A[k] * PRINT_B[k];
   return { both, mine, own };
@@ -3720,7 +3778,7 @@ function layCheck(photo, layer) {
       // pixels off in one corner, and a number that IS there is found there. One
       // that is not is not found by looking further.
       if (v < 0.7) v = Math.max(v, layAgreement(photo, layer, x, y, 5) || 0);
-      const mine = tileLight(photo.levels[0], x, y);
+      const mine = tileLight(layer.photo, x, y);
       tiles.push({ x, y, v, down, light: mine.mean, own: theirs.mean, contrast: mine.spread / Math.max(1, theirs.spread),
         shared: printShared(photo, layer, x, y, 0, 0) });
     }
@@ -4007,22 +4065,28 @@ async function lookCloser(id, limit) {
     const entries = named
       ? list.filter((e) => nameKey(e.card) === nameKey(top.card) && top.score - e.score <= LOOK.within).slice(0, LOOK.printings)
       : list.slice(0, turn ? LOOK.turned : LOOK.cards);
-    const pictures = await Promise.all(entries.map((e) => officialPicture(e.card)));
-    asked += entries.length;
-    fetched += pictures.filter(Boolean).length;
+    // Each print of a card is laid over on its own; a card is as good as its best.
+    const spread = (group) => group.flatMap((e) => printsOf(e.card).map((print, i, all) => ({ entry: all.length > 1 && e.card !== all[0] ? { ...e, card: all[0] } : e, print })));
+    const fetchAll = async (group) => {
+      const images = await Promise.all(group.map((g) => officialPicture(g.print)));
+      asked += group.length;
+      fetched += images.filter(Boolean).length;
+      return images;
+    };
+    const first = spread(entries), pictures = await fetchAll(first);
     if (!pictures.some(Boolean)) continue;
 
     const photo = layPhoto(reading.rect), laid = [], unseen = [];
     const lay = async (group, images) => {
       for (let i = 0; i < group.length; i++) {
-        if (!images[i]) { unseen.push(group[i]); continue; }
+        if (!images[i]) { unseen.push(group[i].entry); continue; }
         const layer = layOver(photo, images[i]);
         const check = layer && layCheck(photo, layer);
-        if (check && layAccepted(check)) laid.push({ entry: group[i], layer, check });
+        if (check && layAccepted(check)) laid.push({ ...group[i], layer, check });
         await yieldToPaint();
       }
     };
-    await lay(entries, pictures);
+    await lay(first, pictures);
     if (!laid.length) continue;
 
     // That is the picture. Now every other printing of it, whether or not the
@@ -4034,10 +4098,8 @@ async function lookCloser(id, limit) {
         { card, score: front.entry.score, probability: 0, nameProbability: 0, versions: [card] })
       .slice(0, LOOK.twins);
     if (more.length) {
-      const images = await Promise.all(more.map((e) => officialPicture(e.card)));
-      asked += more.length;
-      fetched += images.filter(Boolean).length;
-      await lay(more, images);
+      const group = spread(more);
+      await lay(group, await fetchAll(group));
     }
 
     // The best of them, by asking which of two the photo is of until one is left.
@@ -4048,14 +4110,19 @@ async function lookCloser(id, limit) {
       if (other === best) continue;
       const r = tellApart(photo, best.layer, other.layer);
       other.lost = r;
-      if (!(r.margin >= LOOK.margin && r.weight >= LOOK.weight)) ties.push(other);
+      other.clear = r.margin >= LOOK.margin && r.weight >= LOOK.weight;
+      // Two prints of one card are not two cards: only which print it is stays open.
+      if (!other.clear && family(other.entry.card) !== family(best.entry.card) &&
+          !ties.some((t) => family(t.entry.card) === family(other.entry.card))) ties.push(other);
     }
     found = { reading, photo, best, ties, laid, unseen };
     break;
   }
   if (!found) return { confirmed: false, asked, fetched };
 
-  const { reading, best, ties, unseen } = found, c = best.check;
+  const { reading, best, ties, laid, unseen } = found, c = best.check, mine = family(best.entry.card);
+  // Which print it is, where the card has two and the photo tells them apart.
+  const print = printsOf(best.entry.card).length > 1 && laid.every((x) => x === best || family(x.entry.card) !== mine || x.clear) ? best.print : null;
   // The same picture under other words is another language's printing.
   const words = layWords(c), number = layNumber(c), wording = layWording(c);
 
@@ -4063,10 +4130,10 @@ async function lookCloser(id, limit) {
   const same = [best, ...ties].map((x) => x.entry);
   const shares = same.map((e) => Math.max(1e-6, e.probability || 0)), all = shares.reduce((a, b) => a + b, 0);
   // A printing whose picture could not be fetched has not been ruled out.
-  const open = unseen.reduce((sum, e) => sum + (nameKey(e.card) === nameKey(best.entry.card) ? Math.max(0.12, e.probability || 0) : 0), 0);
+  const open = unseen.reduce((sum, e) => sum + (nameKey(e.card) === nameKey(best.entry.card) && family(e.card) !== mine ? Math.max(0.12, e.probability || 0) : 0), 0);
   // Nor has one this build does not carry, when the number is not this one's.
   const held = Math.max(0, MATCH_MAX_SHOWN - open) * (number && words ? 1 : 0.5);
-  const order = [...same, ...reading.list.filter((e) => !same.includes(e))];
+  const order = [...same, ...reading.list.filter((e) => !same.some((x) => family(x.card) === family(e.card)))];
   const rest = 1 - held, restAll = order.slice(same.length).reduce((sum, e) => sum + (e.probability || 0), 0) || 1;
   const candidates = order.map((e, i) => ({
     ...e,
@@ -4083,8 +4150,8 @@ async function lookCloser(id, limit) {
     [id.image, id.alternate] = [id.alternate, id.image];
     id.halfTurned = reading.turned;
   }
-  return { confirmed: true, words, number, wording, check: c, layer: best.layer, photo: found.photo, card: best.entry.card,
-    ties: ties.map((x) => x.entry.card), rivals: found.laid.filter((x) => x.lost).map((x) => ({ card: x.entry.card, ...x.lost })), asked, fetched };
+  return { confirmed: true, words, number, wording, check: c, layer: best.layer, photo: found.photo, card: best.entry.card, print,
+    ties: ties.map((x) => x.entry.card), rivals: laid.filter((x) => x.lost).map((x) => ({ card: x.entry.card, print: x.print, ...x.lost })), asked, fetched };
 }
 
 /** The parts of a card, as the report lists them and as a sentence names them. */
@@ -4199,17 +4266,18 @@ async function referenceSignal(readings, candidate, ctx) {
     return stand('error', 'No official picture of this card is published anywhere this page can fetch from.',
       'has no official picture of this card to compare with');
   }
-  const picture = await officialPicture(card);
+  // Already laid over it to settle the match (lookCloser), unless the reader
+  // has picked another card since; then both ways up are tried again.
+  const look = ctx.look && ctx.look.confirmed && ctx.look.layer && family(ctx.look.card) === family(card) ? ctx.look : null;
+  const print = (look && look.print) || card;
+  const picture = look ? look.layer.picture : await officialPicture(card);
   if (!picture) {
     return stand('error', 'The official picture of this card could not be fetched, so nothing was compared.',
       'could not fetch the official picture');
   }
 
-  // Already laid over it to settle the match (lookCloser), unless the reader
-  // has picked another card since; then both ways up are tried again.
-  const look = ctx.look;
   let found = null, flip = false;
-  if (look && look.confirmed && look.layer && look.card === card) {
+  if (look) {
     found = comparePrint(look.photo, picture, { layer: look.layer, check: look.check });
   } else {
     for (const [turned, rect] of [[false, readings.image], [true, readings.alternate]]) {
@@ -4227,7 +4295,7 @@ async function referenceSignal(readings, candidate, ctx) {
   const doubts = () => found.colourOff || found.parts.some((p) => p.state === 'differs');
   let opinions = 1;
   if (doubts()) {
-    for await (const other of otherPictures(card, picture)) {
+    for await (const other of otherPictures(print, picture)) {
       const again = comparePrint(found.photo, other);
       if (!again) continue;
       opinions++;
@@ -4244,8 +4312,8 @@ async function referenceSignal(readings, candidate, ctx) {
   const { parts, colour, colourOff, colourState, words, check, layer } = found;
   const differs = parts.filter((p) => p.state === 'differs'), hidden = parts.filter((p) => p.state === 'hidden');
   const matched = parts.filter((p) => p.state === 'match');
-  const read = check.tiles.length, print = LAY_REGIONS.reduce((n, [part]) => n + check[part].of, 0);
-  const share = Math.min(1, read / Math.max(1, print));
+  const read = check.tiles.length, printed = LAY_REGIONS.reduce((n, [part]) => n + check[part].of, 0);
+  const share = Math.min(1, read / Math.max(1, printed));
   const base = {
     id: ID, label: LABEL, weight: REFERENCE_WEIGHT, orientationFlipped: flip,
     parts: parts.map(({ part, state, seen, where }) => ({ part, state, seen, where })), colour: colourState, colourOff, words, opinions,
@@ -4255,7 +4323,7 @@ async function referenceSignal(readings, candidate, ctx) {
       printPresent: parts.map((p) => p.part + ' ' + (p.kept === null ? '–' : p.kept.toFixed(2))).join(', '),
       coloursTurned: colour ? colour.turn.toFixed(1) + '°' : '–',
       colourStrength: colour ? colour.strength.toFixed(2) : '–',
-      tilesRead: read + ' of ' + print,
+      tilesRead: read + ' of ' + printed,
       linedUpWithin: layer.err.toFixed(2) + ' px',
       officialPicture: layer.picture.naturalWidth + '×' + layer.picture.naturalHeight,
     },
@@ -8765,7 +8833,7 @@ async function analyzeSource(source, onStep, opts) {
     readings: { image: id.image, alternate: id.alternate },
     referenceFlipped: flipped,
     // What the official pictures settled (lookCloser), without the pixels.
-    look: look && { confirmed: look.confirmed, words: look.words, number: look.number, wording: look.wording, card: look.card,
+    look: look && { confirmed: look.confirmed, words: look.words, number: look.number, wording: look.wording, card: look.card, print: look.print,
       ties: look.ties || [], rivals: look.rivals || [], asked: look.asked, fetched: look.fetched },
     // The card the comparison was made against, and whether the visual
     // inspection is still to be started once this is on screen.
