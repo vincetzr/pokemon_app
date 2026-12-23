@@ -1,55 +1,41 @@
-# The standalone scanner
+# The scanner, as served
 
-`index.html` is the whole scanner in one file — camera, card detection,
-authenticity checks, 2,023 baked cards with prices, and the matcher. No
-server, no network at run time.
+`index.html` is the whole app: the camera, the matcher, the checks, the report and 2,148 cards. Nothing here needs a server. What the page is for,
+how it is built and how well it does are in the [main README](../README.md).
 
-## Why this exists as a file
+## What is in this folder
 
-The live viewfinder needs `getUserMedia`, and a page only gets a camera if
-the page it is embedded in grants one. Embedded in a chat panel or a preview
-frame, it never will, and nothing inside the page can change that — the
-permission belongs to the outer page. Served as a page in its own right over
-HTTPS, the browser asks the user directly and the scanner works: alignment
-frame, live coaching, automatic capture when the card sits square and still
-inside the frame.
+| | size | loaded |
+|---|---|---|
+| `index.html` | 8.4 MB, 5.1 MB compressed | first |
+| `corpus/`, `catalogue/` | 17 MB, 12 MB compressed: 20,998 more cards | in the background, once the page runs |
+| `history/` | 17 MB in 192 files | one file per card looked up |
+| `pictures/` | two pictures of the back of a card | when a photo of a back is checked |
 
-## Serving it
+Without the folders beside it the page still works on its own 2,148 cards.
 
-GitHub Pages, from this `docs/` folder — Settings → Pages → Source: *Deploy
-from a branch*, then pick the branch and `/docs`. It lands at
-`https://<owner>.github.io/pokemon_app/`.
+`index.html` is generated. Do not edit it: edit `scripts/scanner-template.html` and run `npm run rebuild:scanner`.
 
-Anything that serves a static file over HTTPS works equally well. HTTPS is
-not optional: browsers only expose a camera on a secure origin.
+## Where it can be opened
 
-Add it to the Home Screen and it opens without browser chrome, which is how
-the viewfinder gets the whole screen.
+A browser only gives a camera to a page served over **HTTPS**, and only if the page is not embedded in another one that refuses. So the page works
+opened by its own address, and shows a note with that address when it finds itself in a preview pane.
 
-## The document head
+- **From this repository, as it is:** `https://raw.githack.com/<owner>/<repo>/<branch>/docs/index.html`. A copy just pushed can take a few minutes
+  to appear.
+- **GitHub Pages:** Settings → Pages → *Deploy from a branch*, then the branch and `/docs`.
+- **Any other static host.** Serve the folder as it is. Set `SCANNER_URL` to the address when running `npm run build:scanner`, so that the note above
+  names the right one.
 
-`index.html` is a complete document — doctype, charset, viewport, icon. That
-sounds like boilerplate and is not: the page began life as an artifact body,
-where the platform supplies all of it at publish time. Served as a file of its
-own, nothing does, and a browser with no doctype lays the page out in quirks
-mode against a 980px viewport — on a tablet, the whole scanner rendered
-shrunk into a corner. `test-served.mjs` measures `document.compatMode` and the
-layout width over HTTP rather than trusting the markup.
+Added to the Home Screen it opens without the browser's bars, which gives the viewfinder the whole screen.
 
-## Rebuilding it
+## What it asks the network for
 
-The file is generated, not hand-edited. Edit `scripts/scanner-template.html`,
-which is the page with a `__CORPUS__` placeholder where the data island goes.
+| host | what for | what it learns |
+|---|---|---|
+| the page's own | cards, price history | |
+| `api.tcgdex.net` | today's prices of a card | which card |
+| `assets.tcgdex.net`, `tcgplayer-cdn.tcgplayer.com`, `images.pokemontcg.io` | the official pictures a photo is compared with | which cards were candidates |
+| Google, Anthropic, Groq, OpenRouter or a server of your own, whichever you chose | the AI inspection, only if you turned it on and gave it a key | the photo |
 
-    npm run bake            # the Pokemon TCG API      → /tmp/bake/corpus.json
-    npm run bake:catalogue  # the TCGplayer catalogue  → /tmp/bake/tcgcsv.json
-    npm run build:scanner   # template + corpora       → docs/index.html
-
-Both bakes are slow and resumable, and both write where `BAKE_OUT` points if
-you would rather they did not use `/tmp`; `build:scanner` reads from
-`BAKE_DIR`. The second bake is not optional in practice — it is the only
-source of Japanese printings and of Base Set (Shadowless), which TCGplayer
-keeps as its own group with its own product ids and so its own prices. A
-build without it is short about a quarter of the cards, and says so.
-
-Given the same two corpora the build is byte-for-byte reproducible.
+Your key is kept in that browser and sent only to the company it belongs to. No key may ever be put in this folder: everything in it is public.

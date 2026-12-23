@@ -29,7 +29,6 @@ const PER_SHARD = Number(process.argv[4] || 400);
    produced a given entry. */
 const DESC_FULL = { w: 16, h: 22 };
 const DESC_ART = { w: 16, h: 16 };
-const DESC_COARSE = { w: 8, h: 11 };
 const ART_WINDOW = { x: 0.09, y: 0.11, width: 0.82, height: 0.42 };
 const THUMB_W = 68;
 
@@ -52,12 +51,10 @@ async function describeThumb(b64) {
     width: Math.max(1, Math.round(ART_WINDOW.width * meta.width)),
     height: Math.max(1, Math.round(ART_WINDOW.height * meta.height)),
   }).resize(DESC_ART.w, DESC_ART.h, { fit: 'fill' }).raw().toBuffer();
-  const coarse = await sharp(buf).greyscale().resize(DESC_COARSE.w, DESC_COARSE.h, { fit: 'fill' }).raw().toBuffer();
   const thumb = await sharp(buf).resize({ width: THUMB_W }).webp({ quality: 58 }).toBuffer();
   return {
     gr: toB64(rankNormalise(Array.from(full))),
     ar: toB64(rankNormalise(Array.from(art))),
-    gc: toB64(rankNormalise(Array.from(coarse))),
     thumb: thumb.toString('base64'),
   };
 }
@@ -109,8 +106,9 @@ for (const card of extra.cards) {
   }
   try {
     const d = await describeThumb(card.thumb);
-    card.gr = d.gr; card.ar = d.ar; card.gc = d.gc; card.thumb = d.thumb;
-  } catch { /* a card without descriptors still matches on the hashes */ }
+    card.gr = d.gr; card.ar = d.ar; card.thumb = d.thumb;
+  } catch { /* a card without a fingerprint cannot be recognised, only searched for */ }
+  for (const key of ['hashFull', 'hashArt', 'sig', 'series']) delete card[key];   // nothing reads them
   fresh.push(card);
 }
 

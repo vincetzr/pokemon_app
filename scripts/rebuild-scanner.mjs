@@ -11,18 +11,23 @@
  * than the data, the documented build path simply does not run.
  *
  * Every value the full build injects is already in the committed page: the
- * corpus island, the card count, the bake date, the served URL and the set
- * list. This recovers them from there and injects them into the CURRENT
- * template, with the same substitution rules build-scanner.mjs uses.
+ * corpus island, the card count, the bake date and the served URL. This
+ * recovers them from there and injects them into the CURRENT template, with
+ * the same substitution rules build-scanner.mjs uses.
  *
  * It refuses to write unless it can prove it understood the committed page:
  * the values it recovered, substituted back into the COMMITTED template, must
  * reproduce the committed page byte for byte. A misaligned extraction cannot
  * pass that check, so it cannot quietly write a page with a truncated corpus
  * or a placeholder value spliced into the wrong place.
+ *
+ * Nor does it throw a new bake away. A page on disk with other cards than the
+ * committed one comes from a full build that is not committed yet: that page
+ * passes --check if it matches the template, and is only overwritten with the
+ * committed cards on --force.
  */
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,10 +36,11 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TEMPLATE = resolve(ROOT, 'scripts/scanner-template.html');
 const OUT = resolve(ROOT, 'docs/index.html');
 const CHECK = process.argv.includes('--check');
+const FORCE = process.argv.includes('--force');
 
 /** The placeholders build-scanner.mjs fills, and how: the corpus once, the rest everywhere. */
 const ONCE = ['__CORPUS__'];
-const EVERYWHERE = ['__CARDCOUNT__', '__BAKEDATE__', '__SCANNERURL__', '__SETLIST__'];
+const EVERYWHERE = ['__CARDCOUNT__', '__BAKEDATE__', '__SCANNERURL__'];
 const ALL = [...ONCE, ...EVERYWHERE];
 const TOKEN = new RegExp('(' + ALL.join('|') + ')', 'g');
 
@@ -46,8 +52,7 @@ function substitute(template, v) {
     .replace('__CORPUS__', () => v.__CORPUS__)
     .replace(/__CARDCOUNT__/g, () => v.__CARDCOUNT__)
     .replace(/__BAKEDATE__/g, () => v.__BAKEDATE__)
-    .replace(/__SCANNERURL__/g, () => v.__SCANNERURL__)
-    .replace(/__SETLIST__/g, () => v.__SETLIST__);
+    .replace(/__SCANNERURL__/g, () => v.__SCANNERURL__);
 }
 
 /**
@@ -109,14 +114,26 @@ for (const t of ALL) {
 if (!out.startsWith('<!doctype html>')) throw new Error('template lost its doctype');
 if (!/<meta name="viewport"/.test(out)) throw new Error('template lost its viewport meta');
 
+const onDisk = existsSync(OUT) ? readFileSync(OUT, 'utf8') : '';
+const island = (onDisk.match(/<script type="application\/json" id="corpus-data">([\s\S]*?)<\/script>/) || [])[1];
+const otherCards = island != null && island !== values.__CORPUS__;
+
 if (CHECK) {
-  const current = readFileSync(OUT, 'utf8');
-  if (current === out) {
-    console.log('docs/index.html is up to date with scripts/scanner-template.html');
+  let own = false;
+  try { own = otherCards && substitute(template, extract(template, onDisk)) === onDisk; } catch { /* not built from this template */ }
+  if (onDisk === out || own) {
+    console.log('docs/index.html is up to date with scripts/scanner-template.html' + (own ? ' (with cards that are not committed yet)' : ''));
     process.exit(0);
   }
-  console.error('docs/index.html is OUT OF DATE — run `npm run rebuild:scanner`.');
+  console.error('docs/index.html is OUT OF DATE — run `npm run rebuild:scanner`' +
+    (otherCards ? ', after committing its new cards with the template they were built from.' : '.'));
   process.exit(1);
+}
+
+if (otherCards && !FORCE) {
+  console.error('Refusing to write: docs/index.html has cards that the last commit does not, and this would put the old ones back.');
+  console.error('Commit it together with the template it was built from, or pass --force to go back to the committed cards.');
+  process.exit(2);
 }
 
 writeFileSync(OUT, out);

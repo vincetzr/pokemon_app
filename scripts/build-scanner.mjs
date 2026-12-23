@@ -52,9 +52,6 @@ const toB64 = (bytes) => Buffer.from(bytes).toString('base64');
 /** Descriptor grids. Small enough to embed for thousands of cards. */
 const DESC_FULL = { w: 16, h: 22 };
 const DESC_ART = { w: 16, h: 16 };
-// A coarse grid as well: big cells tolerate the perspective residual a
-// hand-held photo always carries, where a fine grid straddles it.
-const DESC_COARSE = { w: 8, h: 11 };
 const ART_WINDOW = { x: 0.09, y: 0.11, width: 0.82, height: 0.42 };
 const THUMB_W = 68;
 
@@ -74,15 +71,11 @@ async function describeThumb(b64) {
     })
     .resize(DESC_ART.w, DESC_ART.h, { fit: 'fill' }).raw().toBuffer();
 
-  const coarse = await sharp(buf).greyscale()
-    .resize(DESC_COARSE.w, DESC_COARSE.h, { fit: 'fill' }).raw().toBuffer();
-
   const thumb = await sharp(buf).resize({ width: THUMB_W }).webp({ quality: 58 }).toBuffer();
 
   return {
     gr: toB64(rankNormalise(Array.from(full))),
     ar: toB64(rankNormalise(Array.from(art))),
-    gc: toB64(rankNormalise(Array.from(coarse))),
     thumb: thumb.toString('base64'),
   };
 }
@@ -166,16 +159,18 @@ corpus.cards.sort((a, b) => {
         const d = await describeThumb(card.thumb);
         card.gr = d.gr;
         card.ar = d.ar;
-        card.gc = d.gc;
         card.thumb = d.thumb;
         done++;
       } catch {
-        // A card without descriptors still matches on the hashes.
+        // A card without a fingerprint cannot be recognised, only searched for.
       }
     }
   }));
   console.log(`Built rank descriptors for ${done}/${corpus.cards.length} cards.`);
 }
+
+// What the bakes record and the page does not read: 0.8 MB of it.
+for (const card of corpus.cards) for (const key of ['hashFull', 'hashArt', 'sig', 'series']) delete card[key];
 
 // `</script>` cannot appear inside the JSON island, and `<` is the only
 // character that can start one.
@@ -185,10 +180,7 @@ const bakedAt = new Date(corpus.bakedAt).toLocaleDateString('en-GB', {
   day: 'numeric', month: 'long', year: 'numeric',
 });
 
-// The page states what it can never recognise, so the list has to come from the
-// corpus rather than from a sentence someone remembered to update.
 const setNames = [...new Set(corpus.cards.map((c) => c.setName))];
-const setList = setNames.join(' · ');
 
 // Where a served copy of this page lives. The page needs this baked in for one
 // case only: when it is embedded in another page, which refuses it a camera and
@@ -200,8 +192,7 @@ const out = template
   .replace('__CORPUS__', () => json)
   .replace(/__CARDCOUNT__/g, String(corpus.cards.length))
   .replace(/__BAKEDATE__/g, bakedAt)
-  .replace(/__SCANNERURL__/g, servedAt)
-  .replace(/__SETLIST__/g, setList);
+  .replace(/__SCANNERURL__/g, servedAt);
 
 if (out.includes('__CORPUS__')) throw new Error('corpus placeholder not replaced');
 if (out.includes('__SCANNERURL__')) throw new Error('scanner URL placeholder not replaced');
@@ -223,3 +214,4 @@ console.log(`  ${(statSync(OUT).size / 1e6).toFixed(2)} MB`);
 console.log(`  ${corpus.cards.length} cards across ${sets.length} sets`);
 console.log(`  ${withPrices} with condition prices, ${japanese} Japanese`);
 console.log(`  sets: ${sets.join(', ')}`);
+console.log('Now run `node scripts/retouch-corpus.mjs`: it gives the common Base Set cards fingerprints of their own print.');

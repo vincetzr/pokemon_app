@@ -47,12 +47,12 @@ export const CACHE_DIR = join(FIXTURES, 'cache');
 export const GENERATED_DIR = join(FIXTURES, 'generated');
 export const RESULTS_DIR = join(ROOT, 'test-results', 'verify');
 
-/** Playwright is installed globally in this environment, not as a dependency. */
+/** Not a dependency: some machines carry a Playwright with a browser of their own. */
 export function playwright() {
   try {
     return require('playwright');
   } catch {
-    throw new Error('playwright is not installed. Install it (npm i -g playwright) and its chromium, then re-run.');
+    throw new Error('playwright is not installed. Run `npm install --no-save playwright && npx playwright install chromium`, then re-run.');
   }
 }
 

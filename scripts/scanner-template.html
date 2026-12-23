@@ -8132,9 +8132,9 @@ function renderWorth(result) {
   $('price-looks').textContent = CONDITION_LOOKS[c];
 
   const notes = ['The Near Mint figure is ' + (o.basis === 'live' || o.basis === 'archive' ? 'the ' : '') + priceBasis(o) +
-    (o.basis === 'live' ? ', worked out from completed sales.' : o.basis === 'archive' ? ', from the archive' + (WORTH.pending ? '; checking today\'s…' : ' — today\'s could not be fetched.') : '.')];
+    (o.basis === 'live' ? ', worked out from completed sales.' : o.basis === 'archive' ? ', from the archive' + (WORTH.pending ? '; checking today\'s…' : WORTH.live ? ': today\'s list has no price for this printing.' : ': today\'s could not be fetched.') : '.')];
   if (o.jumped !== null) {
-    notes.push('TCGplayer shows ' + money(o.jumped, o.currency) + ' today, far from its usual level. This is the middle of the last five weeks, which is the safer figure.');
+    notes.push('TCGplayer shows ' + money(o.jumped, o.currency) + ' today, far from its usual level. This is the middle of its last five readings, which is the safer figure.');
   }
   if (o.still) notes.push('It has not moved since ' + asOf(o.still).label + ', so few copies are selling: treat it as rough.');
   notes.push('Worn copies are estimates, from what sellers of ' + (parseInt(String(o.card.releaseDate || ''), 10) <= 2003 ? 'cards this old' : 'similar cards') + ' ask by condition.');
