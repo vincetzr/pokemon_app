@@ -3639,20 +3639,25 @@ const LAY_STRIP = 0.895;
 /** What the strip has to say, and how clearly, to be believed over the rest of the card. */
 const LAY_STRIP_SAYS = { weight: 0.02, margin: 0.12 };
 
-/** Has a lamp washed this tile of the photo out, by this picture's account of it? As in layCheck, which measured the light. */
-function layWashed(layer, x, y) {
-  if (!layer.light) return false;
-  const mine = tileLight(layer.photo, x, y), theirs = tileLight(layer.luma, x, y);
-  return mine.mean - (layer.light.gain * theirs.mean + layer.light.lift) > LAMP_LIFT || mine.spread / Math.max(1, theirs.spread) < layer.light.kept / 3;
+/** How much brighter this tile of the photo is than this picture says it should be, in the light layCheck measured. */
+function layLit(layer, x, y) {
+  return layer.light ? tileLight(layer.photo, x, y).mean - (layer.light.gain * tileLight(layer.luma, x, y).mean + layer.light.lift) : 0;
 }
 
-/** Is there a lamp gone to white on this tile or one next to it? */
-function layNearLamp(photo, x, y) {
-  let gone = 0, n = 0;
-  for (let yy = Math.max(0, y - LAY_TILE); yy < Math.min(LAY_H, y + 2 * LAY_TILE); yy += 3) {
-    for (let xx = Math.max(0, x - LAY_TILE); xx < Math.min(LAY_W, x + 2 * LAY_TILE); xx += 3) { gone += photo.blown[yy * LAY_W + xx]; n++; }
+/** Has a lamp washed this tile out, by this picture's account of it: too bright, or with too little of its contrast left? As in layCheck. */
+function layWashed(layer, x, y) {
+  return !!layer.light && (layLit(layer, x, y) > LAMP_LIFT ||
+    tileLight(layer.photo, x, y).spread / Math.max(1, tileLight(layer.luma, x, y).spread) < layer.light.kept / 3);
+}
+
+/** Is there a lamp on this tile or on one next to it: next to white, and by both pictures' account not so by itself? */
+function layNearLamp(A, B, x, y) {
+  for (let yy = Math.max(0, y - LAY_TILE); yy <= Math.min(LAY_H - LAY_TILE, y + LAY_TILE); yy += LAY_TILE) {
+    for (let xx = Math.max(0, x - LAY_TILE); xx <= Math.min(LAY_W - LAY_TILE, x + LAY_TILE); xx += LAY_TILE) {
+      if (tileLight(A.photo, xx, yy).mean > 225 && layLit(A, xx, yy) > LAMP_LIFT && layLit(B, xx, yy) > LAMP_LIFT) return true;
+    }
   }
-  return gone > n * 0.05;
+  return false;
 }
 
 /**
@@ -3702,7 +3707,7 @@ function tellApart(photo, A, B) {
     // And beside a lamp, print that is not to be seen may be there all the
     // same: the pale foot of a Japanese card agreed with the lamp's soft edge,
     // and the English card it lay on, whose foot is dark with text, lost by it.
-    if (layWashed(a >= b ? B : A, x, y) && layNearLamp(photo, x, y)) return;
+    if (layWashed(a >= b ? B : A, x, y) && layNearLamp(A, B, x, y)) return;
     const g = (alike - v) * (alike - v) * Math.max(0, Math.max(a, b) - 0.3);
     if (g <= 0) return;
     const down = (y + LAY_TILE / 2) / LAY_H, t = down >= LAY_STRIP ? strip : rest;
@@ -9989,7 +9994,8 @@ function renderCandidates(result) {
   // Shares of the cards in this build only mean something once the card is
   // known to be one of them: the nearest stranger to a card that is not here
   // can hold 99% of the evidence.
-  const showSure = !!top && !result.foreign && namePick(result.candidates) && (settled || top.confirmed);
+  // Nor when what the pictures could have told apart was never held against them.
+  const showSure = !!top && !result.foreign && namePick(result.candidates) && !!(settled || top.confirmed);
   list.innerHTML = '';
   // Another language's card is one of the cards with this name, or none of them.
   const name = result.foreign && result.look && result.look.card ? nameKey(result.look.card) : null;

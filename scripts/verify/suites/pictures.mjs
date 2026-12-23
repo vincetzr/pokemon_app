@@ -281,10 +281,10 @@ try {
 
   s.section('which printing of one artwork');
   const is = (r, id, set, number) => r.settled && r.top === id && r.pressed === 0 && r.priced === id && r.set.includes(set) && r.set.split(' · ').includes(number) && /\d/.test(r.figure);
-  const dollars = (r) => parseFloat(r.figure.replace(/[$,]/g, ''));
+  const dollars = (r) => parseFloat(r.figure.replace(/[^\d.]/g, ''));
   s.check('Cinderace V 18/72 is settled as the Shining Fates card, and priced as it', is(fates, 'swsh45-18', 'Shining Fates', '18/72'), fates.set + ' ' + fates.figure);
   s.check('and 35/192, the original of that picture, as the Rebel Clash card', is(clash, 'swsh2-35', 'Rebel Clash', '35/192'), clash.set + ' ' + clash.figure);
-  s.check('Charizard 4/130 is Base Set 2, and 4/102 is Base Set, at twice the price', is(zard2, 'base4-4', 'Base Set 2', '4/130') && is(zard, 'base1-4', 'Base Set ·', '4/102') &&
+  s.check('Charizard 4/130 is Base Set 2, and 4/102 is Base Set, at more than its price', is(zard2, 'base4-4', 'Base Set 2', '4/130') && is(zard, 'base1-4', 'Base Set ·', '4/102') &&
     dollars(zard) > 1.5 * dollars(zard2), zard2.set + ' ' + zard2.figure + '; ' + zard.set + ' ' + zard.figure);
 
   const twins = await askTwins, right = (r) => r.settled && r.top === r.card && r.named === r.card && !r.foreign;
@@ -381,11 +381,12 @@ try {
   await page.setInputFiles('#file-bulk', [await shoot(JAPANESE_1996), await shoot('swsh45-18', { light: 'number' })]);
   await page.waitForFunction(() => !document.getElementById('sec-bulk').hidden, null, { timeout: 120000 });
   const pile = await page.evaluate(() => [...document.querySelectorAll('#bulk-list li')].map((li) => ({
-    name: (li.querySelector('.nm') || {}).textContent, line: (li.querySelector('.mt') || {}).textContent, value: (li.querySelector('.val') || {}).textContent })));
+    name: (li.querySelector('.nm') || {}).textContent, line: [...li.querySelectorAll('.mt')].map((x) => x.textContent).join(' | '), value: (li.querySelector('.val') || {}).textContent })));
   const quoted = await page.evaluate(() => {
     const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
     const quote = (c) => {
-      renderBulk([{ card: c, value: null, printingUnsure: false, alternative: null, file: 'pile.jpg', match: 0.9 }]);
+      PILE.rows = [{ card: c, name: c.name, value: null, printingUnsure: false, alternative: null, file: { name: 'pile.jpg' }, match: 0.9, doubt: '' }];
+      renderBulk();
       return { id: c.id, number: String(c.number), line: cardLine(c), row: text(candidateButton({ card: c, score: null }, () => {}, false).querySelector('.mt')), pile: text(document.querySelector('#bulk-list li .mt')) };
     };
     return { none: quote(CARDS.find((c) => !c.number && c.setName)), bare: quote(CARDS.find((c) => c.number && !c.printedTotal && c.setName)) };

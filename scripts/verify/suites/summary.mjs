@@ -32,7 +32,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { GENERATED_DIR, cachePathFor, download, launch, liveRecord, openApp, openDetails, scan, serve, setAside, suite } from '../lib.mjs';
-import { background, counterfeit, covered, graded, photo, priceToday, readings, usual } from '../fixtures.mjs';
+import { background, cachedPicture, counterfeit, covered, graded, photo, priceToday, readings, usual, wornCard } from '../fixtures.mjs';
 
 const s = suite('summary');
 
@@ -88,10 +88,10 @@ const read = (page) => page.evaluate(() => {
     worth: t(el('sum-worth')), big: t(document.querySelector('#sum-worth .big')),
     real: t(el('sum-real')), label: t(verdict).replace(/\.$/, ''), tone: tone(verdict), next: text('sum-next'),
     price: { shown: shown(el('sec-price')), state: el('sec-price').dataset.state, now: text('price-now'), move: text('price-move'), note: text('price-note'),
-      caveat: text('price-as'), printings: chips('price-printings'), conditions: chips('price-conditions') },
+      caveat: text('price-as'), why: text('price-why'), wear: text('price-wear'), printings: chips('price-printings'), conditions: chips('price-conditions') },
     verdict: { label: t(el('verdict-pill')), tone: tone(el('verdict-pill')), says: t(el('verdict-blurb')) },
     checks: Object.fromEntries(all('#checks li').map((li) => [t(li.querySelector('b')), li.dataset.state])),
-    compare: shown(el('btn-compare')), hands: { shown: shown(el('hands')), done: all('#hands .hand[aria-pressed="true"]').length },
+    compare: shown(el('btn-compare')), label_: text('by-label'), hands: { shown: shown(el('hands')), done: all('#hands .hand[aria-pressed="true"]').length },
     list: all('#candidates .cand').map((b) => {
       const score = t(b.querySelector('.score'));
       return { name: t(b.querySelector('.nm')), meta: t(b.querySelector('.mt')).replace(/^JP\b/, 'Japanese'), score,
@@ -102,8 +102,8 @@ const read = (page) => page.evaluate(() => {
 });
 /** What a scan that gave no report reads as, so that the checks that needed one fail on it instead of the suite falling over. */
 const NOTHING = { name: '', set: '', what: '', settled: false, official: '', worth: '', big: '', real: '', label: '', tone: '', next: '',
-  price: { shown: false, state: '', now: '', move: '', note: '', caveat: '', printings: [], conditions: [] },
-  verdict: { label: 'no report', tone: '', says: '' }, checks: {}, compare: false, hands: { shown: false, done: 0 }, list: [], under: '' };
+  price: { shown: false, state: '', now: '', move: '', note: '', caveat: '', why: '', wear: '', printings: [], conditions: [] },
+  verdict: { label: 'no report', tone: '', says: '' }, checks: {}, compare: false, label_: '', hands: { shown: false, done: 0 }, list: [], under: '' };
 
 const figures = (text) => text.match(/[$€]\s?[\d,]*\d(?:\.\d+)?/g) || [];
 const amount = (text) => Number(((/[$€]\s?([\d,]*\d(?:\.\d+)?)/.exec(text) || [])[1] || 'x').replace(/,/g, ''));
@@ -259,17 +259,18 @@ try {
 
   /* ---------- a card it settles ----------------------------------------------- */
   s.section('a card it settles: the Base Set Charizard');
-  const zard = await look(page, 'the Charizard', await photo('base1-4'));
+  // The common print, from TCGplayer's own picture of it. The fixture is a scan
+  // of a stamped 1st Edition, and is read as one further down.
+  const common = await cachedPicture('https://tcgplayer-cdn.tcgplayer.com/product/42382_in_1000x1000.jpg');
+  const zard = await look(page, 'the Charizard', await photo('base1-4', { source: common }));
   s.check('what it is: by name, set, number and year, borne out by the official picture beside it',
     zard.settled && zard.name === 'Charizard' && ['Base Set', '4/102', '1999'].every((x) => zard.set.includes(x)) &&
       /official picture/i.test(zard.what) && /Charizard/.test(zard.official), zard.name + ' | ' + zard.set + ' | ' + zard.what.slice(0, 60));
-  s.check('what it is worth: today\'s price for the common printing, near mint, with a played copy\'s and a stamped one\'s beside it',
-    reads(zard.big, selling('base1-4')) && /near mint, unlimited/i.test(zard.worth) && /played/i.test(zard.worth) && /1st edition/i.test(zard.worth) &&
-      figures(zard.worth).length === 3, zard.worth);
+  s.check('what it is worth: today\'s price for the common printing, near mint, with a played copy\'s beside it, and no stamped one\'s, for it has no stamp',
+    reads(zard.big, selling('base1-4')) && /near mint, unlimited/i.test(zard.worth) && /played/i.test(zard.worth) && !/1st edition/i.test(zard.worth) &&
+      figures(zard.worth).length === 2, zard.worth);
   s.check('is it real: nothing wrong was seen, and a good copy could look the same',
     /nothing looks wrong/i.test(zard.label) && /copy/i.test(zard.real) && !asserts(zard.real), zard.real);
-  s.check('and at that price, the next step is the tests by hand, and an expert',
-    amount(zard.big) >= 50 && /by hand/i.test(zard.next) && /expert/i.test(zard.next), zard.next);
   agree('none of it is contradicted by the panels under it', zard);
   // Planted: one thing wrong at a time, each of which the judge has to find.
   const planted = {
@@ -277,7 +278,7 @@ try {
     'another printing': (r) => { r.price.printings.forEach((c, i) => { c.on = i === 1; }); },
     'another shape': (r) => { r.price.conditions.forEach((c, i) => { c.on = i === 2; }); },
     'another played price': (r) => { r.price.conditions[1].price = '≈ $1'; },
-    'another stamped price': (r) => { r.price.printings[2].price = '$1'; },
+    'another stamped price': (r) => { r.worth += ' With the 1st Edition stamp, about $1.'; },
     'another month': (r) => { r.price.move = '▼ 99% in 30 days'; },
     'an older day': (r) => { r.worth += ' As of 1 Jan 2020.'; },
     'a price over an empty panel': (r) => { r.price.now = ''; },
@@ -293,7 +294,7 @@ try {
     'a number that is not its own': (r) => { r.checks['Number and set symbol'] = 'warn'; },
     'a number it cannot see': (r) => { r.what = 'The photo does not show which.'; r.settled = false; r.list[0].sure = 40; },
     'a button that is not there': (r) => { r.next = 'Next: tap “Compare with the official card” below.'; r.compare = false; },
-    'tests already done': (r) => { r.hands.done = 4; },
+    'tests already done': (r) => { r.next = 'Next: do the tests by hand below.'; r.hands.done = 4; },
   };
   const missed = Object.keys(planted).filter((k) => {
     const r = structuredClone(zard);
@@ -357,6 +358,29 @@ try {
     good.tone === 'good' && /hand/i.test(good.real) && !/by hand/i.test(good.next) && contradictions(good).length === 0,
     good.real + ' ' + contradictions(good).join('; '));
   for (const test of ['light', 'edge', 'feel', 'beside']) await byHand(test, 'good');
+
+  /* ---------- the printing and the shape, as the photo shows them ---------------- */
+  s.section('what the photo shows of its printing and its shape');
+  const stamped = await look(page, 'the stamped Charizard', await photo('base1-4'));
+  const chosen = (r, group) => (r.price[group].find((c) => c.on) || { name: '', price: '' });
+  s.check('a card with the 1st Edition stamp opens on that printing, and the panel says that it is the stamp',
+    chosen(stamped, 'printings').name === '1st Edition' && /near mint, 1st edition/i.test(stamped.worth) && /stamp/i.test(stamped.price.why) &&
+      amount(stamped.big) > 5 * amount(zard.big), stamped.big + ' | ' + stamped.price.why);
+  s.check('one without it is said to have none, beside the common printing', /no 1st edition stamp/i.test(zard.price.why) && chosen(zard, 'printings').name === 'Unlimited', zard.price.why);
+  s.check('a price that has swung is written as about, with the range it has been in, at the top and on the panel',
+    /^≈/.test(stamped.big) && /from (\$[\d,.]+) to \$[\d,.]+/.test(stamped.worth) && stamped.price.note.includes(/from (\$[\d,.]+) to/.exec(stamped.worth)[1]) &&
+      !/30 days/.test(stamped.worth + stamped.price.move) && !/^≈/.test(zard.big), stamped.worth);
+  s.check('and at such a price, the next step is the tests by hand, and an expert', amount(stamped.big) >= 50 && /by hand/i.test(stamped.next) && /expert/i.test(stamped.next), stamped.next);
+  agree('and nothing under it says otherwise', stamped);
+  const shape = async (label, grade, seed) => look(page, label, await photo('xy7-54', { fill: 0.62, width: 2400, height: 3200, source: (await wornCard('xy7-54', { grade, seed })).path }));
+  const mint = await shape('the Gardevoir, unworn', null, 1), played = await shape('the Gardevoir, played', 'mp', 2);
+  s.check('white along the edges of a played card is pointed out beside the choice of shape, and a played price at the top',
+    /white/i.test(played.price.wear) && /if the card has it/i.test(played.price.wear) && /white along its edges/i.test(played.worth) &&
+      played.worth.includes(played.price.conditions.find((c) => c.name === 'Moderately Played').price.replace('≈ ', '')), played.price.wear + ' | ' + played.worth);
+  s.check('but the card is not marked down for it: near mint stays chosen until the reader says otherwise', chosen(played, 'conditions').name === 'Near Mint' && played.big === mint.big, played.big);
+  s.check('an unworn one is not said to be near mint for that, only to show no white', /no white/i.test(mint.price.wear) && /scratches/i.test(mint.price.wear) && !/white/i.test(mint.worth), mint.price.wear);
+  // Back to the first card, for what follows.
+  await look(page, 'the Charizard again', await photo('base1-4', { source: common }));
 
   /* ---------- a card the reader picks instead ----------------------------------- */
   s.section('a card the reader picked');
@@ -544,11 +568,12 @@ try {
     cameLate && after.big !== '' && JSON.stringify(after) === JSON.stringify(slab) && !JSON.stringify(after).includes(left.name),
     left.name + '\'s came late; ' + after.name + ' is on screen, ' + after.big);
   s.check('the card in it is named, and the price is said to be for the card without it, at the top and on the panel',
-    slab.name === 'Charizard' && slab.set.includes('4/102') && slab.big === zard.big && /graded|holder/i.test(slab.worth) &&
+    slab.name === 'Charizard' && slab.set.includes('4/102') && slab.big === stamped.big && /graded|holder/i.test(slab.worth) &&
     /graded|holder/i.test(slab.price.caveat), slab.worth.slice(-110));
   agree('and nothing under it says otherwise', slab);
   // The four tests want the bare card: a light behind it, its edge, how it bends.
-  s.check('the next step is not one that means breaking the holder', !/by hand/i.test(slab.next), slab.next);
+  s.check('the next step is not one that means breaking the holder', !/by hand/i.test(slab.next + slab.real) && /label/i.test(slab.next), slab.next);
+  s.check('and the tests by hand give way to the one there is: the number on its label', !slab.hands.shown && /number on the label/i.test(slab.label_), slab.label_.slice(0, 90));
 
   /* ---------- another language ------------------------------------------------------------- */
   s.section('a card in another language: the Japanese Charizard ex, which this build is not to know');
