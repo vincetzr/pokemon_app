@@ -23,7 +23,7 @@ const LISTINGS = 'https://mp-search-api.tcgplayer.com/v1/product';
 
 const TCGCSV_USER_AGENT =
   process.env.TCGCSV_USER_AGENT ??
-  'pokemon-card-scanner/0.1 (self-hosted collection tool; +https://github.com/vincetzr/pokemon_app)';
+  'card-catalogue-bake/0.1';
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';

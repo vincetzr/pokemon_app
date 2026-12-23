@@ -63,7 +63,9 @@ const OUT = join(ROOT, 'docs', 'history');
 const FIRST_DAY = '2024-02-08';       // measured: nothing exists before this
 const CATEGORIES = ['3', '85'];       // Pokemon English, Pokemon Japan
 const BUCKETS = 64;
-const UA = 'pokemon-card-scanner/1.0 (+https://github.com/vincetzr/pokemon_app) build-time backfill';
+// Generic on purpose: a header sent to somebody else's server is no place for
+// the owner's account name.
+const UA = 'card-price-history-backfill/1.0';
 
 /**
  * The corpus stores two different vocabularies in one field.
