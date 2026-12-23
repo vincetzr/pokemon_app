@@ -2602,6 +2602,16 @@ const VERDICT_META = {
       'of them reads the fine print a careful fake gets wrong, so this is not a verdict that the ' +
       'card is genuine.',
   },
+  // Something was found and it is not enough to accuse: a finger over the text
+  // and a re-set text look alike to a comparison. The only honest instruction
+  // is where to look.
+  look_closer: {
+    label: 'Look closer',
+    tone: 'warn',
+    blurb:
+      'Something on this card does not match the official one. That is a place to look, not a ' +
+      'verdict: a reflection, a finger or a coloured lamp can do it too.',
+  },
   inconclusive: {
     label: 'Inconclusive',
     tone: 'warn',
@@ -2637,7 +2647,7 @@ function scoreFromDeviation(value, good, bad) {
 const VOUCHING_CHECKS = new Set(['vision', 'print']);
 
 function decideVerdict(ran, score, coverage) {
-  if (ran.length < MIN_EFFECTIVE_SIGNALS || coverage < 0.35) return 'inconclusive';
+  if (ran.length < MIN_EFFECTIVE_SIGNALS || coverage < 0.35) return ran.some((s) => s.flag) ? 'look_closer' : 'inconclusive';
   if (score < SCORE_THRESHOLDS.concerning) {
     // A low reading from the visual inspection, given while the card's identity
     // was NOT confirmed, cannot accuse on its own. Told the wrong card, a model
@@ -2647,6 +2657,7 @@ function decideVerdict(ran, score, coverage) {
     if (accusers.every((s) => s.id === 'vision' && s.identityConfirmed === false)) return 'inconclusive';
     return 'red_flags';
   }
+  if (ran.some((s) => s.flag)) return 'look_closer';
   if (score >= SCORE_THRESHOLDS.consistent) {
     return ran.some((s) => VOUCHING_CHECKS.has(s.id)) ? 'consistent_with_genuine' : 'no_contradiction';
   }
@@ -3107,145 +3118,10 @@ function blurAbstention() {
   };
 }
 
-/* --- comparison against the official image, no key required ------------- */
+/* --- comparison against the official picture, no key required ----------- */
 
-/**
- * Put the photographed card side by side with the official image of the card
- * it was identified as, and measure where the two disagree.
- *
- * This is the check that does not need a key, a server or a model. The
- * official image is fetched for the ONE card the matcher chose — about 50KB —
- * so nothing has to be baked in, and it runs on every scan at no cost.
- *
- * What it can see, and what it cannot, both follow from resolution. The best
- * reference obtainable is 600x825 for the older sets and 400x559 for the
- * TCGplayer-sourced ones, which is 6 to 9 pixels per millimetre. At that scale
- * the layout, the geometry, the art crop and the colour are all legible, and
- * the print structure that separates a GOOD counterfeit from a genuine card is
- * not — on either side of the comparison. So this catches the crude end
- * honestly and must never be read as clearing the other end.
- *
- * It runs only behind a confident identification, which sounds circular and is
- * not. Identification matches a 16x22 rank-normalised descriptor: it answers
- * "which artwork is this" and is deliberately blind to everything finer. This
- * compares at 180x252 in 54 separate cells and asks a different question —
- * given that it IS this card, does it agree with this card everywhere. A
- * reprint proxy, an inkjet fake or a photo of a photo passes the first and
- * fails the second.
- */
-const REFERENCE_WEIGHT = 1.0;
-const REFERENCE_GX = 6, REFERENCE_GY = 9;
+/** How long to wait for one official picture before going on without it. */
 const REFERENCE_TIMEOUT_MS = 8000;
-
-/**
- * The grid both images are compared on, and the reason it is not finer.
- *
- * Finer was tried, twice, and measured. Against the hard set, going to 240x336
- * and 360x504 moved the median genuine card from 87 down to 78 and then 64,
- * and took the worst genuine card from 51 to 43 to 35 — through the threshold
- * where the panel starts saying "red flags" about a real card. It bought
- * nothing for that: a card downsampled to a fifth of its resolution and
- * reprinted, which is what a proxy is, scored 71 against the genuine 64. The
- * extra pixels were photographic noise on both sides, not print detail.
- *
- * That is a fact about the material, not about the code. The official images
- * top out at 600x825 and 400x559, and a phone's noise reduction and JPEG have
- * already removed the fine structure before the photo arrives. What survives
- * on both sides is layout, geometry, art placement and colour — which is what
- * this grid measures, and is the honest extent of what it can claim.
- */
-const REFERENCE_W = 180, REFERENCE_H = 252;
-
-/**
- * How well the card must be identified before it is compared against anything.
- *
- * Below this the comparison would be measuring the difference between two
- * different cards and reporting it as a fault in this one, which is the single
- * worst thing this check could do.
- */
-const REFERENCE_MIN_MATCH = 0.62;
-
-/** Share of the 54 cells that must survive glare and shadow to score at all. */
-const REFERENCE_MIN_CELLS = 0.55;
-
-/**
- * How closely the regions have to agree before the comparison will say so.
- *
- * Across the hard set a card compared with its own official image reads 0.36
- * to 0.78 region by region, median 0.57. The floor sits just below the worst
- * of those, and what falls under it is not called a fault — it is called
- * inconclusive, because nothing measured here has ever shown that a low
- * reading means a bad card rather than a bad photograph.
- */
-const REFERENCE_SUPPORT_NCC = 0.35;
-const REFERENCE_STRONG_NCC = 0.70;
-
-/**
- * How well the whole card must line up before anything inside it is scored.
- *
- * Measured over the hard set: a photo lined up against its own card reads 0.49
- * to 0.77, and one lined up against a different card reads 0.04 to 0.19. The
- * floor sits in the empty middle. Below it the two images are not the same
- * picture and no per-region disagreement means anything.
- */
-const REFERENCE_MIN_ALIGN = 0.34;
-
-/** How much better the half-turned reading must line up before it overrules
- *  the orientation identification settled on. The gap is 0.5 when it is real;
- *  this only stops a tie being decided by rounding. */
-const REFERENCE_TURN_MARGIN = 0.05;
-
-/**
- * How much of the official image's detail the photo has to carry.
- *
- * Blur is the one difference that lowers agreement without the card being at
- * fault, and unlike glare it is invisible cell by cell — it lowers everything
- * a little. So it is measured directly, as the photo's gradient energy against
- * the aligned reference's, and below this share the check says the photo was
- * the limit rather than scoring the card down for it.
- */
-const REFERENCE_MIN_DETAIL = 0.3;
-
-/**
- * How far the photo's colours may sit from the official image's, once the
- * lighting has been fitted out channel by channel, before this check stops
- * vouching for the card.
- *
- * The reading was measured and then ignored, and the summary went on saying
- * "same colour" regardless: a green Charizard, a hue-rotated Pikachu and a
- * washed-out reprint were all granted 82–100 support. Measured since, 115
- * photos of genuine cards — warm, cool, dim and bright light, gamma, vivid and
- * muted saturation, HDR, JPEG at 60, glare, blur, a pale desk, an 8° turn and
- * a 12° tilt — read 0.033 to 0.083. Recoloured copies read 0.093 to 0.32, and
- * another card's artwork or text pasted in 0.13 to 0.15; one washed-out copy
- * read 0.077 and still passes, as do resharpened and low-resolution reprints,
- * whose colours are right. The line sits just above the genuine range. Past it the check stands down — it does not accuse,
- * because a strongly coloured lamp was never photographed here and could land
- * there too — and the summary says what it saw.
- */
-const REFERENCE_MAX_COLOUR = 0.09;
-
-/**
- * How badly one band of the card has to disagree, while the rest agrees, before
- * this check stops vouching for it.
- *
- * The score is the median of 54 regions, which cannot see a third of the card
- * disagreeing: a text box moved 2.6 mm scored 92, and another card's artwork in
- * this frame 94. Row by row it is plain — the swapped rows read −0.05 to 0.09
- * while the rest read like the real card. Across the same 65 genuine photos no
- * band read below 0.17, so the floor leaves room.
- */
-const REFERENCE_BAND_FLOOR = 0.1;
-
-/**
- * The photo is always sampled 4% in from its own edge.
- *
- * A rectified crop carries background slivers, rounded corners and, on a
- * sleeved card, a few millimetres of plastic — all at the rim, none of it the
- * card's printing. Dropping it costs nothing and removes the one region
- * guaranteed to disagree for reasons that are not the card's.
- */
-const REFERENCE_PHOTO_INSET = 0.04;
 
 /**
  * Where a card's official picture can be fetched from, best first.
@@ -3301,6 +3177,23 @@ async function officialPicture(card) {
 }
 
 /**
+ * The other publishers' pictures of the same card, fetched one at a time as
+ * they are asked for.
+ *
+ * Official pictures are not all alike: one of a Charizard is 6% off another in
+ * its artwork, a Volkner's gold is ten degrees greener in one than in the next.
+ * A genuine card looks like at least one of them, so before this page says a
+ * print or a colour is off it asks for another opinion.
+ */
+async function* otherPictures(card, first) {
+  const urls = officialPictures(card), at = urls.indexOf(first && first.getAttribute('src'));
+  for (const url of urls.slice(at + 1)) {
+    const img = await loadReferenceImage(url);
+    if (img) yield img;
+  }
+}
+
+/**
  * A small picture of a card, for a list. The cards the page carries have one
  * baked in; the rest are shown from the server their fingerprint was read from,
  * so 16,000 thumbnails are not downloaded to show five.
@@ -3325,193 +3218,6 @@ function loadReferenceImage(url) {
     img.onerror = () => { clearTimeout(timer); finish(null); };
     img.src = url;
   });
-}
-
-const REF_CANVASES = {};
-function refSample(drawable, sx, sy, sw, sh, w, h) {
-  const key = w + 'x' + h;
-  let canvas = REF_CANVASES[key];
-  if (!canvas) {
-    canvas = REF_CANVASES[key] = document.createElement('canvas');
-    canvas.width = w; canvas.height = h;
-  }
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx.clearRect(0, 0, w, h);
-  ctx.drawImage(drawable, sx, sy, sw, sh, 0, 0, w, h);
-  return ctx.getImageData(0, 0, w, h);
-}
-
-function refLuma(img) {
-  const n = img.width * img.height, out = new Float32Array(n), d = img.data;
-  for (let i = 0, j = 0; i < n; i++, j += 4) {
-    out[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
-  }
-  return out;
-}
-
-/** Sobel magnitude. Gradients are what survives a colour cast, a holo sheen
- *  and an exposure difference; flat colour is what does not. */
-function refGradient(luma, W, H) {
-  const out = new Float32Array(W * H);
-  for (let y = 1; y < H - 1; y++) {
-    for (let x = 1; x < W - 1; x++) {
-      const i = y * W + x;
-      const gx = (luma[i - W + 1] + 2 * luma[i + 1] + luma[i + W + 1]) -
-                 (luma[i - W - 1] + 2 * luma[i - 1] + luma[i + W - 1]);
-      const gy = (luma[i + W - 1] + 2 * luma[i + W] + luma[i + W + 1]) -
-                 (luma[i - W - 1] + 2 * luma[i - W] + luma[i - W + 1]);
-      out[i] = Math.hypot(gx, gy);
-    }
-  }
-  return out;
-}
-
-/** Everything but a two-pixel rim, where the Sobel kernel runs off the edge. */
-function refInterior(w, h) {
-  const out = [];
-  for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) out.push(y * w + x);
-  return out;
-}
-
-/** Normalised cross-correlation over a list of indices. Returns -1..1, and 0
- *  when either side is flat enough that the ratio is noise. */
-function refNcc(a, b, indices) {
-  const n = indices.length;
-  if (n < 16) return 0;
-  let sa = 0, sb = 0;
-  for (let k = 0; k < n; k++) { sa += a[indices[k]]; sb += b[indices[k]]; }
-  const ma = sa / n, mb = sb / n;
-  let num = 0, da = 0, db = 0;
-  for (let k = 0; k < n; k++) {
-    const u = a[indices[k]] - ma, v = b[indices[k]] - mb;
-    num += u * v; da += u * u; db += v * v;
-  }
-  if (da < n * 4 || db < n * 4) return 0;
-  return num / Math.sqrt(da * db);
-}
-
-const REF_INTERIOR = refInterior(REFERENCE_W, REFERENCE_H);
-
-/**
- * Where in the reference image a given crop sits.
- *
- * The crop is parametrised by how far in it reaches vertically; its WIDTH then
- * follows from the card's own proportions rather than from the image's. That
- * is not a shortcut, it is the fix for the largest error there was. The
- * official images do not share an aspect — 600x825 for the older sets, 734x1024
- * for some, 400x559 from TCGplayer — while the rectified photo is always
- * exactly 63x88. Squeezing both into one grid stretched them by different
- * amounts, and no amount of panning or zooming can undo that: on Base Set 2
- * Victreebel the search compromised at 0.374 agreement and the card scored 48.
- * Cropping to 63x88 on both sides takes the same card to 0.60 and 82.
- */
-function refCrop(reference, zoom, ox, oy) {
-  const RW = reference.naturalWidth, RH = reference.naturalHeight;
-  const sh = RH * (1 - 2 * zoom);
-  const sw = Math.min(RW, sh * CARD_ASPECT);
-  return { sx: (RW - sw) / 2 + RW * ox, sy: RH * zoom + RH * oy, sw, sh };
-}
-
-/**
- * Find the crop of the reference that lines up with the photo.
- *
- * The two images do not share a framing convention: the official images carry
- * a sliver of bleed past the card edge, the rectified crop carries a sliver of
- * background, and neither amount is fixed. Left uncorrected a 1% scale error
- * shifts the text block by two pixels at this resolution and drags every
- * correlation down, which would read as a fault in the card.
- *
- * Coarse then fine, on gradient agreement over the whole card. They are
- * separate functions because the coarse pass is run TWICE — once per possible
- * orientation — and only the winner is worth refining.
- */
-function refAligner(reference, photoGradient) {
-  return (best, zoom, ox, oy) => {
-    if (zoom < 0) return best;
-    const box = refCrop(reference, zoom, ox, oy);
-    if (box.sw < 16 || box.sh < 16) return best;
-    const sample = refSample(reference, box.sx, box.sy, box.sw, box.sh, REFERENCE_W, REFERENCE_H);
-    const grad = refGradient(refLuma(sample), REFERENCE_W, REFERENCE_H);
-    const score = refNcc(photoGradient, grad, REF_INTERIOR);
-    return score > best.score ? { score, zoom, ox, oy } : best;
-  };
-}
-
-function refAlignCoarse(reference, photoGradient) {
-  const step = refAligner(reference, photoGradient);
-  let best = { score: -2, zoom: 0.04, ox: 0, oy: 0 };
-  for (let zoom = 0.01; zoom <= 0.091; zoom += 0.02) {
-    for (let ox = -0.02; ox <= 0.021; ox += 0.02) {
-      for (let oy = -0.02; oy <= 0.021; oy += 0.02) best = step(best, zoom, ox, oy);
-    }
-  }
-  return best;
-}
-
-function refAlignFine(reference, photoGradient, coarse) {
-  const step = refAligner(reference, photoGradient);
-  let best = coarse;
-  for (let dz = -0.01; dz <= 0.011; dz += 0.01) {
-    for (let ox = -0.01; ox <= 0.011; ox += 0.005) {
-      for (let oy = -0.01; oy <= 0.011; oy += 0.005) {
-        best = step(best, coarse.zoom + dz, coarse.ox + ox, coarse.oy + oy);
-      }
-    }
-  }
-  return best;
-}
-
-/** Match the photo's exposure and white balance onto the reference's, per
- *  channel, from robust percentiles. Anything a lamp did is removed here; what
- *  is left is the card's own colour. */
-function refColourFit(photo, ref) {
-  const n = photo.width * photo.height;
-  const gains = [], offsets = [];
-  for (let ch = 0; ch < 3; ch++) {
-    const p = new Float32Array(n), r = new Float32Array(n);
-    for (let i = 0; i < n; i++) { p[i] = photo.data[i * 4 + ch]; r[i] = ref.data[i * 4 + ch]; }
-    p.sort(); r.sort();
-    const lo = Math.floor(n * 0.2), hi = Math.floor(n * 0.8);
-    const spread = Math.max(1, p[hi] - p[lo]);
-    const gain = Math.max(0.5, Math.min(2, (r[hi] - r[lo]) / spread));
-    gains.push(gain);
-    offsets.push(r[lo] - gain * p[lo]);
-  }
-  return { gains, offsets };
-}
-
-/** Sample a rectified card into a comparison grid, dropping the rim. */
-function refSamplePhoto(canvas, w, h) {
-  const inx = canvas.width * REFERENCE_PHOTO_INSET, iny = canvas.height * REFERENCE_PHOTO_INSET;
-  return refSample(canvas, inx, iny, canvas.width - 2 * inx, canvas.height - 2 * iny, w, h);
-}
-
-function refToCanvas(rect) {
-  const c = document.createElement('canvas');
-  c.width = rect.width; c.height = rect.height;
-  c.getContext('2d').putImageData(rect, 0, 0);
-  return c;
-}
-
-/**
- * Where on a card a grid cell sits, in the words someone holding it would use.
- *
- * The grid is 6 across by 9 down. Rows are named for what a Pokemon card
- * actually carries there rather than by geometry alone: the name and HP run
- * across the top, the artwork fills the upper middle, attacks the lower
- * middle, and the set symbol, card number and copyright line sit along the
- * bottom edge — which is where most of the tells a person is told to look for
- * actually live.
- */
-function refRegionName(gx, gy) {
-  const band =
-    gy === 0 ? 'the name and HP line' :
-    gy <= 3 ? 'the artwork' :
-    gy <= 6 ? 'the attacks and text box' :
-    gy === 7 ? 'the lower text' :
-              'the bottom edge, where the set symbol, number and copyright line sit';
-  const side = gx <= 1 ? 'left of ' : gx >= REFERENCE_GX - 2 ? 'right of ' : 'the middle of ';
-  return side + band;
 }
 
 /* ===================================================================
@@ -3786,7 +3492,7 @@ function layOver(photo, picture, colour) {
     map = fit;
   }
   const seen = pictureThrough(px, map, colour);
-  const layer = { map, err: map.err, held: map.held, bare: seen.bare, rgb: seen.rgb, sharp: seen.luma, luma: seen.luma };
+  const layer = { picture, map, err: map.err, held: map.held, bare: seen.bare, rgb: seen.rgb, sharp: seen.luma, luma: seen.luma };
   // A photo is always softer than the official picture, and small print is the
   // first thing softness takes: blurred digits against crisp ones agree no
   // better than two different numbers do. So the picture is given the photo's
@@ -3947,29 +3653,94 @@ function tellApart(photo, A, B) {
 /** The parts of a card a comparison is reported by, as fractions of the way down. */
 const LAY_REGIONS = [['name', 0, 0.105], ['art', 0.105, 0.53], ['text', 0.53, LAY_STRIP], ['strip', LAY_STRIP, 1]];
 
+const PRINT_A = new Float32Array(LAY_TILE * LAY_TILE), PRINT_B = new Float32Array(LAY_TILE * LAY_TILE);
+/** One tile with its brightness, and any even slope of brightness across it, taken out; returns what is left, squared and summed. */
+function levelled(luma, x0, y0, out) {
+  const n = LAY_TILE, mid = (n - 1) / 2, spread = n * n * (n * n - 1) / 12;
+  let mean = 0, gx = 0, gy = 0;
+  for (let y = 0, k = 0; y < n; y++) {
+    for (let x = 0, i = (y0 + y) * LAY_W + x0; x < n; x++, i++, k++) {
+      const v = luma[i];
+      out[k] = v; mean += v; gx += v * (x - mid); gy += v * (y - mid);
+    }
+  }
+  mean /= n * n; gx /= spread; gy /= spread;
+  let left = 0;
+  for (let y = 0, k = 0; y < n; y++) {
+    for (let x = 0; x < n; x++, k++) { out[k] -= mean + gx * (x - mid) + gy * (y - mid); left += out[k] * out[k]; }
+  }
+  return left;
+}
+
+/** One tile of photo against one of picture: what they share, and what each has. */
+function printShared(photo, layer, x, y, dx, dy) {
+  const mine = levelled(photo.levels[0], x, y, PRINT_A), own = levelled(layer.luma, x + dx, y + dy, PRINT_B);
+  let both = 0;
+  for (let k = 0; k < PRINT_A.length; k++) both += PRINT_A[k] * PRINT_B[k];
+  return { both, mine, own };
+}
+
+/**
+ * How much of the official print there is under a set of tiles taken together,
+ * at the one small shift that finds most of it.
+ *
+ * Tile by tile, agreement asks "does this look like that", and anything lying
+ * ON the print lowers it: the light on a foil, a scratch, a sleeve's scuff.
+ * This asks how much of the picture's own light and dark is there, as a share
+ * of what this photo keeps elsewhere, and what lies on top averages out.
+ *
+ * It is what tells a holo from a fake. With foil simulated over 101 genuine
+ * cards — cosmos, stars, lines, etching, reverse patterns, rainbow, as strong
+ * as a lamp makes them — asking for agreement flagged 22 to 85% of them as
+ * printed differently, and called one reverse holo in twenty another language's
+ * printing. Asked this way their text keeps 0.93 or more of the official print,
+ * the Japanese printing of the same picture 0.2 to 0.7, and a text box moved by
+ * two thirds of a millimetre next to nothing.
+ */
+function printUnder(photo, layer, tiles, gain, reach) {
+  let best = null;
+  for (let dy = -reach; dy <= reach; dy++) {
+    for (let dx = -reach; dx <= reach; dx++) {
+      let both = 0, own = 0, n = 0;
+      for (const t of tiles) {
+        if (t.x + dx < 0 || t.y + dy < 0 || t.x + dx + LAY_TILE > LAY_W || t.y + dy + LAY_TILE > LAY_H) continue;
+        const q = printShared(photo, layer, t.x, t.y, dx, dy);
+        both += q.both; own += q.own; n++;
+      }
+      if (own > 0 && (!best || both / own > best.kept)) best = { kept: both / own, print: Math.sqrt(own / n / (LAY_TILE * LAY_TILE)) };
+    }
+  }
+  return best && { kept: best.kept / gain, print: best.print };
+}
+
 /**
  * How well the photo agrees with one picture, part by part.
  *
  * For each part: the usual tile (`median`), the poor ones (`low`, the tenth
- * percentile) and the mean of the three worst. Measured on 246 photos of
- * genuine cards against another publisher's picture of the same card, the poor
- * tiles of the text block read 0.83 or better in 95 of 100; against the
- * Japanese printing of the same artwork, 0.31 or worse in 95 of 100.
+ * percentile) and the mean of the three worst; `kept`, how much of the official
+ * print is there (see printUnder), and `alike`, how much of what is there is
+ * the official print; and how many of the tiles that carry print could be
+ * read (`n` of `of`).
  */
 function layCheck(photo, layer) {
-  const out = {}, tiles = [];
+  const out = {}, tiles = [], of = {};
+  for (const [part] of LAY_REGIONS) of[part] = 0;
+  const partOf = (down) => LAY_REGIONS.find(([, from, to]) => down >= from && down < to)[0];
   for (let y = 8; y + LAY_TILE <= LAY_H - 8; y += LAY_TILE) {
     for (let x = 8; x + LAY_TILE <= LAY_W - 8; x += LAY_TILE) {
-      if (!layReadable(photo, x, y) || !layCovered(layer, x, y)) continue;
+      if (!layCovered(layer, x, y)) continue;
+      const theirs = tileLight(layer.luma, x, y), down = (y + LAY_TILE / 2) / LAY_H;
+      if (theirs.spread >= 5) of[partOf(down)]++;
+      if (!layReadable(photo, x, y)) continue;
       let v = layAgreement(photo, layer, x, y);
       if (v === null) continue;
       // A poor tile gets a wider look: an old scan or a bent card can sit a few
       // pixels off in one corner, and a number that IS there is found there. One
       // that is not is not found by looking further.
       if (v < 0.7) v = Math.max(v, layAgreement(photo, layer, x, y, 5) || 0);
-      const mine = tileLight(photo.levels[0], x, y), theirs = tileLight(layer.luma, x, y);
-      tiles.push({ x, y, v, down: (y + LAY_TILE / 2) / LAY_H, light: mine.mean, own: theirs.mean,
-        contrast: mine.spread / Math.max(1, theirs.spread) });
+      const mine = tileLight(photo.levels[0], x, y);
+      tiles.push({ x, y, v, down, light: mine.mean, own: theirs.mean, contrast: mine.spread / Math.max(1, theirs.spread),
+        shared: printShared(photo, layer, x, y, 0, 0) });
     }
   }
   // What a lamp has washed out is not a disagreement. Long before it whites the
@@ -3980,13 +3751,61 @@ function layCheck(photo, layer) {
   const usual = lightLine(tiles.filter((t) => t.v >= 0.85));
   for (const t of tiles) t.lit = usual ? t.light - (usual.gain * t.own + usual.lift) : 0;
   const read = tiles.filter((t) => t.v >= 0.7 || (t.contrast >= kept / 3 && t.lit <= LAMP_LIFT));
+  // How much of the picture's light and dark this photo keeps where they agree.
+  const pool = (some) => {
+    let both = 0, own = 0, mine = 0;
+    for (const t of some) { both += t.shared.both; own += t.shared.own; mine += t.shared.mine; }
+    return own > 0 ? { slope: both / own, alike: both / Math.sqrt(own * mine || 1) } : null;
+  };
+  const good = read.filter((t) => t.v >= 0.85), whole = good.length >= 20 ? pool(good) : null;
+  out.gain = whole && whole.slope > 0.02 ? whole.slope : null;
   for (const [part, from, to] of LAY_REGIONS) {
-    const v = read.filter((t) => t.down >= from && t.down < to).map((t) => t.v).sort((a, b) => a - b), n = v.length;
-    out[part] = { n, median: n ? v[n >> 1] : null, low: n ? v[Math.floor(n * 0.1)] : null,
-      three: n >= 3 ? (v[0] + v[1] + v[2]) / 3 : null };
+    const mine = read.filter((t) => t.down >= from && t.down < to).sort((a, b) => a.v - b.v), n = mine.length;
+    const p = n && out.gain ? pool(mine) : null, worst = mine.slice(0, 3);
+    // A tile that agrees has all of its print, however little contrast a lamp
+    // has left it; only the others are asked how much of it is there.
+    let there = 0, own = 0;
+    if (p) for (const t of mine) { own += t.shared.own; there += t.v >= 0.85 ? t.shared.own : t.shared.both / out.gain; }
+    out[part] = { n, of: of[part], median: n ? mine[n >> 1].v : null, low: n ? mine[Math.floor(n * 0.1)].v : null,
+      three: n >= 3 ? (worst[0].v + worst[1].v + worst[2].v) / 3 : null,
+      kept: p && own > 0 ? there / own : null, alike: p && p.alike };
+    // The three worst tiles of the strip that have something printed on them:
+    // between the words there is only card, and a foil draws on that too.
+    const printed = part === 'strip' && out.gain ? mine.filter((t) => t.shared.own >= LAY_TILE * LAY_TILE * 100).slice(0, 3) : [];
+    if (printed.length === 3) {
+      out[part].digits = { v: (printed[0].v + printed[1].v + printed[2].v) / 3, kept: printUnder(photo, layer, printed, out.gain, 2).kept };
+    }
   }
   out.tiles = read;
   return out;
+}
+
+/**
+ * Is this the picture the photo is of?
+ *
+ * By its usual tile: a right picture's read 0.92 or better on every one of 700
+ * photos, the best a wrong one managed 0.79. Or, where light on a foil has
+ * spoiled half the tiles, by how much of the picture is there underneath: of
+ * 909 genuine cards under simulated foil that takes the share recognised from
+ * 96.3% to 99.8%, and no picture of another card has passed it.
+ */
+function layAccepted(check) {
+  const a = check.art;
+  if (a.n >= LOOK.artTiles && a.median >= LOOK.art && a.low >= LOOK.artLow) return true;
+  return a.n >= LOOK.shineTiles && a.kept !== null && a.kept >= LOOK.shineKept && a.alike >= LOOK.shineAlike;
+}
+
+/** Are the words on the photo the ones on the picture? False for the same card in another language. */
+function layWords(check) {
+  const { name, text } = check;
+  return !(text.kept !== null && text.kept < LOOK.textKept && name.kept !== null && name.kept < LOOK.nameKept);
+}
+
+/** Is the number along the bottom the picture's, and the text the same wording? False for a printing the build does not carry. */
+function layNumber(check) {
+  const { strip, text } = check;
+  return !(strip.digits && strip.digits.v < LOOK.number && strip.digits.kept < LOOK.numberKept) &&
+    !(text.kept !== null && text.kept < LOOK.textKept);
 }
 
 /** One tile's brightness: its mean, and how much it varies. */
@@ -4015,14 +3834,17 @@ const LAMP_LIFT = 18;
 
 /**
  * The places where the print itself is not the official print: patches of
- * touching tiles that disagree, largest first.
+ * touching tiles that disagree, and where the official print is not there
+ * underneath either (printUnder), largest first.
  *
  * One poor tile is a speck of dust or a badly scanned corner of the official
- * picture. A patch of them is something printed differently — or a finger, or a
- * foil catching the light, which is why this only ever says where to look.
+ * picture, and a patch the print still shows through is light on a foil. What
+ * is left is something printed differently — or a finger or a sticker, which is
+ * why this only ever says where to look.
  */
-function printDifferences(check) {
-  const poor = new Map(check.tiles.filter((t) => t.v < PRINT_POOR).map((t) => [t.x + ',' + t.y, t]));
+function printDifferences(photo, layer, check) {
+  if (!check.gain) return [];
+  const poor = new Map(check.tiles.filter((t) => t.v < PRINT.poor).map((t) => [t.x + ',' + t.y, t]));
   const patches = [];
   while (poor.size) {
     const [first] = poor.keys(), queue = [poor.get(first)], patch = [];
@@ -4035,16 +3857,26 @@ function printDifferences(check) {
         if (poor.has(k)) { queue.push(poor.get(k)); poor.delete(k); }
       }
     }
-    if (patch.length < PRINT_PATCH) continue;
+    if (patch.length < PRINT.patch) continue;
+    const under = printUnder(photo, layer, patch, check.gain, 2);
+    if (!under || under.print < PRINT.print || under.kept >= PRINT.kept) continue;
     const x0 = Math.min(...patch.map((t) => t.x)), x1 = Math.max(...patch.map((t) => t.x)) + LAY_TILE;
     const y0 = Math.min(...patch.map((t) => t.y)), y1 = Math.max(...patch.map((t) => t.y)) + LAY_TILE;
     patches.push({ tiles: patch.length, x: x0 / LAY_W, y: y0 / LAY_H, w: (x1 - x0) / LAY_W, h: (y1 - y0) / LAY_H,
-      agreement: patch.reduce((sum, t) => sum + t.v, 0) / patch.length });
+      down: patch.reduce((sum, t) => sum + t.down, 0) / patch.length, kept: under.kept });
   }
-  return patches.sort((a, b) => b.tiles - a.tiles);
+  return patches.sort((p, q) => q.tiles - p.tiles);
 }
-/** A tile this poor disagrees, and this many of them touching are a difference in the print. */
-const PRINT_POOR = 0.6, PRINT_PATCH = 5;
+/**
+ * When a patch is a difference: a tile this poor disagrees; this many of them
+ * touching; at least this much light and dark in the official print there, or
+ * there is nothing to miss; and under this share of it present.
+ *
+ * On 909 photos of genuine cards under simulated foil, 1.4% — two cards, whose
+ * official pictures differ from one publisher to the next — against 73 to 96%
+ * of cards with the text squeezed or moved, the strip or the artwork swapped.
+ */
+const PRINT = { poor: 0.6, patch: 4, print: 12, kept: 0.35 };
 
 /**
  * The card's colours against the official ones, with the light taken out.
@@ -4056,6 +3888,7 @@ const PRINT_POOR = 0.6, PRINT_PATCH = 5;
  * are turned, and how strong they are beside the official ones.
  */
 function printColour(photo, layer, check) {
+  if (!layer.rgb) layer.rgb = pictureThrough(picturePixels(layer.picture), layer.map, true).rgb;
   const points = [];
   for (const t of check.tiles) {
     if (t.v < 0.6 || Math.abs(t.lit) > LAMP_LIFT * 0.6) continue;
@@ -4105,21 +3938,20 @@ function printColour(photo, layer, check) {
 
 /** What a picture has to agree on to be believed (see layCheck for the measurements). */
 const LOOK = {
-  /**
-   * The artwork: its usual tile, its poor ones, and how many could be read at
-   * all. A right picture's usual tile read 0.92 or better on every one of 700
-   * photos; the best a wrong one managed was 0.79, on the little a lamp had
-   * left to see.
-   */
+  /** The artwork: its usual tile, its poor ones, and how many could be read at all (see layAccepted). */
   art: 0.85, artLow: 0.35, artTiles: 60,
-  /** The poor tiles of the name and the text: these are those words. */
-  words: 0.6,
-  /** The three worst tiles of the strip: this is that number. */
-  number: 0.55,
+  /** Or, under foil: how much of the picture is there, how much of what is there is the picture, over how many tiles. */
+  shineKept: 0.75, shineAlike: 0.6, shineTiles: 150,
+  /**
+   * The words: how much of the official text and name is there. Genuine cards,
+   * foil and all, kept 0.93 and 0.91 or more; of 474 readings of a Japanese
+   * printing against the English picture 98% kept less than 0.8 of the text.
+   */
+  textKept: 0.8, nameKept: 0.88,
+  /** The number: its three worst tiles, and how much of the official print is there under them. */
+  number: 0.65, numberKept: 0.7,
   /** Between two printings: how far ahead, and on how much. Of 477 readings, none past both was wrong. */
   margin: 0.03, weight: 0.02,
-  /** The poor tiles of the text, below which the wording is not this printing's at all. */
-  wording: 0.5,
   /** When the name is already sure: how close behind the best a printing must be to be worth fetching, and how many. */
   within: 0.06, printings: 3,
   /** When it is not: how many cards, the way up that matched better and then the other. The right one was first or second on every one of 1,212 photos. */
@@ -4197,9 +4029,7 @@ async function lookCloser(id, limit) {
         if (!images[i]) { unseen.push(group[i]); continue; }
         const layer = layOver(photo, images[i]);
         const check = layer && layCheck(photo, layer);
-        if (check && check.art.n >= LOOK.artTiles && check.art.median >= LOOK.art && check.art.low >= LOOK.artLow) {
-          laid.push({ entry: group[i], layer, check });
-        }
+        if (check && layAccepted(check)) laid.push({ entry: group[i], layer, check });
         await yieldToPaint();
       }
     };
@@ -4208,7 +4038,7 @@ async function lookCloser(id, limit) {
 
     // That is the picture. Now every other printing of it, whether or not the
     // fingerprint thought of them.
-    const front = laid.reduce((a, b) => (b.check.art.median > a.check.art.median ? b : a));
+    const front = laid.reduce((a, b) => (b.check.art.alike > a.check.art.alike ? b : a));
     const seen = new Set(entries.map((e) => family(e.card)));
     const more = twinsOf(front.entry.card).filter((c) => !seen.has(family(c)))
       .map((card) => reading.list.find((e) => family(e.card) === family(card)) ||
@@ -4238,9 +4068,7 @@ async function lookCloser(id, limit) {
 
   const { reading, best, ties, unseen } = found, c = best.check;
   // The same picture under other words is another language's printing.
-  const words = !(c.text.low !== null && c.text.low < LOOK.words && c.name.low !== null && c.name.low < LOOK.words + 0.1);
-  const number = !(c.strip.three !== null && c.strip.three < LOOK.number) &&
-    !(c.text.low !== null && c.text.low < LOOK.wording);
+  const words = layWords(c), number = layNumber(c);
 
   // The list again, in the order the pictures put it.
   const same = [best, ...ties].map((x) => x.entry);
@@ -4270,336 +4098,213 @@ async function lookCloser(id, limit) {
     ties: ties.map((x) => x.entry.card), rivals: found.laid.filter((x) => x.lost).map((x) => ({ card: x.entry.card, ...x.lost })), asked, fetched };
 }
 
-async function referenceSignal(readings, candidate, ctx) {
-  const ID = 'reference', LABEL = 'Comparison with the official image';
-  const stand = (status, reason, extra) => ({
-    ...abstain(ID, LABEL, REFERENCE_WEIGHT, status, reason), ...(extra || {}),
+/** The parts of a card, as the report lists them and as a sentence names them. */
+const PARTS = {
+  art: { label: 'Artwork', words: 'the artwork' },
+  name: { label: 'Name and HP', words: 'the name and HP line' },
+  text: { label: 'Attacks and text', words: 'the attacks and text' },
+  strip: { label: 'Number and set symbol', words: 'the bottom line, with the number and set symbol' },
+};
+/**
+ * When a part as a whole is not the official print: less than this much of it
+ * is there. Genuine cards under every foil and light tried kept 0.69 of the
+ * artwork (a rainbow over all of it) and 0.88 or more of the rest; a text box
+ * squeezed by 4% keeps 0.63 of its print, one moved 0.7 mm the same, another
+ * card's number strip 0.25.
+ */
+const PART_KEPT = { art: 0.6, name: 0.84, text: 0.86, strip: 0.8 };
+/** Tiles a part needs read, and what share of those that carry print, to be spoken for. */
+const PART_READ = { tiles: 8, share: 0.45 };
+/**
+ * How far colours may be from the official ones once the light is taken out:
+ * degrees turned, how weak or strong beside the official, and how unalike the
+ * lift the light seems to have given red, green and blue — a lamp does not
+ * raise one by a hundred and leave another. Over 404 photos of genuine cards
+ * under seven lights, against another publisher's picture, none was past any
+ * of them but one card whose publishers disagree. Only judged on this many
+ * tiles, on a card with colour to judge, and not through heavy haze.
+ */
+const COLOUR_OFF = { turn: 9, weak: 0.72, strong: 1.45, uneven: 100, tiles: 200, vivid: 12, haze: 60 };
+
+/** One photo laid over one official picture and read part by part; null when the picture does not lie on it. */
+function comparePrint(photo, picture, laid) {
+  const layer = laid ? laid.layer : layOver(photo, picture);
+  if (!layer) return null;
+  const check = laid ? laid.check : layCheck(photo, layer);
+  if (!layAccepted(check)) return null;
+  const words = layWords(check), differences = words ? printDifferences(photo, layer, check)
+    : printDifferences(photo, layer, check).filter((d) => partAt(d.down) === 'art');
+  const parts = Object.keys(PARTS).map((part) => {
+    const c = check[part], here = differences.filter((d) => partAt(d.down) === part);
+    const seen = c.of ? Math.min(1, c.n / c.of) : 0;
+    const readable = c.n >= PART_READ.tiles && seen >= PART_READ.share;
+    const missing = c.kept !== null && c.n >= PART_READ.tiles && c.kept < PART_KEPT[part];
+    return { part, seen, kept: c.kept, where: here,
+      state: !words && part !== 'art' ? 'other' : here.length || missing ? 'differs' : readable ? 'match' : 'hidden' };
   });
+  // A part that is not there as a whole, with no one patch to point at: point
+  // at the tiles in it that agree least.
+  for (const p of parts) {
+    if (p.state !== 'differs' || p.where.length) continue;
+    const poor = check.tiles.filter((t) => partAt(t.down) === p.part && t.v < 0.8);
+    if (!poor.length) continue;
+    const x0 = Math.min(...poor.map((t) => t.x)), x1 = Math.max(...poor.map((t) => t.x)) + LAY_TILE;
+    const y0 = Math.min(...poor.map((t) => t.y)), y1 = Math.max(...poor.map((t) => t.y)) + LAY_TILE;
+    p.where = [{ tiles: poor.length, x: x0 / LAY_W, y: y0 / LAY_H, w: (x1 - x0) / LAY_W, h: (y1 - y0) / LAY_H,
+      down: (y0 + y1) / 2 / LAY_H, kept: p.kept }];
+  }
+  const colour = printColour(photo, layer, check);
+  const lifts = colour ? colour.light.map((l) => l[1]) : [];
+  const fair = colour && colour.tiles >= COLOUR_OFF.tiles && colour.vivid >= COLOUR_OFF.vivid && Math.min(...lifts) <= COLOUR_OFF.haze;
+  const colourOff = !fair ? null
+    : Math.abs(colour.turn) > COLOUR_OFF.turn || Math.max(...lifts) - Math.min(...lifts) > COLOUR_OFF.uneven ? 'turned'
+      : colour.strength < COLOUR_OFF.weak ? 'weak' : colour.strength > COLOUR_OFF.strong ? 'strong' : null;
+  return { photo, layer, check, words, parts, colour, colourState: !fair ? 'hidden' : colourOff ? 'differs' : 'match', colourOff };
+}
+
+/** Which part of the card something this far down it belongs to. */
+function partAt(down) {
+  return (LAY_REGIONS.find(([, from, to]) => down >= from && down < to) || LAY_REGIONS[3])[0];
+}
+
+/** "the artwork", "the artwork and the text", "a, b and c". */
+function listed(words) {
+  return words.length < 2 ? words.join('') : words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1];
+}
+
+const REFERENCE_WEIGHT = 1.0;
+
+/**
+ * Is what is printed on this card what is printed on the official one?
+ *
+ * The photo is laid over the official picture to within half a pixel and read
+ * in tiles of two and a half millimetres: the artwork, the name, the text and
+ * the bottom line each on their own, and then the colours with the light taken
+ * out. That is the comparison someone who knows cards makes with a genuine copy
+ * beside the doubtful one, and it finds what they find: another card's
+ * artwork, a number that is not this card's, a text box set a little too tight
+ * or too high, colours that are not the card's. It needs no key and no server.
+ *
+ * What it cannot find is a copy printed from a good scan, whose layout and
+ * colours ARE the official ones; a font one shade too heavy; or anything about
+ * the paper. Measured on 101 cards, neither a copy a fifth as sharp nor text
+ * thickened by a pixel moved it. So agreement is said to be agreement and never
+ * "genuine", and a difference is somewhere to look and never "fake": a finger,
+ * a sticker and a scratch print nothing, but they do cover print.
+ */
+async function referenceSignal(readings, candidate, ctx) {
+  const ID = 'reference', LABEL = 'Comparison with the official picture';
+  const stand = (status, reason, whyShort, extra) =>
+    ({ ...abstain(ID, LABEL, REFERENCE_WEIGHT, status, reason), whyShort, ...(extra || {}) });
 
   if (!/^https?:$/.test(location.protocol)) {
-    return stand('error',
-      'This page was opened from a local file, so it cannot fetch the official card image to ' +
-      'compare against. Open it over the web and this check runs.',
-      { whyShort: 'could not fetch the official image from a local file' });
+    return stand('error', 'This page was opened from a file, so it cannot fetch the official picture to compare with. ' +
+      'Open it over the web and this check runs.', 'could not fetch the official picture from a local file');
   }
-  if (!candidate || candidate.score < REFERENCE_MIN_MATCH) {
-    return stand('insufficient_data',
-      'The card could not be identified confidently enough to know which official image to ' +
-      'compare it against. Comparing it against the wrong card would report that card\'s ' +
-      'differences as this one\'s faults, so this check stands down.',
-      { whyShort: 'had no confident match to compare against' });
+  if (!candidate || !(candidate.confirmed || candidate.picked || namePick([candidate]))) {
+    return stand('insufficient_data', 'It is not settled which card this is, so there is no official picture to compare it with.',
+      'needs to know which card this is first');
   }
-
-  if (!cardReferenceUrl(candidate.card)) {
-    return stand('error',
-      'No official image is published for this card in a form this page can fetch.',
-      { whyShort: 'has no official image published for this card' });
+  const card = candidate.card;
+  if (!officialPictures(card).length) {
+    return stand('error', 'No official picture of this card is published anywhere this page can fetch from.',
+      'has no official picture of this card to compare with');
   }
-
-  const reference = await officialPicture(candidate.card);
-  if (!reference) {
-    return stand('error',
-      'The official image for this card could not be fetched, so there was nothing to compare ' +
-      'against. Nothing is concluded from that.',
-      { whyShort: 'could not fetch the official image' });
+  const picture = await officialPicture(card);
+  if (!picture) {
+    return stand('error', 'The official picture of this card could not be fetched, so nothing was compared.',
+      'could not fetch the official picture');
   }
 
-  // WHICH WAY UP, settled against the card itself.
-  //
-  // Everything below compares the photo with the official image pixel region
-  // by pixel region, and a half-turned photo disagrees with all of it — so
-  // this check cannot inherit an orientation, it has to establish one. That is
-  // no extra machinery: aligning both readings and keeping the better one is
-  // the same search run twice, and the answer it gives is better than either
-  // of the earlier ones because it is checked against the actual card rather
-  // than inferred from a match margin or from where the ink sits.
-  //
-  // Measured: Crown Zenith 150 was turned the wrong way up by the match, which
-  // dropped this comparison to 0.11 and scored a genuine card zero. Aligning
-  // both ways reads 0.11 against 0.63 — not a close call.
-  const primaryCanvas = refToCanvas(readings.image);
-  const alternateCanvas = refToCanvas(readings.alternate);
-  const coarseOf = (canvas) => {
-    const grid = refSamplePhoto(canvas, REFERENCE_W, REFERENCE_H);
-    const grad = refGradient(refLuma(grid), REFERENCE_W, REFERENCE_H);
-    return { grid, grad, fit: refAlignCoarse(reference, grad) };
-  };
-  const primaryFit = coarseOf(primaryCanvas);
-  const alternateFit = coarseOf(alternateCanvas);
-
-  const flip = alternateFit.fit.score > primaryFit.fit.score + REFERENCE_TURN_MARGIN;
-  const chosen = flip ? alternateFit : primaryFit;
-
-  const aligned = refAlignFine(reference, chosen.grad, chosen.fit);
-  if (aligned.score < REFERENCE_MIN_ALIGN) {
-    // No correspondence, so there is nothing to disagree about.
-    //
-    // This is deliberately NOT scored as a fault. A counterfeit is a copy: it
-    // carries the same layout and lines up perfectly, and it is the fine
-    // detail inside that alignment that gives it away. A photo that will not
-    // line up at all is telling you about the photo — a steep angle, a covered
-    // card, a crop that took in the desk — or about the match, and calling any
-    // of those a red flag would aim the tool's worst word at its own failures.
-    return {
-      ...stand('insufficient_data',
-        'This photo could not be brought into line with the official image of ' +
-        candidate.card.name + ', so there was nothing to compare region by region. That usually ' +
-        'means a steep angle, a partly covered card, or a crop that took in more than the card. ' +
-        'It is not a finding about the card.'),
-      // No orientation either: an alignment that failed both ways up has not
-      // settled which way up the card is, and the report used to turn a card
-      // over on the strength of it — an upright card drawn upside down.
-      whyShort: 'could not line this photo up with the official image',
-    };
+  // Already laid over it to settle the match (lookCloser), unless the reader
+  // has picked another card since; then both ways up are tried again.
+  const look = ctx.look;
+  let found = null, flip = false;
+  if (look && look.confirmed && look.layer && look.card === card) {
+    found = comparePrint(look.photo, picture, { layer: look.layer, check: look.check });
+  } else {
+    for (const [turned, rect] of [[false, readings.image], [true, readings.alternate]]) {
+      found = comparePrint(layPhoto(rect), picture);
+      if (found) { flip = turned; break; }
+      await yieldToPaint();
+    }
+  }
+  if (!found) {
+    return stand('insufficient_data', 'The photo and the official picture of ' + card.name + ' do not line up. Either this is ' +
+      'another card, or the photo is too soft, too steep or too covered to tell.', 'could not line the photo up with the official picture');
   }
 
-  // Aligned. Take the reference at the winning crop once more, because the
-  // search kept only the parameters and not the pixels.
-  const box = refCrop(reference, aligned.zoom, aligned.ox, aligned.oy);
-  const refImg = refSample(reference, box.sx, box.sy, box.sw, box.sh, REFERENCE_W, REFERENCE_H);
-  const refGrad = refGradient(refLuma(refImg), REFERENCE_W, REFERENCE_H);
-  const photo = chosen.grid;
-  const photoLuma = refLuma(photo);
-  const photoGrad = chosen.grad;
-
-  // How much of the reference's detail this photo actually carries. Below the
-  // floor the comparison is measuring the lens, not the card.
-  let photoEnergy = 0, refEnergy = 0;
-  for (let k = 0; k < REF_INTERIOR.length; k++) {
-    photoEnergy += photoGrad[REF_INTERIOR[k]];
-    refEnergy += refGrad[REF_INTERIOR[k]];
-  }
-  const detail = refEnergy > 0 ? photoEnergy / refEnergy : 0;
-  if (detail < REFERENCE_MIN_DETAIL) {
-    return {
-      ...stand('insufficient_data',
-        'This photo carries about ' + Math.round(detail * 100) + '% of the fine detail the ' +
-        'official image does, which is too soft to compare against it — the difference would be ' +
-        'the camera\'s, not the card\'s. Retake it with the card flat, filling the frame and in ' +
-        'focus.'),
-      orientationFlipped: flip,
-      whyShort: 'found this photo too soft to compare',
-    };
-  }
-
-  const { gains, offsets } = refColourFit(photo, refImg);
-
-  // Per cell, because a fault that matters is LOCAL. A whole-card average
-  // hides a wrong set symbol inside fifty-three cells that agree.
-  const cw = Math.floor(REFERENCE_W / REFERENCE_GX), ch = Math.floor(REFERENCE_H / REFERENCE_GY);
-  // Per-cell readings are kept, not just their median. WHERE a card disagrees
-  // with its official image is the part a reader can act on — a set symbol or
-  // a stamp that stands out from fifty-three cells that agree is exactly what
-  // a human authenticator looks at — and the median throws that away. The
-  // SCORE deliberately stays the median: this file already measured that a
-  // deliberately degraded reprint scored HIGHER than the original it was made
-  // from, so the aggregate has no demonstrated power to tell a fake from a bad
-  // photograph. Naming the worst regions asserts nothing and points somewhere.
-  const structures = [], colours = [], cells = [];
-  let usable = 0, total = 0;
-
-  for (let gy = 0; gy < REFERENCE_GY; gy++) {
-    for (let gx = 0; gx < REFERENCE_GX; gx++) {
-      total++;
-      const x0 = gx * cw, y0 = gy * ch;
-      const indices = [];
-      let glare = 0, dark = 0, count = 0, colourSum = 0;
-      for (let y = y0; y < y0 + ch; y++) {
-        if (y < 2 || y >= REFERENCE_H - 2) continue;
-        for (let x = x0; x < x0 + cw; x++) {
-          if (x < 2 || x >= REFERENCE_W - 2) continue;
-          const i = y * REFERENCE_W + x, j = i * 4;
-          count++;
-          const r = photo.data[j], g = photo.data[j + 1], b = photo.data[j + 2];
-          if (Math.min(r, g, b) > 240) { glare++; continue; }
-          if (photoLuma[i] < 18) { dark++; continue; }
-          indices.push(i);
-          const dr = Math.max(0, Math.min(255, r * gains[0] + offsets[0])) - refImg.data[j];
-          const dg = Math.max(0, Math.min(255, g * gains[1] + offsets[1])) - refImg.data[j + 1];
-          const db = Math.max(0, Math.min(255, b * gains[2] + offsets[2])) - refImg.data[j + 2];
-          colourSum += Math.sqrt(dr * dr + dg * dg + db * db) / 441.7;
-        }
+  // Before anything is called different, the other publishers' pictures are asked.
+  const doubts = () => found.colourOff || found.parts.some((p) => p.state === 'differs');
+  let opinions = 1;
+  if (doubts()) {
+    for await (const other of otherPictures(card, picture)) {
+      const again = comparePrint(found.photo, other);
+      if (!again) continue;
+      opinions++;
+      for (const p of found.parts) {
+        if (p.state === 'differs' && again.parts.find((x) => x.part === p.part).state === 'match') { p.state = 'match'; p.where = []; }
       }
-      if (count === 0) continue;
-      // A cell mostly burnt out or mostly in shadow is not reporting on the
-      // card. Glare in particular is the standing failure of holo cards under
-      // a lamp, and scoring it would accuse exactly the cards people care
-      // about most.
-      if (glare / count > 0.25 || dark / count > 0.5 || indices.length < count * 0.5) continue;
-      usable++;
-      colours.push(colourSum / indices.length);
-      const ncc = refNcc(photoGrad, refGrad, indices);
-      // Zero means one side of this cell is flat — an empty border, a solid
-      // panel. There is no structure there to agree or disagree about, so it
-      // is left out of the structure statistic rather than counted as failure.
-      if (ncc !== 0) { structures.push(ncc); cells.push({ gx, gy, ncc }); }
+      if (found.colourOff && again.colourState === 'match') {
+        Object.assign(found, { colourOff: null, colourState: 'match', colour: again.colour });
+      }
+      if (!doubts()) break;
     }
   }
 
-  if (usable < total * REFERENCE_MIN_CELLS || structures.length < 12) {
-    return {
-      ...stand('insufficient_data',
-        'Too much of the card is lost to glare or shadow to compare against the official image (' +
-        usable + ' of ' + total + ' regions were readable). Angle away from direct light and ' +
-        'retake it.'),
-      orientationFlipped: flip,
-      whyShort: 'lost too much of the card to glare to compare it',
-    };
-  }
-
-  const median = (arr) => {
-    const s = arr.slice().sort((a, b) => a - b);
-    return s[Math.floor(s.length / 2)];
-  };
-  const structure = median(structures);
-
-  // Agreement row by row. The median above cannot see a THIRD of the card
-  // disagreeing — another card's artwork in this frame, or this artwork in
-  // another card's frame, moves it hardly at all — but the row that was
-  // swapped reads near zero while the rest read like the real card.
-  const rowAgreement = [];
-  for (let gy = 0; gy < REFERENCE_GY; gy++) {
-    const inRow = cells.filter((c) => c.gy === gy);
-    rowAgreement.push(inRow.length >= 2 ? inRow.reduce((s, c) => s + c.ncc, 0) / inRow.length : null);
-  }
-
-  // Trimmed, and trimmed hard. A genuine reverse holo is a normal print with a
-  // foil pattern over it, and the official image is of the normal print — so a
-  // third of the card legitimately disagrees on colour. Dropping the worst
-  // 40% of cells keeps a real, card-wide colour fault visible while a foil
-  // treatment covering less than that costs nothing.
-  const sortedColour = colours.slice().sort((a, b) => a - b);
-  const keep = Math.max(1, Math.round(sortedColour.length * 0.6));
-  let colourSum = 0;
-  for (let i = 0; i < keep; i++) colourSum += sortedColour[i];
-  const colour = colourSum / keep;
-
-  // ONE-SIDED BY DESIGN, on the same principle as the print check, and for a
-  // reason that was measured rather than assumed.
-  //
-  // Weak agreement never once meant a bad card. Every control that separated
-  // cleanly here separated at the ALIGNMENT stage, which abstains: a photo
-  // aimed at the wrong card reads 0.04 to 0.19 against 0.49 to 0.77 for the
-  // right one, and never reaches this line. Past alignment, the thing that
-  // actually moves this number is the photograph — a holo sheen, an angle, a
-  // sleeve — and a deliberately degraded card, downsampled to a fifth and
-  // reprinted, scored HIGHER than the original it was made from, because the
-  // resampling smoothed away noise the genuine photo still carried.
-  //
-  // A number with no demonstrated ability to tell a fake from a bad photograph
-  // must not be allowed to say "red flags" about someone's card. So it
-  // supports, or it stands down and says why.
-  const throughPlastic = ctx.subject === 'holder';
-  if (structure < REFERENCE_SUPPORT_NCC) {
-    return {
-      ...stand('insufficient_data',
-        'This photo lines up with the official image of ' + candidate.card.name + ' but agrees ' +
-        'with it too loosely, region by region, to support the card — and glare, angle and a ' +
-        'holo finish explain that at least as well as anything about the card does, so it is ' +
-        'not counted against it either. A flatter, more evenly lit photo will settle it.'),
-      orientationFlipped: flip,
-      whyShort: 'agreed with the official image too loosely to conclude either way',
-    };
-  }
-
-  // The regions that agree least, in the reader's words and in card
-  // coordinates so the inspector can outline them. Only cells that are
-  // materially below this card's own typical agreement are worth naming —
-  // otherwise every card gets three "worst" regions and the pointer means
-  // nothing. The bar is half the median, which on a card agreeing at 0.6 names
-  // only cells under 0.3.
-  const outliers = cells
-    .filter((c) => c.ncc < structure * 0.5)
-    .sort((a, b) => a.ncc - b.ncc)
-    .slice(0, 3)
-    .map((c) => ({
-      x: c.gx / REFERENCE_GX, y: c.gy / REFERENCE_GY,
-      w: 1 / REFERENCE_GX, h: 1 / REFERENCE_GY,
-      agreement: Number(c.ncc.toFixed(3)),
-      where: refRegionName(c.gx, c.gy),
-    }));
-
-  const measurements = {
-    structureAgreement: structure.toFixed(3),
-    colourDeviation: colour.toFixed(3),
-    rowAgreement: rowAgreement.map((v) => (v == null ? '–' : v.toFixed(2))).join(' '),
-    regionsCompared: structures.length,
-    regionsReadable: usable + ' of ' + total,
-    alignment: aligned.score.toFixed(3),
-    detailCarried: detail.toFixed(2),
-    referenceResolution: reference.naturalWidth + 'x' + reference.naturalHeight,
-    oneSided: 'true',
+  const { parts, colour, colourOff, colourState, words, check, layer } = found;
+  const differs = parts.filter((p) => p.state === 'differs'), hidden = parts.filter((p) => p.state === 'hidden');
+  const matched = parts.filter((p) => p.state === 'match');
+  const read = check.tiles.length, print = LAY_REGIONS.reduce((n, [part]) => n + check[part].of, 0);
+  const share = Math.min(1, read / Math.max(1, print));
+  const base = {
+    id: ID, label: LABEL, weight: REFERENCE_WEIGHT, orientationFlipped: flip,
+    parts: parts.map(({ part, state, seen, where }) => ({ part, state, seen, where })), colour: colourState, colourOff, words, opinions,
+    laid: { picture: layer.picture, map: layer.map },
+    outliers: differs.flatMap((p) => p.where.map((w) => ({ ...w, where: PARTS[p.part].words }))),
+    measurements: {
+      printPresent: parts.map((p) => p.part + ' ' + (p.kept === null ? '–' : p.kept.toFixed(2))).join(', '),
+      coloursTurned: colour ? colour.turn.toFixed(1) + '°' : '–',
+      colourStrength: colour ? colour.strength.toFixed(2) : '–',
+      tilesRead: read + ' of ' + print,
+      linedUpWithin: layer.err.toFixed(2) + ' px',
+      officialPicture: layer.picture.naturalWidth + '×' + layer.picture.naturalHeight,
+    },
   };
 
-  // Colours further from the official image than any genuine card photographed
-  // here, once the light is fitted out: what a recoloured or washed-out copy
-  // does. It stands down rather than accusing, and says so.
-  if (colour > REFERENCE_MAX_COLOUR) {
-    return {
-      ...stand('insufficient_data',
-        'This photo lines up with the official image of ' + candidate.card.name + ', but its ' +
-        'colours differ from it by ' + colour.toFixed(3) + ' even after the lighting is fitted ' +
-        'out — genuine cards photographed under warm, cool, dim, bright and filtered light read ' +
-        '0.03 to 0.08 here. A recoloured or washed-out copy reads like this. So can a strongly ' +
-        'coloured lamp or a heavy camera filter, so it is not counted against the card — but this ' +
-        'check will not vouch for it either. A photo in daylight will tell which.'),
-      orientationFlipped: flip, outliers, measurements, colourOff: true,
-      whyShort: 'found its colours further from the official image than lighting explains',
-    };
+  if (!words) {
+    return { ...base, status: 'insufficient_data', score: null,
+      summary: 'The artwork is the official artwork of ' + card.name + ', but the words are not the ones on the official English ' +
+        'card. That is what a card in another language looks like, and its text and colours cannot be judged against the English one.',
+      reason: 'Another language.', whyShort: 'only had the English card to compare with' };
   }
-
-  // One band disagreeing while the rest agrees: what another card's artwork or
-  // text pasted into this one does. Same rule — stand down, say where.
-  const lowRow = (i) => rowAgreement[i] != null && rowAgreement[i] < REFERENCE_BAND_FLOOR;
-  const lowRows = (a, b) => { let n = 0; for (let i = a; i <= b; i++) if (lowRow(i)) n++; return n; };
-  const bandOff = lowRow(0) ? 'the name and HP line'
-    : lowRows(1, 3) >= 2 ? 'the artwork'
-      : lowRows(4, 7) >= 2 ? 'the attack and text box'
-        : null;
-  if (bandOff) {
-    return {
-      ...stand('insufficient_data',
-        'Most of this card agrees with the official image of ' + candidate.card.name + ', but ' +
-        bandOff + ' does not agree at all. A genuine card agrees everywhere — no genuine photo ' +
-        'here read below 0.17 in any band — while artwork or text from another card pasted into ' +
-        'this one reads near zero exactly there. A finger, a sticker or hard glare over that part ' +
-        'does it too, so this is not counted against the card; but this check will not vouch for ' +
-        'it. Tap the card above to enlarge it: the regions that disagreed are outlined.'),
-      orientationFlipped: flip, outliers, measurements, bandOff,
-      whyShort: 'found ' + bandOff + ' disagreeing with the official image',
-    };
+  const limit = ' It cannot see a copy made from a good scan, or anything about the paper.';
+  if (differs.length || colourOff) {
+    const said = [];
+    if (differs.length) {
+      const one = listed(differs.map((p) => PARTS[p.part].words));
+      said.push(one.charAt(0).toUpperCase() + one.slice(1) + (differs.length > 1 ? ' do' : ' does') + ' not match the official ' + card.name +
+        '. A finger, a sticker or a hard reflection over it reads the same way; if nothing was covering it, look closely — altered and ' +
+        'copied cards go wrong exactly there.');
+    }
+    if (colourOff) {
+      said.push('The colours are ' + (colourOff === 'turned' ? 'not' : colourOff === 'weak' ? 'much paler than' : 'much stronger than') +
+        ' the official card\'s, more than ordinary light explains. ' +
+        'A strongly coloured lamp or a camera filter can do that, so look at it in daylight.');
+    }
+    return { ...base, status: 'ok', score: 50, flag: differs.length ? 'print' : 'colour',
+      summary: said.join(' ') + (matched.length && differs.length ? ' The rest — ' + listed(matched.map((p) => PARTS[p.part].words)) + ' — matches.' : '') };
   }
-
-  const score = Math.round(70 + Math.min(1,
-    (structure - REFERENCE_SUPPORT_NCC) / (REFERENCE_STRONG_NCC - REFERENCE_SUPPORT_NCC)) * 30);
-
-  return {
-    id: ID, label: LABEL, status: 'ok', score, weight: REFERENCE_WEIGHT,
-    orientationFlipped: flip,
-    outliers,
-    summary:
-      'This card agrees with the official image of ' + candidate.card.name + ' across ' +
-      structures.length + ' regions' + (throughPlastic ? ', read through the holder' : '') +
-      ' — same layout, same art placement, same proportions, and the same colours once the ' +
-      'lighting is allowed for. Two limits on what that means. It was compared against the ' +
-      'top-ranked card only, not searched against all ' + CARDS.length + ', so it confirms the ' +
-      'artwork is that card\'s rather than independently identifying it — and the same artwork ' +
-      'is often printed in several sets, which this cannot tell apart. And it cannot rule out a ' +
-      'good copy: the official image is published at ' + reference.naturalWidth + 'x' +
-      reference.naturalHeight + ', far too coarse to judge print quality, and a reprint made ' +
-      'from it passes. What it does rule out is a different card, and a copy whose colours, ' +
-      'layout or text are visibly off — so this check supports a card and is never allowed to ' +
-      'accuse one.' +
-      (outliers.length
-        ? ' The regions that matched least well were ' +
-          outliers.map((o) => o.where).join('; ') + '. That is NOT a finding against the card — ' +
-          'glare, a fingertip, a holo sheen and a soft corner all land here first, and this ' +
-          'reference image is far too coarse to judge fine print. It is where to look first if ' +
-          'you want to check the card yourself: tap the card above to enlarge it, and these ' +
-          'regions are outlined for you.'
-        : ''),
-    measurements,
-  };
+  if (!matched.some((p) => p.part !== 'art')) {
+    return { ...base, status: 'insufficient_data', score: null,
+      summary: 'The artwork matches, but glare or blur hid the writing, which is where copies go wrong. Retake it flat, out of direct light.',
+      reason: 'Too little of the writing could be read.', whyShort: 'could not read the writing for glare or blur' };
+  }
+  return { ...base, status: 'ok', score: Math.round(75 + 25 * clamp01((share - 0.4) / 0.5)),
+    summary: 'Laid over the official picture of ' + card.name + ', ' + listed(matched.map((p) => PARTS[p.part].words)) +
+      (matched.length > 1 ? ' match' : ' matches') + (colourState === 'match' ? ', and so do the colours once the light is allowed for' : '') + '.' +
+      (hidden.length ? ' Glare or blur hid ' + listed(hidden.map((p) => PARTS[p.part].words)) + '.' : '') +
+      (ctx.subject === 'holder' ? ' Read through the holder.' : '') + limit };
 }
 
 /* --- surface relief, from several frames under a moving light ----------- */
@@ -4919,8 +4624,8 @@ function surfaceNotCaptured() {
  *  it and a photo taken now could be compared; only this run was not. */
 function referenceUnavailable() {
   return {
-    ...abstain('reference', 'Comparison with the official image', REFERENCE_WEIGHT, 'error',
-      'The comparison against the official card image was not run for this photo.'),
+    ...abstain('reference', 'Comparison with the official picture', REFERENCE_WEIGHT, 'error',
+      'The comparison with the official picture was not run for this photo.'),
     whyShort: 'was not run for this photo',
   };
 }
@@ -7544,7 +7249,7 @@ async function followPick(result, card) {
   try {
     // The reader's pick IS the identification, so it is compared as a sure
     // one; whether the photo lines up with that card's image is still measured.
-    ref = await referenceSignal(result.readings, { card, score: 1 }, { subject: result.subject });
+    ref = await referenceSignal(result.readings, { card, picked: true }, { subject: result.subject });
   } catch { return; }
   if (LAST_RESULT !== result || chosenCard(result) !== card) return;
   // The comparison settles which way up the card is against the card itself;
@@ -9036,7 +8741,7 @@ async function analyzeSource(source, onStep, opts) {
   // that has nothing to do with the card.
   const referenceCheck = options.skipReference
     ? referenceUnavailable()
-    : await referenceSignal(id, id.candidates[0], { subject });
+    : await referenceSignal(id, id.candidates[0], { subject, look });
   // The visual inspection is NOT awaited here, and does not start here.
   //
   // It used to run beside the comparison, and the whole report — card, price
