@@ -643,7 +643,7 @@
   /* A finger's height, like every other control here: these two were 31px. */
   .seg button {
     background: none; border: 0; color: var(--ink-300); font: inherit; font-size: 12px;
-    min-height: 44px; padding: 6px 12px; cursor: pointer;
+    min-height: 44px; min-width: 44px; padding: 6px 12px; cursor: pointer;
   }
   .seg button[aria-pressed="true"] { background: var(--ink-800); color: var(--ink-050); }
 
@@ -862,7 +862,7 @@
          provider. The footer names them. Kept short: every line here pushes
          the viewfinder further down an iPad's first screen. -->
     <p class="standfirst" id="standfirst">
-      Hold a Pokémon card in the frame. Your photo stays on this device; the card’s official picture and
+      Hold a Pokémon card in the frame. <span id="photo-goes">Your photo stays on this device</span>; the card’s official picture and
       today’s price are looked up to check it against.
     </p>
   </header>
@@ -969,9 +969,9 @@
         <button id="btn-view-photo" type="button" aria-pressed="false">Your photo</button>
       </span>
       <span style="flex:1"></span>
-      <button class="ghost" id="btn-zoom-out" type="button" aria-label="Zoom out">−</button>
+      <button class="ghost" id="btn-zoom-out" type="button" aria-label="Zoom out" style="min-width:44px">−</button>
       <span id="zoom-label" style="font-size:12px;color:var(--ink-300);min-width:44px;text-align:center">100%</span>
-      <button class="ghost" id="btn-zoom-in" type="button" aria-label="Zoom in">+</button>
+      <button class="ghost" id="btn-zoom-in" type="button" aria-label="Zoom in" style="min-width:44px">+</button>
       <button class="ghost" id="btn-zoom-fit" type="button">Fit</button>
     </div>
     <div id="inspect-stage"><canvas id="inspect-canvas"></canvas></div>
@@ -3639,8 +3639,8 @@ function layNoise(photo, layer) {
 
 /** The strip along the bottom — set symbol, number, copyright — starts this far down the card. */
 const LAY_STRIP = 0.895;
-/** What the strip has to say, and how clearly, to be believed over the rest of the card. */
-const LAY_STRIP_SAYS = { weight: 0.02, margin: 0.12 };
+/** What the strip has to say, how clearly, and how like one of the two it has to be, to be believed over the rest of the card. */
+const LAY_STRIP_SAYS = { weight: 0.02, margin: 0.12, like: 0.7 };
 
 /** How much brighter this tile of the photo is than this picture says it should be, in the light layCheck measured. */
 function layLit(layer, x, y) {
@@ -3739,7 +3739,8 @@ function tellApart(photo, A, B) {
     votes: strip.votes.concat(rest.votes) });
   if (!all) return nothing;
   const s = of(strip);
-  const says = s && s.weight >= LAY_STRIP_SAYS.weight && Math.abs(s.margin) >= LAY_STRIP_SAYS.margin;
+  // A strip like neither — covered, or another card's — is only nearer to one by chance.
+  const says = s && s.weight >= LAY_STRIP_SAYS.weight && Math.abs(s.margin) >= LAY_STRIP_SAYS.margin && Math.max(...s.own) >= LAY_STRIP_SAYS.like;
   where.sort((p, q) => q.g - p.g);
   return { ...(says ? s : all), strip: s, all, byStrip: !!says, where: where.filter((w) => !says || w.strip).slice(0, 12) };
 }
@@ -3979,44 +3980,53 @@ function printDifferences(photo, layer, check, stamped) {
  * Tells whether a patch is the rim of something lying over the card: the finger
  * that holds it, a lamp's reflection, a sleeve's flap.
  *
- * Such a thing hides the print altogether, so beside its rim there are tiles
- * with nothing on them where the official card has something; and it comes in
- * over the card's edge. Print that was altered is still print, and the frame
- * round it is still there. A finger over the edge made one genuine card in five
- * look altered before this was asked, and none of 34 since; of the same cards
- * with their text moved, set tighter or another number line it lets none go.
+ * Such a thing hides the print altogether. So there is an area with nothing on
+ * it where the official card has something, it reaches in from the card's edge,
+ * it is as wide as a fingertip, and the rim runs along it. Print that was
+ * altered is still print: the gaps in it are narrow, and most of it is nowhere
+ * near one. Before this was asked, a finger made one genuine card in six look
+ * altered; now one in 25. Of the same cards with another name, another number
+ * line, or their text moved or set tighter it lets next to none go.
  */
 function layCover(photo, layer, check) {
-  const T = LAY_TILE, key = (x, y) => x + ',' + y, read = new Map(check.tiles.map((t) => [key(t.x, t.y), t]));
+  const T = LAY_TILE, key = (x, y) => x + ',' + y, read = new Set(check.tiles.map((t) => key(t.x, t.y)));
   const last = [8 + Math.floor((LAY_W - 16 - T) / T) * T, 8 + Math.floor((LAY_H - 16 - T) / T) * T];
-  const rim = (x, y) => x <= 8 || y <= 8 || x >= last[0] || y >= last[1];
-  // Nothing there where the picture has something: not read, and not for want of print.
-  const bare = new Map();
-  const isBare = (x, y) => {
-    const k = key(x, y);
-    if (!bare.has(k)) bare.set(k, !read.has(k) && layCovered(layer, x, y) && tileLight(layer.luma, x, y).spread >= 8);
-    return bare.get(k);
-  };
-  return (patch) => {
-    const seen = new Set(patch.map((t) => key(t.x, t.y))), queue = patch.map((t) => [t.x, t.y]), blank = [];
-    let edge = patch.some((t) => rim(t.x, t.y));
-    while (queue.length) {
-      const [x, y] = queue.pop();
-      for (const [dx, dy] of [[T, 0], [-T, 0], [0, T], [0, -T]]) {
-        const nx = x + dx, ny = y + dy, k = key(nx, ny);
-        if (nx < 8 || ny < 8 || nx > last[0] || ny > last[1] || seen.has(k)) continue;
-        const t = read.get(k), poor = !!t && t.v < PRINT.poor, empty = isBare(nx, ny);
-        if (!poor && !empty) continue;
-        seen.add(k);
-        queue.push([nx, ny]);
-        if (empty) blank.push([nx, ny]);
-        if (rim(nx, ny)) edge = true;
+  // 'gone': nothing there where the picture has something. 'plain': nothing on either.
+  const on = (x, y) => x < 8 || y < 8 || x > last[0] || y > last[1] || read.has(key(x, y)) ? null
+    : layCovered(layer, x, y) && tileLight(layer.luma, x, y).spread >= 8 ? 'gone' : 'plain';
+  let under = null;
+  const areas = () => {
+    const done = new Set(), found = new Set();
+    for (let y0 = 8; y0 <= last[1]; y0 += T) {
+      for (let x0 = 8; x0 <= last[0]; x0 += T) {
+        if (done.has(key(x0, y0)) || on(x0, y0) !== 'gone') continue;
+        const queue = [[x0, y0]], gone = new Map();
+        let edge = false;
+        done.add(key(x0, y0));
+        while (queue.length) {
+          const [x, y] = queue.pop();
+          if (on(x, y) === 'gone') gone.set(key(x, y), [x, y]);
+          if (x <= 8 || y <= 8 || x >= last[0] || y >= last[1]) edge = true;
+          for (const [dx, dy] of [[T, 0], [-T, 0], [0, T], [0, -T]]) {
+            const k = key(x + dx, y + dy);
+            if (done.has(k) || !on(x + dx, y + dy)) continue;
+            done.add(k);
+            queue.push([x + dx, y + dy]);
+          }
+        }
+        // A fingertip is a centimetre across: somewhere it hides a square of four
+        // tiles whole, and not in the number line, which another card's could
+        // leave as bare. Lines of print that are gone leave rows of single tiles.
+        const wide = [...gone.values()].some(([x, y]) => (y + T / 2) / LAY_H < LAY_STRIP && gone.has(key(x + T, y)) && gone.has(key(x, y + T)) && gone.has(key(x + T, y + T)));
+        if (edge && wide) for (const k of gone.keys()) found.add(k);
       }
     }
-    // A fingertip is a centimetre across: somewhere it hides a square of four
-    // tiles whole, and it does not keep to the number line, which another card's
-    // could leave as bare. Lines of print that are gone leave rows of single tiles.
-    return edge && blank.length >= PRINT.blank && blank.some(([, y]) => (y + T / 2) / LAY_H < LAY_STRIP) && blank.some(([x, y]) => [[T, 0], [0, T], [T, T]].every(([dx, dy]) => seen.has(key(x + dx, y + dy)) && !read.has(key(x + dx, y + dy))));
+    return found;
+  };
+  const around = [-T, 0, T].flatMap((dy) => [-T, 0, T].map((dx) => [dx, dy]));
+  return (patch) => {
+    under = under || areas();
+    return patch.filter((t) => around.some(([dx, dy]) => under.has(key(t.x + dx, t.y + dy)))).length >= patch.length * PRINT.rim;
   };
 }
 /**
@@ -4027,9 +4037,9 @@ function layCover(photo, layer, check) {
  * On 909 photos of genuine cards under simulated foil, 1.4% — two cards, whose
  * official pictures differ from one publisher to the next — against 73 to 96%
  * of cards with the text squeezed or moved, the strip or the artwork swapped.
- * And how many tiles with nothing on them make a patch the rim of a cover.
+ * And how much of a patch has to lie along something covering the card to be its rim.
  */
-const PRINT = { poor: 0.6, patch: 4, print: 12, kept: 0.35, blank: 3 };
+const PRINT = { poor: 0.6, patch: 4, print: 12, kept: 0.35, rim: 0.3 };
 
 /**
  * The card's colours against the official ones, with the light taken out.
@@ -4410,11 +4420,12 @@ const PARTS = {
  * is there. Genuine cards under every foil and light tried kept 0.69 of the
  * artwork (a rainbow over all of it) and 0.88 or more of the rest; a text box
  * squeezed by 4% keeps 0.63 of its print, one moved 0.7 mm the same, another
- * card's number strip 0.25.
+ * card's number strip 0.25. Another Pokémon's name keeps 0.86 at the most: the
+ * frame round it is the same.
  */
-const PART_KEPT = { art: 0.6, name: 0.84, text: 0.86, strip: 0.8 };
-/** Tiles a part needs read, and what share of those that carry print, to be spoken for. */
-const PART_READ = { tiles: 8, share: 0.45 };
+const PART_KEPT = { art: 0.6, name: 0.87, text: 0.86, strip: 0.8 };
+/** Tiles a part needs read, and what share of those that carry print, to be spoken for; and how little of it is left when the picture was laid beside it, not on it. */
+const PART_READ = { tiles: 8, share: 0.45, slipped: 0.2 };
 /**
  * How far colours may be from the official ones once the light is taken out:
  * degrees turned — half as many will do when the light seems to have lifted
@@ -4422,9 +4433,12 @@ const PART_READ = { tiles: 8, share: 0.45 };
  * the official. Over 404 photos of genuine cards under seven lights, against
  * another publisher's picture, none was past any of them but one card whose
  * publishers disagree. Only judged on this many tiles, on a card with colour to
- * judge, and not through heavy haze.
+ * judge, and not through heavy haze. A lighter haze than that is still enough
+ * to hide a washed-out print, which looks just the same: past `veil` the
+ * colours can be found wrong but are not said to be right. The hazy photos of
+ * genuine cards that were tried stay under 26.
  */
-const COLOUR_OFF = { turn: 9, weak: 0.72, strong: 1.45, uneven: 100, tiles: 200, vivid: 12, haze: 60 };
+const COLOUR_OFF = { turn: 9, weak: 0.72, strong: 1.45, uneven: 100, tiles: 200, vivid: 12, haze: 60, veil: 32 };
 
 /** One photo laid over one official picture and read part by part; null when the picture does not lie on it. */
 function comparePrint(photo, picture, laid, stamped) {
@@ -4452,6 +4466,10 @@ function comparePrint(photo, picture, laid, stamped) {
         // The strip is mostly bare card: it matches when its number does.
         : readable && (part !== 'strip' || (c.digits && layNumber(check))) ? 'match' : 'hidden' };
   });
+  // With the text covered there is nothing near the bottom line to lay it by, and
+  // it can slip: a line of which nothing at all is there was not read.
+  const text = parts.find((p) => p.part === 'text'), line = parts.find((p) => p.part === 'strip');
+  if (text.state === 'hidden' && line.state === 'differs' && line.kept < PART_READ.slipped) Object.assign(line, { state: 'hidden', where: [] });
   // A part that is not there as a whole, with no one patch to point at: point
   // at the tiles in it that agree least.
   for (const p of parts) {
@@ -4469,7 +4487,8 @@ function comparePrint(photo, picture, laid, stamped) {
   const colourOff = !fair ? null
     : Math.abs(colour.turn) > COLOUR_OFF.turn || (Math.abs(colour.turn) > COLOUR_OFF.turn / 2 && Math.max(...lifts) - Math.min(...lifts) > COLOUR_OFF.uneven) ? 'turned'
       : colour.strength < COLOUR_OFF.weak ? 'weak' : colour.strength > COLOUR_OFF.strong ? 'strong' : null;
-  return { photo, layer, check, words, parts, colour, colourState: !fair ? 'hidden' : colourOff ? 'differs' : 'match', colourOff };
+  const colourState = colourOff ? 'differs' : !fair || Math.min(...lifts) > COLOUR_OFF.veil ? 'hidden' : 'match';
+  return { photo, layer, check, words, parts, colour, colourState, colourOff };
 }
 
 /** Which part of the card something this far down it belongs to. */
@@ -8484,7 +8503,7 @@ function axisSteps(min, max, count) {
   const raw = (max - min) / count, unit = Math.pow(10, Math.floor(Math.log10(raw)));
   const at = (step) => {
     const out = [];
-    for (let k = Math.ceil(min / step - 1e-9); k * step <= max + 1e-9; k++) out.push(Math.round(k * step * 100) / 100);
+    for (let k = Math.ceil(min / step - 1e-9); k * step <= max + 1e-9; k++) out.push(Math.round(k * step * 100) / 100 || 0);   // a scale from nothing starts at minus zero
     return out;
   };
   // The first round step no finer than asked for, or a finer one where that
@@ -9426,7 +9445,7 @@ async function analyzeSource(source, onStep, opts) {
    =================================================================== */
 
 const INSPECT = { view: 'card', zoom: 1, fit: 1, x: 0, y: 0, w: 0, h: 0,
-                  drag: null, pinch: null };
+                  drag: null, pinch: null, from: null };   // from: what to give the keyboard back to
 
 /**
  * The official picture drawn so that every part of it lies exactly where it
@@ -9581,6 +9600,12 @@ function openInspector(view) {
     $('btn-view-' + v).disabled = !can[v];
   }
   $('inspector').hidden = false;
+  // The keyboard goes into it, and what it covers cannot be reached till it closes.
+  if (!open) {
+    INSPECT.from = document.activeElement;
+    for (const el of $('inspector').parentElement.children) if (el !== $('inspector')) el.inert = true;
+    $('btn-inspect-close').focus({ preventScroll: true });
+  }
   // The page under it holds still while it is open (see #inspector's CSS), and
   // it is a place Back can close (see navPush).
   document.documentElement.classList.add('inspecting');
@@ -9605,6 +9630,9 @@ function closeInspector() {
 function hideInspector() {
   $('inspector').hidden = true;
   document.documentElement.classList.remove('inspecting');
+  for (const el of $('inspector').parentElement.children) el.inert = false;
+  if (INSPECT.from) INSPECT.from.focus({ preventScroll: true });
+  INSPECT.from = null;
 }
 
 function drawRectified(canvas, rectified) {
@@ -10038,6 +10066,12 @@ function renderReport(report) {
 const BACKS = ['pictures/back-1.webp', 'pictures/back-2.webp'];
 /** How much of the official back has to be there for it to be one, and how far the colours may be from the nearer of the two. */
 const BACK_KEPT = 0.8, BACK_COLOUR = { turn: 20, weak: 0.6, strong: 1.8 };
+/**
+ * How many tiles that carry print may show none before something lies over it.
+ * None did on a plain back, up to eight under a lamp; a block over a tenth of
+ * it hides thirty or more.
+ */
+const BACK_COVERED = 20;
 
 /** Read a photo of the back: { state: 'match' | 'differs' | 'unread', say }. */
 async function checkBack(source) {
@@ -10052,6 +10086,18 @@ async function checkBack(source) {
   return compareBack(rectifyCard(source, corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT));
 }
 
+/** How many tiles that carry print on the picture show none on the photo, where the photo can be read. */
+function printCovered(photo, layer, check) {
+  const read = new Set(check.tiles.map((t) => t.y * LAY_W + t.x));
+  let covered = 0;
+  for (let y = 8; y + LAY_TILE <= LAY_H - 8; y += LAY_TILE) {
+    for (let x = 8; x + LAY_TILE <= LAY_W - 8; x += LAY_TILE) {
+      if (!read.has(y * LAY_W + x) && layCovered(layer, x, y) && layReadable(photo, x, y) && tileLight(layer.luma, x, y).spread >= 8) covered++;
+    }
+  }
+  return covered;
+}
+
 /** The same, of a card already flattened. */
 async function compareBack(rect) {
   const unread = (say) => ({ state: 'unread', say });
@@ -10062,7 +10108,7 @@ async function compareBack(rect) {
   // a back read upside down agrees well enough to be taken for a poor copy.
   const ways = [];
   for (const image of [rect, rotate180(rect)]) {
-    const photo = layPhoto(image), way = { kept: 0, differences: null, off: Infinity, colours: [] };
+    const photo = layPhoto(image), way = { kept: 0, differences: null, off: Infinity, colours: [], covered: Infinity };
     for (const picture of pictures) {
       const layer = layOver(photo, picture), check = layer && layCheck(photo, layer);
       if (!check || !check.gain) continue;
@@ -10070,6 +10116,7 @@ async function compareBack(rect) {
       for (const t of check.tiles) { own += t.shared.own; there += t.v >= 0.85 ? t.shared.own : t.shared.both / check.gain; }
       const differences = printDifferences(photo, layer, check), off = differences.reduce((n, d) => n + d.tiles, 0), colour = printColour(photo, layer, check);
       way.kept = Math.max(way.kept, there / own);
+      way.covered = Math.min(way.covered, printCovered(photo, layer, check));
       if (off < way.off) Object.assign(way, { off, differences });
       if (colour) way.colours.push(colour);
     }
@@ -10081,13 +10128,20 @@ async function compareBack(rect) {
     return unread('That does not look like the back of an English Pokémon card. Japanese cards have a back of their own; otherwise take the ' +
       'photo again, flat and filling the frame.');
   }
+  if (best.covered > BACK_COVERED) {
+    return { state: 'differs', say: 'Something covers part of the back, or it is not printed there as the official one is. Take off whatever is on it and ' +
+      'photograph the back again.' };
+  }
   if (best.differences.length) {
     return { state: 'differs', say: 'Part of the back does not match the official one. If nothing was covering it and no light was shining on it, ' +
       'look at it beside a card you trust.' };
   }
   const near = best.colours.filter((c) => c.tiles >= COLOUR_OFF.tiles).map((c) => ({ ...c, far: Math.abs(c.turn) / BACK_COLOUR.turn + Math.abs(Math.log(c.strength)) }))
     .sort((a, b) => a.far - b.far)[0];
-  if (near && (Math.abs(near.turn) > BACK_COLOUR.turn || near.strength < BACK_COLOUR.weak || near.strength > BACK_COLOUR.strong)) {
+  // Dyed far enough, the blue is taken for a light that lifted red, green and
+  // blue by amounts no lamp would, and next to no turn is left to see.
+  const lifts = near ? near.light.map((l) => l[1]) : [0];
+  if (near && (Math.max(...lifts) - Math.min(...lifts) > COLOUR_OFF.uneven || Math.abs(near.turn) > BACK_COLOUR.turn || near.strength < BACK_COLOUR.weak || near.strength > BACK_COLOUR.strong)) {
     return { state: 'differs', say: 'The design of the back is right but its colours are not, beyond what ordinary light does. The wrong blue is a ' +
       'common mistake in copies: look at it beside a card you trust, in daylight.' };
   }
@@ -13877,6 +13931,9 @@ function renderVisionState() {
         ? 'Enabled' + (model ? ', using ' + model : '') + ' on your own server.' + onThis + cost(provider) + moved
         : 'Enabled with your ' + provider.label + ' key' + (model ? ', using ' + model : '') + '.' +
           onThis + cost(provider) + where + moved);
+  // What the header says of the photo is so only while there is no key.
+  $('photo-goes').textContent = !provider ? 'Your photo stays on this device'
+    : 'Your photo is sent to ' + provider.label + ' for the AI inspection, and to nobody else';
   $('vision-key').value = '';
   $('vision-key').hidden = has;
   $('btn-vision-save').hidden = has;
