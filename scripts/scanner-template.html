@@ -566,14 +566,16 @@
   /* --- pile scan ------------------------------------------------------- */
 
   ol.bulk-list { list-style: none; margin: 0; padding: 0; }
-  ol.bulk-list > li {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    padding: 9px 0;
-    border-top: 1px solid var(--ink-800);
-  }
+  ol.bulk-list > li { border-top: 1px solid var(--ink-800); }
   ol.bulk-list > li:first-child { border-top: 0; }
+  ol.bulk-list button {
+    display: flex; gap: 12px; align-items: center;
+    width: 100%; padding: 9px 0; border: 0; background: none;
+    color: inherit; font: inherit; text-align: left; cursor: pointer;
+  }
+  ol.bulk-list button:hover .nm { text-decoration: underline; text-underline-offset: 3px; }
+  ol.bulk-list button::after { content: '›'; color: var(--ink-400); font-size: 18px; }
+  ol.bulk-list .warn { color: var(--warn); }
   ol.bulk-list .rank {
     font-family: var(--mono);
     font-variant-numeric: tabular-nums;
@@ -910,6 +912,7 @@
       <button class="ghost" id="btn-library" type="button">Choose an existing photo</button>
       <button class="ghost" id="btn-bulk" type="button">Scan a pile</button>
       <button class="ghost primary" id="btn-reset" type="button" hidden>Scan another card</button>
+      <button class="ghost" id="btn-pile" type="button" hidden>Back to the pile</button>
     </div>
     <input type="file" id="file-camera" accept="image/*" capture="environment">
     <input type="file" id="file-library" accept="image/*">
@@ -10018,6 +10021,7 @@ function collapseCapture() {
   // "Close camera" the only control left restarted the camera, so picking a
   // photo meant opening the camera first and closing it again.
   $('btn-reset').hidden = false;
+  $('btn-pile').hidden = !PILE.at;
   if (CAM.stream) return;
   $('capture-target').hidden = true;
   $('btn-library').hidden = true;
@@ -10033,6 +10037,9 @@ function collapseCapture() {
    bury the one card in the pile worth picking out.
    =================================================================== */
 
+/** The pile scanned last, to come back to from the full report of one of its cards. */
+const PILE = { rows: [], at: null };
+
 async function runBulk(files) {
   // Same reason as the aligner: a viewfinder left running can fire its own
   // capture over the top of the files the user just picked.
@@ -10042,6 +10049,7 @@ async function runBulk(files) {
   $('results').hidden = true;
   $('sec-bulk').hidden = true;
   $('sec-progress').hidden = false;
+  leavePile();
 
   const rows = [];
 
@@ -10052,8 +10060,8 @@ async function runBulk(files) {
 
       let result = null;
       try {
-        // A pile scan is triage and shows no authenticity verdict, so it does
-        // not spend a paid request per photo to compute one nobody reads.
+        // A pile is sorted through, card by card, before anything is read
+        // closely, so it does not spend a paid request per photo.
         result = await analyzePhoto(files[i], undefined, { skipVision: true });
       } catch {
         // One unreadable photo must not lose the rest of the pile.
@@ -10065,13 +10073,16 @@ async function runBulk(files) {
       let value = null;
       if (card) {
         const worth = await appraise(card).catch(() => null), offer = worth && worth.offers[firstOffer(worth.offers, card, result.look)];
-        if (offer) value = { amount: offer.amount, currency: offer.currency, basis: offer.said || 'near mint' };
+        if (offer) value = pileValue(offer, 'NM');
       }
+      const line = result && verdictLine(result);
       rows.push({
-        file: files[i].name,
+        file: files[i],
         card,
+        name: card ? card.name : result && result.shownBack ? 'The back of a card' : 'Not identified',
         match: top ? top.score : 0,
         value,
+        doubt: line && (line.tone === 'warn' || line.tone === 'bad') ? line.label : '',
         // Named, but the runner-up is close enough that the printing — and so
         // the price — is a guess. Said on the row rather than folded into the
         // total silently.
@@ -10080,23 +10091,59 @@ async function runBulk(files) {
       });
     }
 
-    rows.sort((a, b) => {
-      if (a.value === null && b.value === null) return b.match - a.match;
-      if (a.value === null) return 1;
-      if (b.value === null) return -1;
-      return b.value.amount - a.value.amount;
-    });
-
-    renderBulk(rows);
+    PILE.rows = rows;
+    renderBulk();
     $('sec-progress').hidden = true;
     collapseCapture();
     $('sec-bulk').hidden = false;
     $('sec-bulk').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    navPush('pile');
   } catch (err) {
     $('sec-progress').hidden = true;
     $('sec-error').hidden = false;
     $('error-text').textContent = (err && err.message) || String(err);
   }
+}
+
+/** One printing in one condition, as a row of the pile shows it. */
+function pileValue(offer, condition) {
+  return { amount: worthIn(offer, condition), currency: offer.currency, said: worthSaid(offer, condition), condition,
+    basis: [condition === 'NM' ? '' : CONDITION_LABELS[condition], offer.said].filter(Boolean).join(', ') || 'near mint' };
+}
+
+/** The full report of one card of the pile. */
+function openFromPile(row) {
+  openAligner(row.file);
+  PILE.at = row;
+  $('btn-pile').hidden = false;
+}
+
+/** Nothing on screen belongs to the pile any more. */
+function leavePile() {
+  PILE.at = null;
+  $('btn-pile').hidden = true;
+}
+
+/**
+ * Back from a card's report to the pile, which takes over what was settled
+ * there: the card, the printing and the condition the reader chose.
+ */
+function returnToPile() {
+  const row = PILE.at, result = LAST_RESULT, card = result && !$('results').hidden ? namedCard(result, chosenCard(result)) : null;
+  if (row && card) {
+    const offer = WORTH.card === card ? worthOffer() : null, line = verdictLine(result);
+    Object.assign(row, { card, name: card.name, printingUnsure: !settledMatch(result) && !chosenCard(result), opened: true,
+      value: offer ? pileValue(offer, WORTH.condition) : null, doubt: line.tone === 'warn' || line.tone === 'bad' ? line.label : '' });
+  }
+  leavePile();
+  for (const id of ['results', 'sec-align', 'sec-error', 'sec-progress']) $(id).hidden = true;
+  $('sec-capture').hidden = false;
+  renderBulk();
+  collapseCapture();
+  $('sec-bulk').hidden = false;
+  const at = row && $('bulk-list').children[PILE.rows.indexOf(row)];
+  (at || $('sec-bulk')).scrollIntoView({ block: at ? 'center' : 'start' });
+  if (at) at.firstElementChild.focus({ preventScroll: true });
 }
 
 function renderBulkProgress(index, total) {
@@ -10109,76 +10156,83 @@ function renderBulkProgress(index, total) {
   ol.appendChild(li);
 }
 
-function renderBulk(rows) {
+function renderBulk() {
+  const rows = PILE.rows;
+  rows.sort((a, b) => {
+    if (a.value === null && b.value === null) return b.match - a.match;
+    if (a.value === null) return 1;
+    if (b.value === null) return -1;
+    return b.value.amount - a.value.amount;
+  });
   const priced = rows.filter((r) => r.value !== null);
   const total = priced.filter((r) => r.value.currency === 'USD').reduce((sum, r) => sum + r.value.amount, 0);
 
   const unsure = rows.filter((r) => r.printingUnsure).length;
   $('bulk-intro').textContent = rows.length + (rows.length === 1 ? ' photo, ' : ' photos, ') + priced.length + ' recognised and priced. ' +
-    (priced.length ? 'Dearest first, at the near mint market price.' + (unsure ? ' ' + unsure + (unsure === 1 ? ' of them was' : ' of them were') +
-      ' printed more than once: scan that card on its own to settle which it is.' : '') : 'Photograph each card straight on, filling the frame.');
+    (priced.length ? 'Dearest first, at the near mint market price. Tap a card for its full report.' + (unsure ? ' ' + unsure +
+      (unsure === 1 ? ' of them was' : ' of them were') + ' printed more than once: tap to settle which it is.' : '')
+      : 'Photograph each card straight on, filling the frame.');
 
   const list = $('bulk-list');
   list.innerHTML = '';
 
   rows.forEach((r, i) => {
-    const li = document.createElement('li');
+    const li = document.createElement('li'), open = document.createElement('button');
     if (!r.card) li.className = 'unknown';
+    open.type = 'button';
+    open.addEventListener('click', () => openFromPile(r));
+    li.appendChild(open);
 
     const rank = document.createElement('span');
     rank.className = 'rank';
     rank.textContent = String(i + 1);
-    li.appendChild(rank);
+    open.appendChild(rank);
 
     if (r.card) {
       const img = document.createElement('img');
       img.src = cardThumbUrl(r.card);
       img.onerror = () => { img.style.visibility = 'hidden'; };
       img.alt = '';
-      li.appendChild(img);
+      open.appendChild(img);
     }
 
     const who = document.createElement('div');
     who.className = 'who';
-    const nm = document.createElement('div');
-    nm.className = 'nm';
-    nm.textContent = r.card ? r.card.name : 'Not identified';
-    const mt = document.createElement('div');
-    mt.className = 'mt';
+    const line = (cls, text) => {
+      const d = document.createElement('div');
+      d.className = cls;
+      d.textContent = text;
+      who.appendChild(d);
+    };
+    line('nm', r.name);
     // The number as the candidate list quotes it: a card that prints no
     // total is "1", not "1/0", and one that prints no number gets none.
     const number = r.card && r.card.number
       ? r.card.number + (r.card.printedTotal ? '/' + r.card.printedTotal : '') : '';
-    mt.textContent = r.card
-      ? r.card.setName + (number ? ' · ' + number : '') +
-        (r.printingUnsure
-          ? '  ·  printing uncertain' +
-            (r.alternative && r.alternative.setName !== r.card.setName
-              ? ', could be ' + r.alternative.setName
-              : '')
-          : '')
-      : r.file + ' · best guess ' + Math.round(r.match * 100) + '%';
-    if (r.printingUnsure) mt.style.color = 'var(--warn)';
-    who.appendChild(nm);
-    who.appendChild(mt);
-    li.appendChild(who);
+    line('mt', r.card ? r.card.setName + (number ? ' · ' + number : '') : r.file.name);
+    if (r.printingUnsure) {
+      line('mt warn', 'Printing uncertain' + (r.alternative && r.alternative.setName !== r.card.setName ? ', could be ' + r.alternative.setName : ''));
+    }
+    if (r.doubt) line('mt warn', r.doubt + ': open its report');
+    open.appendChild(who);
 
     const val = document.createElement('div');
     val.className = 'val';
     if (r.value) {
       val.innerHTML = '<span></span><small></small>';
-      val.firstChild.textContent = money(r.value.amount, r.value.currency);
+      val.firstChild.textContent = r.value.said;
       val.lastChild.textContent = r.value.basis;
     } else {
       val.textContent = '—';
     }
-    li.appendChild(val);
+    open.appendChild(val);
 
     list.appendChild(li);
   });
 
   $('bulk-foot').textContent = priced.length > 1
-    ? 'Together about ' + money(total, 'USD') + ' if every one of them were near mint. Few cards in a pile are, so take it as the most they could bring.' : '';
+    ? 'Together about ' + money(total, 'USD') + (priced.every((r) => r.opened) ? ', in the condition you picked for each.'
+      : ', counting every card you have not opened as near mint. Few cards in a pile are, so take it as the most they could bring.') : '';
 }
 
 /* ===================================================================
@@ -12583,6 +12637,7 @@ async function openAligner(file) {
   // paths cannot own the report at once, and the one the user just asked for
   // wins.
   stopCamera();
+  leavePile();
 
   $('sec-error').hidden = true;
   $('results').hidden = true;
@@ -13078,6 +13133,7 @@ async function resetToCapture() {
   // which this button is in view beside while it runs — whether or not the
   // viewfinder is about to be reopened.
   stopCamera();
+  leavePile();
   $('results').hidden = true;
   $('sec-bulk').hidden = true;
   $('sec-align').hidden = true;
@@ -13089,7 +13145,7 @@ async function resetToCapture() {
   $('search').value = '';
   $('search-results').innerHTML = '';
   window.scrollTo({ top: 0, behavior: 'smooth' });
-  if (navView() === 'report') navBack();
+  navLeave();
 
   // Go straight back to the viewfinder when that is how the last card was
   // captured — scanning a stack means doing this over and over, and a tap
@@ -13099,6 +13155,11 @@ async function resetToCapture() {
 }
 
 $('btn-reset').addEventListener('click', resetToCapture);
+$('btn-pile').addEventListener('click', () => {
+  // By way of Back, so that no step is left behind for a report that is gone.
+  if (navView() === 'report') navBack();
+  else returnToPile();
+});
 
 /* ===================================================================
    Back, and the iPad's edge swipe.
@@ -13111,7 +13172,9 @@ $('btn-reset').addEventListener('click', resetToCapture);
    opened: the inspector first, then the report, which goes back to the scanner
    exactly as "Scan another card" would — the report kept in memory, so Forward
    puts it back. A new report REPLACES the report entry rather than stacking
-   another: forty cards scanned is not forty presses of Back to leave.
+   another: forty cards scanned is not forty presses of Back to leave. A pile
+   takes a report's place too, and a card opened from it goes on top of it, so
+   the most there ever is to undo is the pile, one report and the inspector.
 
    Every call is guarded: history can refuse (a sandboxed frame, or Safari's
    limit on how often a page may push), and losing Back's help is no reason to
@@ -13135,15 +13198,22 @@ function navPush(view) {
   try {
     const now = navView();
     if (now === view) return;
-    const state = { pcsView: view, pcsLoad: NAV_LOAD };
-    // A report replacing a report keeps one entry; anything else adds one.
-    if (view === 'report' && now === 'report') history.replaceState(state, '');
+    const state = { pcsView: view, pcsLoad: NAV_LOAD, pcsOverPile: now === 'pile' };
+    // What takes a report's place keeps its entry; anything else adds one.
+    if (now === 'report' && view !== 'inspector') history.replaceState(state, '');
     else history.pushState(state, '');
   } catch { /* see above */ }
 }
 
 function navBack() {
   try { history.back(); } catch { /* see above */ }
+}
+
+/** Retire the entries of a report or a pile that a button, and not Back, has just closed. */
+function navLeave() {
+  const view = navView();
+  if (view !== 'report' && view !== 'pile') return;
+  try { history.go(view === 'report' && history.state.pcsOverPile ? -2 : -1); } catch { /* see above */ }
 }
 
 /** The report kept in memory, back on screen as it was left (Forward). */
@@ -13175,6 +13245,8 @@ window.addEventListener('popstate', () => {
     if (view === 'inspector' && $('inspector').hidden && LAST_RESULT && !$('results').hidden) {
       openInspector(INSPECT.view);
     }
+  } else if (view === 'pile') {
+    if (PILE.rows.length && $('sec-bulk').hidden) returnToPile();
   } else if (['results', 'sec-align', 'sec-error', 'sec-bulk'].some((id) => !$(id).hidden)) {
     // Back from a report: to the scanner, by the same path as the button the
     // reader would otherwise have pressed. The entry is already gone, so
