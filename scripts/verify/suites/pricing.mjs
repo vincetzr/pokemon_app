@@ -634,6 +634,13 @@ try {
     .replace('"holofoil"', '"constructor":{"productId":7,"marketPrice":3},"toString":{"productId":8,"marketPrice":4},"holofoil"')));
   p = await charizard();
   s.check('a printing nobody sells is not offered, though its name be a word the language knows', p.printings.length === 3, names(p.printings));
+  // The database gave 26 cards the product of their namesake in the same set,
+  // and so its price: a $189 Reshiram stood at the $37 of the plain one.
+  const others = await page.evaluate(() => Number(productOf(CARDS.find((c) => c.id === 'base1-2'))));
+  await nextVisit(() => block({ productId: others, marketPrice: 77.7 }));
+  p = await charizard();
+  s.check('a price filed under this card that is another card\'s product is not taken for this one\'s',
+    others > 0 && reads(p.now, LAST) && p.state === 'archive' && p.printings.length === 3 && !/77\.7|\$78/.test(names(p.printings) + p.now), p.state + ' ' + p.now + ' | ' + names(p.printings));
 
   /* ---------- slow answers ---------------------------------------------------- */
   s.section('an answer that comes late');

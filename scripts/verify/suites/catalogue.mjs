@@ -37,6 +37,20 @@ try {
   const setsAdded = await page.evaluate(() => new Set(CARDS.slice(CARDS.length - CORPUS.extraLoaded).map((c) => c.setName)).size);
   s.check('and the note counts the sets actually added', setsInNote === setsAdded, cat.note);
 
+  s.section('what each card is sold as');
+  const sold = await page.evaluate(() => {
+    const by = new Map(), of = (id) => { const c = CARDS.find((k) => k.id === id); return c ? productOf(c) : 'no such card'; };
+    for (const c of CARDS) { const p = productOf(c); if (p) by.set(p, (by.get(p) || new Set()).add(family(c))); }
+    return { shared: [...by].filter(([, f]) => f.size > 1).map(([p, f]) => p + ': ' + [...f].join(' = ')), none: CARDS.filter((c) => !productOf(c)).length,
+      radiant: of('bw11-RC22'), plain: of('bw11-28'), vault: of('sma-SV49'), promo: of('xyp-XY124') };
+  });
+  // Checked against TCGplayer's own lists by scripts/match-products.mjs. A card
+  // with another's product has another's price, and one with none has no price.
+  s.check('no two cards are one TCGplayer product, but for the Trainer Kits, which are sold that way',
+    sold.shared.length <= 4 && sold.shared.every((x) => /: tk-/.test(x) && x.split(' = ').every((f, i) => i === 0 || f.startsWith('tk-'))), sold.shared.join('; ') || 'none');
+  s.check('and all but a handful have one, the promos and the Shiny Vault among them', sold.none <= 20 && [sold.vault, sold.promo].every((p) => /^\d+$/.test(p)), sold.none + ' without');
+  s.check('the two Reshirams of one set are two products', sold.radiant === '88712' && sold.plain === '88709', 'RC22 ' + sold.radiant + ', 28 ' + sold.plain);
+
   s.section('versioned, so a fix reaches a browser that cached the old files');
   const shardReq = server.requests.filter((p) => p.startsWith('/corpus/'));
   s.check('the shard index and shards are requested', shardReq.length >= 2, shardReq.length + ' requests');
