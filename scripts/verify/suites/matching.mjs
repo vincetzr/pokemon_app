@@ -1,70 +1,53 @@
 /**
- * Matching: the real matchCard over known cards under seven degradations, and
- * whether the percentages it prints mean what the page says they mean.
+ * Matching: one fingerprint, against every card there is.
  *
- * Two things are protected here, and they fail differently.
+ * The page knows 23,146 cards by two small grids of brightness each — the whole
+ * card and its art window — and names the one a photo looks like. Four things
+ * are protected here, and each fails quietly.
  *
- * IDENTIFICATION. Region weights, the written bands and the blend were chosen
- * by sweeps that scored a prototype inside a probe. This runs the shipped
- * matchCard, so it catches the gap between "the weights measured well" and
- * "the app does what the weights say": a band sliced from the wrong rows, a
- * renormalisation applied twice, a term wired to the wrong descriptor. The
- * comparison is live rather than against a number from another card set: the
- * same matcher is run a second time with the written bands switched off
- * (REGION_BANDS weights zeroed in the test page, then restored), which is
- * exactly the blend they were added to.
+ * THE ARITHMETIC. What is compared is not how bright a cell is but how far it
+ * stands out from its own neighbourhood, because that is what an exposure, a
+ * coloured bulb or a lamp cannot reach. The score is worked out here a second
+ * time, the long way, from that definition and from the text and files the
+ * cards were baked into. A grid read from the wrong place, a neighbourhood that
+ * counts a blown-out cell or a fingerprint that is not the card's own costs a
+ * few identifications in a hundred and raises no error; here it is a wrong
+ * number.
  *
- * CALIBRATION. The list prints "92% sure" and the page tells the reader that
- * when it says 90% or more it is right about 97 times in 100. A read the page
- * is that sure of is settled on by itself: selected, priced and charted with
- * no tap. MATCH_TEMPERATURE is fitted for that claim and MATCH_MAX_SHOWN caps
- * it. A wrong card priced under a real name is the most expensive thing this
- * page can do, so the claim is re-measured here rather than trusted.
+ * THE SPEED. Every card there is, for each photo, on a phone. It is fast
+ * because it is one run over flat blocks of bytes, and one careless change puts
+ * it back on objects.
  *
- * Method, unchanged from the suite this replaces: official card images with
- * known ids, degraded the way a hand-held photo degrades them (crop error,
- * tilt, gamma, colour cast, JPEG, blur, and a lamp in four different places),
- * fed to describeRectified + matchCard. Detection is not involved; that is the
- * scan suites' job. An undegraded query would be circular — the references
- * were baked from these very images — so every number is under degradation,
- * and every number FLATTERS the matcher: a real photo is never the reference.
+ * ONE ENTRY PER CARD. The Unlimited and Shadowless records of one card, or the
+ * three foil finishes of another, are the same picture under the same name and
+ * number. Counted apart they shared the vote between them and nothing settled.
  *
- * What "settled" and "shown" mean is renderSingle's rule, applied with the
- * page's own functions because renderSingle needs a whole scan: settled is
- * confidentPick and not foreignPrinting; a percentage is shown only at or
- * above CONFIDENT_MATCH and not for a foreign printing. The one input left out
- * is the official-image comparison, which can add a figure or a name to a read
- * below CONFIDENT_MATCH but never settles one. Because a matcher-level failure
- * is only a product failure if the page acts on it, reads the sweep gets wrong
- * are then re-run through the whole page: photographed on a surface, scanned
- * through the file input on an iPad, and the selection and summary read back.
+ * THE RIGHT CARD FIRST, AND HONEST ABOUT HOW SURE. Official card scans with
+ * known ids, degraded the way a hand-held photo degrades them, go through
+ * describeRectified, matchCard and byCard. An undegraded scan would be circular
+ * — the fingerprints were baked from pictures like these — so every number is
+ * under degradation, and every number flatters the matcher all the same: a real
+ * photo is never a scan. Where it matters the comparison is live rather than
+ * against a remembered number: the same matcher is run again on plain
+ * brightness, which is what the neighbourhoods were brought in to replace.
  *
- * The card set. The 39 official images the old suite used were lost with its
- * scratch directory, so the set was re-drawn: the fixture cards the corpus
- * carries, plus every 34th non-catalogue id of the inline corpus sorted by id —
- * 40 cards over all 13 baked sets, WOTC to Prismatic Evolutions, trainers,
- * energy and reprints included. They are listed below rather than re-drawn at
- * run time, so a re-bake cannot quietly change what is measured. The three
- * fixtures the corpus does NOT carry (xy7, sm12 and swsh4 were never baked) are
- * used for what they are: cards from a set that is not here.
+ * What is NOT judged here is which PRINTING of one artwork a card is. The
+ * fingerprint cannot see a set symbol, says so, and leaves it to the official
+ * pictures; that is the pictures suite.
  *
- * "Right" means the same name, number, printed total and language. Base Set
- * (Shadowless) carries the same four as Base, and these test images ARE the
- * pokemontcg.io Base references, so the choice between those two cannot be
- * judged fairly here and either counts. A reprint in another set (Legendary
- * Collection, Evolutions) or a Japanese printing counts as wrong, because the
- * page prices it as a different card.
+ * The cards: the eight fixtures under all seven degradations, and forty more,
+ * every 34th card of the inline corpus sorted by id when this set was drawn,
+ * over all 13 of its sets — trainers, energy and reprints included. They are
+ * listed rather than re-drawn at run time, so a re-bake cannot quietly change
+ * what is measured. Each of the forty is met by two of the seven.
  *
  * Every reading is written to test-results/verify/matching.json.
  */
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { artefact, cachePathFor, download, GENERATED_DIR, launch, openApp, scan, serve, suite } from '../lib.mjs';
-import { cardImage, FIXTURE_CARDS, photo } from '../fixtures.mjs';
+import { artefact, launch, openApp, serve, setAside, suite } from '../lib.mjs';
+import { DEGRADATIONS, FIXTURE_CARDS, installDegrade, scanOf } from '../fixtures.mjs';
 
 const s = suite('matching');
 
-/** Every 34th non-'tcg-' id of the inline corpus (baked 11 August 2026), sorted by id. */
 const EXTRA = [
   'base1-1', 'base1-38', 'base1-69', 'base2-1', 'base2-40', 'base3-13', 'base3-44', 'base5-19',
   'base5-5', 'base5-80', 'base6-26', 'base6-57', 'base6-88', 'cel25-6', 'neo1-26', 'neo1-57',
@@ -73,423 +56,434 @@ const EXTRA = [
   'swsh12pt5-22', 'swsh12pt5-53', 'swsh12pt5-84', 'swsh45-25', 'swsh45-56', 'xy12-11', 'xy12-39', 'xy12-7',
 ];
 
-/**
- * What this suite measured on the card set above, against docs/index.html as
- * built on 4 December 2026 — 5,031 cards once the shards stopped re-adding
- * TCGplayer copies of inline cards:
- *
- *     right                  262/315    251/315 with the written bands off
- *     glare-wide              25/45      17/45  with the written bands off
- *     settled by itself      214 right, 18 wrong
- *     shown at 90% or more   214/232 right
- *     mean stated            94.4%, against 83.2% right
- *
- * A floor, not a target: a change that loses identifications or makes the
- * page more timid shows up as a number going down rather than as nothing.
- */
-// settledRight was 214 when one temperature covered card and printing alike —
-// and 18 of the reads it settled on were the wrong card or printing. Split by
-// name, printing and language it settles on 89, none of them wrong; this is
-// the floor that keeps it from growing timid from here.
-const BASELINE = { n: 315, right: 262, settledRight: 89 };
-
-/** The seven degradations the region weights were chosen on, verbatim. */
-const VARIANTS = [
-  { name: 'mild',       inset: 0.010, rot: 0.8,  gamma: 1.15, cast: [1.03, 1.0, 0.94], jpeg: 0.82, glare: null, blur: 0 },
-  { name: 'warm',       inset: 0.022, rot: -1.6, gamma: 0.82, cast: [1.10, 0.99, 0.88], jpeg: 0.74, glare: null, blur: 0.6 },
-  { name: 'glare-art',  inset: 0.015, rot: 1.2,  gamma: 1.05, cast: [0.98, 1.0, 1.05], jpeg: 0.80, glare: [0.68, 0.30, 0.42], blur: 0 },
-  { name: 'glare-txt',  inset: 0.015, rot: -1.0, gamma: 1.05, cast: [1.02, 1.0, 0.97], jpeg: 0.80, glare: [0.42, 0.74, 0.42], blur: 0 },
-  { name: 'glare-low',  inset: 0.020, rot: 0.6,  gamma: 0.95, cast: [1.0, 1.0, 1.0],   jpeg: 0.78, glare: [0.55, 0.93, 0.36], blur: 0 },
-  { name: 'glare-wide', inset: 0.012, rot: -0.4, gamma: 1.10, cast: [1.01, 1.0, 0.99], jpeg: 0.80, glare: [0.50, 0.50, 0.72], blur: 0 },
-  { name: 'rough',      inset: 0.034, rot: -2.4, gamma: 1.30, cast: [0.94, 0.98, 1.08], jpeg: 0.66, glare: null, blur: 1.1 },
-];
-
-/** The single temperature the page shipped before probabilities were split by
- *  name and printing, kept as the counterfactual. */
-const ECE_OPTIMAL_T = 0.0016;
-const SHIPPED_T = 0.0035;
-/** What ships now (guarded below). */
-const NAME_T = 0.01, PRINT_T = 0.04 / Math.log(9), LANG_T = 0.066 / Math.log(9);
-
-const refUrl = (id) => {
-  const cut = id.lastIndexOf('-');
-  return 'https://images.pokemontcg.io/' + id.slice(0, cut) + '/' + id.slice(cut + 1) + '_hires.png';
-};
+/** Two of the seven for each of the forty, so that every one of the seven meets eleven or twelve of them. */
+const troublesOf = (i) => [DEGRADATIONS[i % 7], DEGRADATIONS[(i + 3) % 7]];
 
 /**
- * Installed in the test page: one degradation of a clean card scan, as the
- * canvas a rectified photo would be. Crop error first (the frame is never on
- * the card's edge: here it sits `inset` tight and `rot` degrees off), then a
- * lamp, gamma and cast, JPEG and blur.
+ * Installed in the page: the comparison worked out by hand.
+ *
+ * Only the page's settings are used (how wide a neighbourhood is, what is added
+ * to its spread, the insets), never its functions. Slow and plain on purpose.
  */
-function installDegrade(page) {
+function installByHand(page) {
   return page.evaluate(() => {
-    window.__degrade = async (im, v) => {
-      const W = 1500, H = Math.round(1500 / CARD_ASPECT);
-      const c = document.createElement('canvas'); c.width = W; c.height = H;
-      const x = c.getContext('2d', { willReadFrequently: true });
-      const inset = v.inset * W;
-      x.save(); x.translate(W / 2, H / 2); x.rotate((v.rot * Math.PI) / 180); x.translate(-W / 2, -H / 2);
-      x.drawImage(im, -inset, -inset * (H / W), W + 2 * inset, H + 2 * inset * (H / W)); x.restore();
-      if (v.glare) {
-        const [gx, gy, gr] = v.glare;
-        const g = x.createRadialGradient(W * gx, H * gy, 0, W * gx, H * gy, W * gr);
-        g.addColorStop(0, 'rgba(255,255,255,0.95)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-        x.fillStyle = g; x.fillRect(0, 0, W, H);
+    /** The mean brightness of every cell of a grid laid over part of an image. */
+    const cells = (img, x0, y0, w, h, cols, rows) => {
+      const out = new Float64Array(cols * rows), d = img.data;
+      const edge = (i, size, n) => Math.floor((i * size) / n);
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          let sum = 0, n = 0;
+          for (let y = y0 + edge(r, h, rows); y < y0 + edge(r + 1, h, rows); y++) {
+            for (let x = x0 + edge(c, w, cols); x < x0 + edge(c + 1, w, cols); x++) {
+              const i = (y * img.width + x) * 4;
+              sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; n++;
+            }
+          }
+          out[r * cols + c] = sum / n;
+        }
       }
-      // Gamma and cast through a table: the same expression per byte value as
-      // the original per-pixel loop, so the same pixels, without 9M pow calls.
-      const lut = v.cast.map((k) => Float64Array.from({ length: 256 }, (_, i) => Math.min(255, 255 * Math.pow(i / 255, v.gamma) * k)));
-      const d = x.getImageData(0, 0, W, H), p = d.data;
-      for (let i = 0; i < p.length; i += 4) { p[i] = lut[0][p[i]]; p[i + 1] = lut[1][p[i + 1]]; p[i + 2] = lut[2][p[i + 2]]; }
-      x.putImageData(d, 0, 0);
-      if (v.jpeg) {
-        const u = c.toDataURL('image/jpeg', v.jpeg); const j = new Image();
-        await new Promise((a) => { j.onload = a; j.src = u; }); x.drawImage(j, 0, 0);
+      return out;
+    };
+    /** Each cell less the mean of the cells around it, over their spread plus a little; blown-out cells are not there at all. */
+    const standsOut = (grid, w, h, there, floor) => Float64Array.from(grid, (v, i) => {
+      if (!there[i]) return 0;
+      const x = i % w, y = Math.floor(i / w), near = [];
+      for (let yy = Math.max(0, y - LOCAL_REACH); yy <= Math.min(h - 1, y + LOCAL_REACH); yy++) {
+        for (let xx = Math.max(0, x - LOCAL_REACH); xx <= Math.min(w - 1, x + LOCAL_REACH); xx++) {
+          if (there[yy * w + xx]) near.push(grid[yy * w + xx]);
+        }
       }
-      if (v.blur) { x.filter = 'blur(' + v.blur + 'px)'; x.drawImage(c, 0, 0); x.filter = 'none'; }
-      return c;
+      const mean = near.reduce((a, b) => a + b, 0) / near.length;
+      const spread = Math.sqrt(near.reduce((a, b) => a + (b - mean) * (b - mean), 0) / near.length);
+      return (v - mean) / (spread + floor);
+    });
+    /** Pearson's correlation, over the cells that are there. */
+    const agreement = (a, b, there) => {
+      const at = [...there.keys()].filter((i) => there[i]), mean = (v) => at.reduce((q, i) => q + v[i], 0) / at.length;
+      const ma = mean(a), mb = mean(b);
+      let ab = 0, aa = 0, bb = 0;
+      for (const i of at) { ab += (a[i] - ma) * (b[i] - mb); aa += (a[i] - ma) ** 2; bb += (b[i] - mb) ** 2; }
+      return ab / Math.sqrt(aa * bb);
+    };
+    const all = (n) => new Uint8Array(n).fill(1);
+    window.__hand = {
+      /** A photo's two grids at every inset. */
+      photo: (img) => DESC_INSETS.map((inset) => {
+        const a = REGIONS.artWindow, x = Math.round(img.width * inset), y = Math.round(img.height * inset);
+        const w = img.width - 2 * x, h = img.height - 2 * y;
+        return [cells(img, x, y, w, h, 16, 22), cells(img, x + Math.round(a.x * w), y + Math.round(a.y * h), Math.round(a.width * w), Math.round(a.height * h), 16, 16)]
+          .map((grid, k) => {
+            const there = Uint8Array.from(grid, (v) => (v < WHITED_OUT ? 1 : 0));
+            return { there, blown: there.filter((t) => !t).length, local: standsOut(grid, 16, k ? 16 : 22, there, LOCAL_FLOOR.photo) };
+          });
+      }),
+      /** That photo's score against a card given by the two grids it was baked with: the best of the insets. */
+      score(photo, baked) {
+        const own = baked.map((g, k) => standsOut(g, 16, k ? 16 : 22, all(g.length), LOCAL_FLOOR.build));
+        return Math.max(...photo.map((grids) => {
+          const [card, art] = grids.map((q, k) => agreement(q.local, own[k], q.there));
+          return (card + ART_SHARE * art) / (1 + ART_SHARE);
+        }));
+      },
     };
   });
 }
 
-/** One card under every degradation, scored and judged by the page's own functions. */
-function sweep(page, url, truthId) {
-  return page.evaluate(async ({ url, truthId, variants, temps }) => {
-    const im = await __verify.image(url);
-    const norm = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const key = (c) => norm(c.name) + '|' + norm(c.number) + '|' + norm(c.printedTotal) + '|' + norm(c.language || 'English');
-    const brief = (e) => ({ id: e.card.id, name: e.card.name, set: e.card.setName, num: e.card.number + '/' + e.card.printedTotal,
-      lang: e.card.language || 'English', score: +e.score.toFixed(5), p: e.probability });
-    const truth = CARDS.find((c) => c.id === truthId) || null;
-    const weights = REGION_BANDS.map((b) => b.weight);
-    const readings = [];
-    for (const v of variants) {
-      const c = await __degrade(im, v);
-      const desc = describeRectified(c.getContext('2d').getImageData(0, 0, c.width, c.height));
-      // Every card in the field, with the probability the page computes for
-      // it. identify() asks for five; the five are the first five of this,
-      // because a probability does not depend on how many are listed.
-      const all = matchCard(desc, CARDS.length);
-      const five = all.slice(0, 5);
-      // The product's own five-card call, once per card, to hold the
-      // "a further N%" remainder to the share the unlisted cards really hold.
-      let product = null;
-      if (v === variants[0]) {
-        const m = matchCard(desc, 5);
-        product = { other: m.otherProbability, same: m.every((e, i) => e.card.id === five[i].card.id && e.probability === five[i].probability) };
-      }
-      // The same matcher with the written bands switched off.
-      let off;
-      try { for (const b of REGION_BANDS) b.weight = 0; off = matchCard(desc, 2); }
-      finally { REGION_BANDS.forEach((b, i) => { b.weight = weights[i]; }); }
-
-      const top = five[0], topKey = key(top.card);
-      let sumAll = 0, unlisted = 0, pKey = 0;
-      all.forEach((e, i) => { sumAll += e.probability; if (i >= 5) unlisted += e.probability; if (key(e.card) === topKey) pKey += e.probability; });
-      const rival = all.find((e) => key(e.card) !== topKey);
-      const pAt = (T) => { let z = 0; for (const e of all) z += Math.exp((e.score - all[0].score) / T); return 1 / z; };
-      const foreign = !!foreignPrinting(top);
-      // Recorded, not acted on: the page does not gate on glare (see namePick).
-      const quality = assessQuality(c.getContext('2d').getImageData(0, 0, c.width, c.height), 0.6);
-      const showSure = top.score >= CONFIDENT_MATCH && !foreign;
-      const shownText = (e) => { const b = candidateButton(e, () => {}, showSure).querySelector('.score b'); return b ? b.textContent : null; };
-      readings.push({
-        v: v.name,
-        top: five.slice(0, 3).map(brief),
-        right: !!truth && topKey === key(truth),
-        // The share on every printing "right" counts as the same card (Base
-        // and Shadowless share name, number and total): what the hit rate is
-        // compared against, so the two measure the same thing.
-        pKey,
-        nameRight: !!truth && norm(top.card.name) === norm(truth.name),
-        sumAll, unlisted, product,
-        leadAny: five[0].score - five[1].score,
-        leadRival: rival ? top.score - rival.score : 1, rival: rival ? brief(rival) : null,
-        pT: Object.fromEntries(temps.map((T) => [T, pAt(T)])),
-        foreign, showSure, shown: five.map(shownText),
-        settled: confidentPick(five) && !foreign &&
-          (top.nameProbability == null || top.nameProbability >= CONFIDENT_PROBABILITY),
-        named: namePick(five) && !foreign, glare: quality.hasGlare,
-        off: { right: !!truth && key(off[0].card) === key(truth), id: off[0].card.id },
-        floor: all.floor,
-      });
+/**
+ * The grids every card was baked with, read here from the files themselves: the
+ * page's and the shards' from the text on the card's record, the catalogue's
+ * from its own files at four bits a cell. Returns how many of them are, byte
+ * for byte, what the matcher compares with, and keeps them for the arithmetic.
+ */
+function bakedGrids(page) {
+  return page.evaluate(async () => {
+    const get = async (name, as) => (await fetch('catalogue/' + name + '?by=verify'))[as]();
+    const index = await get('index.json', 'json'), meta = await get(index.meta, 'json');
+    const rowOf = new Map(meta.number.map((n, i) => [meta.sets[meta.set[i]][0] + '-' + n, i]));
+    const parts = await Promise.all(index.parts.map(async (p) => ({ from: p.first, bytes: new Uint8Array(await get(p.file, 'arrayBuffer')) })));
+    const text = (b64) => Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+    const packed = (row) => {
+      const p = parts.findLast((q) => q.from <= row), at = (row - p.from) * 304, out = new Uint8Array(608);
+      for (let i = 0; i < 304; i++) { out[i * 2] = (p.bytes[at + i] >> 4) * 17; out[i * 2 + 1] = (p.bytes[at + i] & 15) * 17; }
+      return [out.subarray(0, 352), out.subarray(352)];
+    };
+    const baked = window.__baked = new Map(), wrong = [];
+    let fromText = 0, fromFiles = 0;
+    for (const c of CARDS) {
+      const own = c.gr ? [text(c.gr), text(c.ar)] : rowOf.has(c.id) ? packed(rowOf.get(c.id)) : null;
+      if (own) { baked.set(c, own); if (c.gr) fromText++; else fromFiles++; }
+      const slot = fieldSlot(c), full = slot * 352, art = slot * 256;
+      if (!own || own[0].some((v, i) => v !== FIELD.full[full + i]) || own[1].some((v, i) => v !== FIELD.art[art + i])) wrong.push(c.id);
     }
-    return { truth: truth ? { id: truth.id, name: truth.name } : null, readings };
-  }, { url, truthId, variants: VARIANTS, temps: [ECE_OPTIMAL_T, SHIPPED_T] });
+    return { cards: CARDS.length, fromText, fromFiles, wrong: wrong.length, some: wrong.slice(0, 5) };
+  });
 }
 
 /**
- * Reads the sweep got wrong, re-run through the whole page: the degraded card
- * is photographed on a surface exactly as the sweep scored it — its content
- * 1.2-3.4% tight and tilted inside the outline the page will find — and
- * scanned through the file input. A frame that far off is what detection and a
- * hand-placed frame both produce on a real photo.
- *   SETTLED_WRONG  reads the sweep settled on as another card or printing
- *   NAMED_WRONG    reads under a lamp across the card that it named as another Pokemon
+ * One scan under each trouble, matched and judged by the page's own functions.
+ * With `whole`, the first of them is also added up over every card there is.
  */
-const SETTLED_WRONG = [['base6-57', 'warm'], ['base6-88', 'rough'], ['swsh12pt5-105', 'glare-txt'], ['neo1-88', 'glare-wide']];
-const NAMED_WRONG = [['base2-1', 'glare-wide'], ['base5-5', 'glare-wide']];
-
-/** The sweep's degraded card as a PNG under test-fixtures/generated, made once. */
-async function degradedCard(page, url, id, v) {
-  const file = join(GENERATED_DIR, 'matching-' + id + '-' + v.name + '-v1.png');
-  if (existsSync(file)) return file;
-  const data = await page.evaluate(async ({ url, v }) => (await __degrade(await __verify.image(url), v)).toDataURL('image/png'), { url, v });
-  mkdirSync(GENERATED_DIR, { recursive: true });
-  writeFileSync(file, Buffer.from(data.slice(data.indexOf(',') + 1), 'base64'));
-  return file;
+function sweep(page, url, id, troubles, whole = false) {
+  return page.evaluate(async ({ url, id, troubles, whole }) => {
+    const im = await __verify.image(url), truth = CARDS.find((c) => c.id === id) || window.__gone.get(id);
+    const same = (c) => [c.language || 'English', nameKey(c), c.number, String(c.setName).replace(/\s*\(.*/, '')].join('|');
+    const own = family(truth), printed = (e, sure) => { const b = candidateButton(e, () => {}, sure).querySelector('.score b'); return b && b.textContent; };
+    const out = [];
+    for (const [i, v] of troubles.entries()) {
+      // The cells are averages over a hundred pixels and more, so half the width
+      // changes nothing and saves half the time.
+      const img = await __degrade(im, v, 750), desc = describeRectified(img);
+      const scored = matchCard(desc, SHORTLIST), list = byCard(scored, 5), top = list[0];
+      const stranger = scored.find((e) => nameKey(e.card) !== nameKey(truth)), mine = scored.find((e) => family(e.card) === own);
+      const r = {
+        v: v.name, top: top.card.id, name: top.card.name, score: top.score, own: mine ? mine.score : null, stranger: stranger ? stranger.score : null,
+        rightName: nameKey(top.card) === nameKey(truth), right: family(top.card) === own, reprinted: twinsOf(truth).length > 0,
+        named: namePick(list), settled: confidentPick(list), nameShare: top.nameProbability, share: top.probability,
+        shown: list.map((e) => printed(e, namePick(list))),
+        // One card twice in the list: by the page's own reckoning, and by what
+        // is printed on it — the same name and number of the same English set,
+        // "Base Set (Shadowless)" being Base Set.
+        twice: list.length - new Set(list.map((e) => family(e.card))).size,
+        alike: list.filter((e, j) => (e.card.language || 'English') === 'English' && list.findIndex((f) => same(f.card) === same(e.card)) !== j).map((e) => e.card.id),
+      };
+      if (whole && i === 0) {
+        // The shares add up, "the other N%" is what the cards not listed hold,
+        // and a card's share is all of its versions' together.
+        const every = matchCard(desc, CARDS.length), of = new Map();
+        for (const e of every) of.set(family(e.card), (of.get(family(e.card)) || 0) + e.probability);
+        r.sum = every.reduce((a, e) => a + e.probability, 0);
+        r.rest = Math.abs(list.otherProbability - (r.sum - list.reduce((a, e) => a + of.get(family(e.card)), 0)));
+        r.folded = Math.max(...list.map((e) => Math.abs(e.probability - of.get(family(e.card)))));
+        r.versions = { of: top.versions.map((c) => c.id), shown: top.card.id, most: Math.max(...every.filter((e) => family(e.card) === family(top.card)).map((e) => e.probability)) };
+      }
+      if (v.name === 'glare-wide') {
+        // The same matcher with the neighbourhoods left in: plain brightness
+        // against plain brightness, over the same cells, weighted the same.
+        r.plain = nameKey(__plain(img)[0].card) === nameKey(truth);
+      }
+      out.push(r);
+    }
+    return out;
+  }, { url, id, troubles, whole });
 }
 
-/** A real scan, and which card the page selected and priced by itself, if any. */
-async function scanned(page, file, truthId) {
-  const r = await scan(page, file);
-  if (r.outcome !== 'report') return { outcome: r.outcome, error: r.error };
-  return page.evaluate((truthId) => {
-    const norm = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const key = (c) => norm(c.name) + '|' + norm(c.number) + '|' + norm(c.printedTotal) + '|' + norm(c.language || 'English');
-    const truth = CARDS.find((c) => c.id === truthId);
-    const said = (e) => e.card.name + ' (' + (e.card.language === 'Japanese' ? 'JP ' : '') + e.card.setName + ' ' +
-      e.card.number + '/' + e.card.printedTotal + ') ' + Math.round(100 * Math.min(MATCH_MAX_SHOWN, e.probability || 0)) + '%';
-    const R = LAST_RESULT, top = R.candidates[0];
-    const i = [...document.querySelectorAll('#candidates .cand')].findIndex((b) => b.getAttribute('aria-pressed') === 'true');
-    const picked = i >= 0 ? R.candidates[i] : null;
-    // Whom the summary names: renderSummary's rule, read back against its text.
-    const refOk = (R.report.signals || []).some((g) => g.id === 'reference' && g.status === 'ok');
-    const named = !R.foreign && (namePick(R.candidates) || refOk) ? top.card : null;
-    const summary = document.getElementById('sum-worth').textContent.replace(/\s+/g, ' ').trim();
-    return {
-      outcome: 'report', top: said(top),
-      picked: picked ? said(picked) : null, pickedWrong: !!picked && key(picked.card) !== key(truth),
-      priceOpen: !document.getElementById('sec-price').hidden,
-      named: named ? named.name : null, namedWrong: !!named && norm(named.name) !== norm(truth.name),
-      summaryNames: !named || summary.includes(named.name), summary: summary.slice(0, 120),
-    };
-  }, truthId);
-}
-
-/** What the list prints for a share, mirroring candidateButton (checked against it below). */
-const display = (p, cap) => { const v = Math.min(cap, p) * 100; return v < 1 ? 0 : Math.floor(v); };
-const shownPct = (t) => (t == null ? null : t === '<1%' ? 0 : parseInt(t, 10));
 const frac = (a, b) => a + '/' + b + (b ? ' = ' + Math.round(100 * a / b) + '%' : '');
-const tag = (x) => x.card + '/' + x.v + ' → ' + x.top[0].id + ' ' + x.top[0].name + ' (' + x.top[0].set + ' ' + x.top[0].num +
-  (x.top[0].lang !== 'English' ? ', ' + x.top[0].lang : '') + ') ' + (x.shown[0] ?? 'no %');
+const fx = (v, d = 3) => (v == null ? '—' : v.toFixed(d));
+const tag = (r) => r.card + '/' + r.v + ' → ' + r.top + ' ' + r.name + ' ' + fx(r.score);
+const min = (list) => Math.min(...list), max = (list) => Math.max(...list);
+
+/**
+ * What this suite measured on the page as built on 23 December 2026: the right
+ * printing first in 124 of 136 readings with nothing but the fingerprint to go
+ * on, and a name given in 128. A floor, not a target. It is here so that a
+ * change which makes the page more timid, or worse at telling printings apart,
+ * shows up as a number going down rather than as nothing.
+ */
+const BASELINE = { n: 136, right: 124, named: 128 };
+/** Whose shares are added up over all the cards: the fixtures, and the sets that have several versions of a card. */
+const WHOLE = [...FIXTURE_CARDS, ...EXTRA.filter((id) => /^(base1|sv8pt5)-/.test(id))];
 
 /* ---------------------------------------------------------------------- */
 
-const cases = FIXTURE_CARDS.map((id) => ({ id, path: cardImage(id) }));
-const missing = [];
-for (const id of EXTRA) {
-  // Fetched once into test-fixtures/cache and read from there after that, so
-  // only the first run on a machine needs the image CDN.
-  const url = refUrl(id), file = cachePathFor(url);
-  if (existsSync(file)) { cases.push({ id, path: file }); continue; }
-  try { cases.push({ id, path: await download(url, file) }); }
-  catch (err) { missing.push(id); console.log('  could not fetch ' + id + ' (' + url + '): ' + err.message.split('\n')[0]); }
-}
+const pictures = new Map();
+for (const id of [...FIXTURE_CARDS, ...EXTRA]) pictures.set(id, await scanOf(id));
 
 const server = await serve();
 const browser = await launch();
 try {
-  const app = await openApp(browser, server, { shards: true });
+  // Every official picture is out of reach, so whatever is said here is said on
+  // the fingerprint alone.
+  const app = await openApp(browser, server, { shards: true, references: 'missing' });
   const { page } = app;
+  const urlOf = (id) => server.fixtureUrl(pictures.get(id));
   await installDegrade(page);
-  const env = await page.evaluate((ids) => ({
-    cards: CARDS.length, T: MATCH_TEMPERATURE, TP: PRINTING_TEMPERATURE, TL: LANGUAGE_TEMPERATURE,
-    claim: 100 * MATCH_CALIBRATION.rightAt90 / MATCH_CALIBRATION.shownAt90, calibration: MATCH_CALIBRATION,
-    cap: MATCH_MAX_SHOWN, bar: CONFIDENT_PROBABILITY,
-    gate: CONFIDENT_MATCH, margin: CONFIDENT_MARGIN,
-    present: ids.filter((i) => CARDS.some((c) => c.id === i)),
-  }), cases.map((c) => c.id));
-
-  const t0 = Date.now();
-  const present = [], absent = [];
-  for (const c of cases) {
-    const r = await sweep(page, server.fixtureUrl(c.path), c.id);
-    (env.present.includes(c.id) ? present : absent).push({ id: c.id, ...r });
-  }
-  const R = present.flatMap((c) => c.readings.map((x) => ({ card: c.id, ...x })));
-  const A = absent.flatMap((c) => c.readings.map((x) => ({ card: c.id, ...x })));
-  const n = R.length;
-  console.log('\n' + present.length + ' cards in the build x ' + VARIANTS.length + ' degradations = ' + n + ' readings against ' +
-    env.cards + ' cards, plus ' + A.length + ' readings of ' + absent.map((c) => c.id).join(', ') + ', which it does not carry' +
-    '  (' + ((Date.now() - t0) / 1000).toFixed(0) + 's)' + (missing.length ? '\n  NOT FETCHED, so not measured: ' + missing.join(', ') : ''));
-
-  const right = R.filter((x) => x.right);
-  const wrong = R.filter((x) => !x.right);
-  const offRight = R.filter((x) => x.off.right).length;
-  const perVariant = VARIANTS.map((v) => {
-    const xs = R.filter((x) => x.v === v.name);
-    return { v: v.name, n: xs.length, ok: xs.filter((x) => x.right).length, off: xs.filter((x) => x.off.right).length };
+  await installByHand(page);
+  await page.evaluate(() => {
+    window.__gone = new Map();
+    // The plain-brightness matcher: the page's own loop, handed raw brightness
+    // on both sides in place of local contrast.
+    let bright = null;
+    window.__plain = (img) => {
+      if (!bright) {
+        bright = new Int8Array(FIELD.local.length);
+        for (let slot = 0; slot < FIELD.n; slot++) {
+          for (let i = 0; i < 352; i++) bright[slot * 608 + i] = FIELD.full[slot * 352 + i] - 128;
+          for (let i = 0; i < 256; i++) bright[slot * 608 + 352 + i] = FIELD.art[slot * 256 + i] - 128;
+        }
+      }
+      const real = { local: FIELD.local, contrast: localContrast };
+      FIELD.local = bright;
+      window.localContrast = (grid, from, w, h, mask, floor, out, at) => { for (let i = 0; i < w * h; i++) out[at + i] = !mask || mask[i] ? grid[from + i] : 0; };
+      try { return matchCard(describeRectified(img), 1); }
+      finally { FIELD.local = real.local; window.localContrast = real.contrast; }
+    };
   });
-  for (const p of perVariant) {
-    console.log('        ' + p.v.padEnd(12) + String(p.ok).padStart(3) + '/' + p.n + '   bands off ' + String(p.off).padStart(3) + '/' + p.n);
+
+  /* ---------- the arithmetic ---------------------------------------------- */
+  s.section('what is compared');
+  // Nothing has been scanned yet, and nothing is: the first photo should not
+  // be the one that waits for the fingerprints to be prepared.
+  const warm = await page.waitForFunction(() => FIELD.n === CARDS.length && FIELD.ready === FIELD.n, null, { timeout: 20000 })
+    .then(() => page.evaluate(() => FIELD.ready)).catch(() => page.evaluate(() => FIELD.ready));
+  const baked = await bakedGrids(page);
+  s.check('every card is compared by the fingerprint it was baked with, the catalogue\'s read straight off its files',
+    baked.cards >= 23000 && baked.wrong === 0 && baked.fromText + baked.fromFiles === baked.cards,
+    baked.fromText + ' from the page and its shards + ' + baked.fromFiles + ' from the catalogue of ' + baked.cards + (baked.wrong ? '; not: ' + baked.some.join(' ') : ''));
+
+  const byHand = [];
+  for (const [id, patch] of [['base1-58', false], ['sm12-241', true]]) {
+    byHand.push(await page.evaluate(async ({ url, id, patch, v }) => {
+      const img = await __degrade(await __verify.image(url), v);
+      // The second photo has a reflection in it that has gone all the way to white.
+      if (patch) for (let y = 500; y < 1150; y++) for (let x = 350; x < 1000; x++) img.data.fill(255, (y * img.width + x) * 4, (y * img.width + x) * 4 + 3);
+      const photo = __hand.photo(img), scores = new Map(matchCard(describeRectified(img), CARDS.length).map((e) => [e.card, e.score]));
+      const some = CARDS.filter((c, i) => i % 97 === 0 || c.id === id);
+      const off = some.map((c) => Math.abs(__hand.score(photo, __baked.get(c)) - scores.get(c)));
+      return { cards: some.length, worst: Math.max(...off), blown: photo[0][0].blown, own: scores.get(CARDS.find((c) => c.id === id)) };
+    }, { url: urlOf(id), id, patch, v: DEGRADATIONS[0] }));
   }
+  s.check('a score is each cell against its own neighbourhood, whole card and art window, at the best of three insets: worked out by hand',
+    byHand[0].cards > 200 && byHand[0].blown === 0 && byHand[0].worst < 0.005, byHand[0].cards + ' cards, right to ' + fx(byHand[0].worst, 4) + ' (they are kept as bytes)');
+  s.check('and so it is with part of the card burnt out: those cells count for nothing, not even as somebody\'s neighbour',
+    byHand[1].cards > 200 && byHand[1].blown >= 30 && byHand[1].worst < 0.005, byHand[1].blown + ' of 352 cells burnt out, right to ' + fx(byHand[1].worst, 4));
 
-  /* ---------- identification ---------------------------------------------- */
-  s.section('identification — ' + present.length + ' cards x ' + VARIANTS.length + ' degradations');
-  s.check('the written bands pay their way: more cards found than with them switched off',
-    right.length > offRight, right.length + '/' + n + ' vs ' + offRight + '/' + n + ' with REGION_BANDS weights at 0');
-  const rate = right.length / n, baseRate = BASELINE.right / BASELINE.n;
-  s.check('and it holds the recorded baseline on this card set (within one point)',
-    rate >= baseRate - 0.01, frac(right.length, n) + '  recorded ' + frac(BASELINE.right, BASELINE.n));
-  const gains = perVariant.map((p) => ({ v: p.v, gain: p.ok - p.off }));
-  const wide = gains.find((g) => g.v === 'glare-wide');
-  s.check('the worst degradation, a lamp across the whole card, is the one the bands improve most',
-    gains.every((g) => g.gain <= wide.gain), gains.map((g) => g.v + ' ' + (g.gain >= 0 ? '+' : '') + g.gain).join(' '));
-  const tops = R.map((x) => x.top[0].score);
-  const floors = R.map((x) => x.floor);
-  s.check('scores still occupy the 0-1 similarity scale the UI was calibrated on',
-    Math.min(...tops) > 0.3 && Math.max(...tops) <= 1 && Math.max(...tops) > 0.8,
-    'top scores ' + Math.min(...tops).toFixed(3) + '-' + Math.max(...tops).toFixed(3) + ', field floor ' + Math.min(...floors).toFixed(3));
-  const meanLead = right.reduce((a, x) => a + x.leadRival, 0) / (right.length || 1);
-  s.check('on a typical hit the lead over the nearest DIFFERENT card clears CONFIDENT_MARGIN',
-    meanLead > env.margin, 'mean ' + meanLead.toFixed(4) + ' vs ' + env.margin + ' (to the runner-up, twins included: ' +
-    (right.reduce((a, x) => a + x.leadAny, 0) / (right.length || 1)).toFixed(4) + ')');
+  const again = await page.evaluate(async ({ url, other, v }) => {
+    const img = await __degrade(await __verify.image(url), v), between = await __degrade(await __verify.image(other), v);
+    const plain = (d) => JSON.stringify(d.insets.map((q) => [q.full, q.art].map((t) => [t.n, t.qq, [...t.q], t.at && [...t.at]])));
+    const list = (d) => JSON.stringify(matchCard(d, 60).map((e) => [e.card.id, e.score, e.probability, e.nameProbability]));
+    const a = describeRectified(img), first = list(a);
+    list(describeRectified(between));          // another card in between, through the same scratch space
+    const b = describeRectified(img);
+    return { same: plain(a) === plain(b), list: first === list(b), other: first !== list(describeRectified(between)), size: plain(a).length };
+  }, { url: urlOf('sv3pt5-6'), other: urlOf('base1-2'), v: DEGRADATIONS[5] });
+  s.check('the same photo gives the same fingerprint and the same list to the last bit, whatever was matched in between',
+    again.same && again.list && again.other && again.size > 10000, again.same + ' / ' + again.list);
 
-  /* ---------- what the percentages claim ----------------------------------- */
-  s.section('what the percentages claim');
-  const worstSum = Math.max(...R.map((x) => Math.abs(x.sumAll - 1)));
-  const prod = R.filter((x) => x.product);
-  const worstRest = Math.max(...prod.map((x) => Math.abs(x.product.other - x.unlisted)));
-  s.check('every reading\'s shares, over all ' + env.cards + ' cards, sum to 100%, and "a further N%" is what the unlisted cards hold',
-    worstSum < 1e-9 && worstRest < 1e-9 && prod.length > 0 && prod.every((x) => x.product.same),
-    'worst total off by ' + worstSum.toExponential(1) + '; remainder off by ' + worstRest.toExponential(1) + ' over ' + prod.length + ' five-card calls');
-  // Five points: the readings come seven to a card, so the honest standard
-  // error is the card-clustered one, about 3.5 points here.
-  const meanStated = R.reduce((a, x) => a + Math.min(env.cap, x.pKey), 0) / n;
-  // Asymmetric on purpose: stating MORE than the hit rate is the failure that
-  // prices a wrong card; a few points under it is the cost of not doing that.
-  s.check('the stated confidence never runs over the real hit rate (by 2 points), nor far under it (8)',
-    meanStated <= rate + 0.02 && meanStated >= rate - 0.08,
-    'mean stated ' + (100 * meanStated).toFixed(1) + '% vs actual ' + (100 * rate).toFixed(1) + '%');
-  const claims = R.filter((x) => shownPct(x.shown[0]) >= 90);
-  const claimsWrong = claims.filter((x) => !x.right);
-  s.check('when it shows 90% or more it is right as often as the page says (within 2 points), and at least 93%',
-    claims.length > 0 && (claims.length - claimsWrong.length) / claims.length >= 0.93 &&
-      Math.abs(100 * (claims.length - claimsWrong.length) / claims.length - env.claim) <= 2 &&
-      Math.abs(claims.length - env.calibration.shownAt90) <= Math.max(3, 0.05 * claims.length),
-    'page says ' + env.calibration.rightAt90 + ' of ' + env.calibration.shownAt90 + '; ' +
-    frac(claims.length - claimsWrong.length, claims.length) + (claimsWrong.length ? '; wrong: ' + claimsWrong.slice(0, 4).map(tag).join('; ') : ''));
-  const warned = wrong.filter((x) => !(shownPct(x.shown[0]) >= 90));
-  s.check('and it warns on most of the reads it gets wrong (no figure, or under 90%)',
-    warned.length > wrong.length / 2, frac(warned.length, wrong.length) + ' wrong reads');
-  const shownAll = [...R, ...A].flatMap((x) => x.shown).filter((t) => t != null).map(shownPct);
-  s.check('it never prints certainty: nothing above MATCH_MAX_SHOWN',
-    shownAll.length > 0 && Math.max(...shownAll) <= Math.round(env.cap * 100),
-    'highest printed ' + Math.max(...shownAll) + '% of ' + shownAll.length + ' printed; highest raw ' +
-    (100 * Math.max(...R.map((x) => x.top[0].p))).toFixed(4) + '%');
-  const settledWrong = R.filter((x) => x.settled && !x.right);
-  s.check('it never settles on a wrong card by itself (selected and priced with no tap)',
-    settledWrong.length === 0, settledWrong.length + ' of ' + R.filter((x) => x.settled).length + ' settled reads' +
-    (settledWrong.length ? ': ' + settledWrong.slice(0, 4).map(tag).join('; ') : ''));
-  const settledRight = R.filter((x) => x.settled && x.right).length;
-  s.check('and it is not made timid: it still settles by itself on the recorded share (within one point)',
-    settledRight / n >= BASELINE.settledRight / BASELINE.n - 0.01, frac(settledRight, n) + '  recorded ' + frac(BASELINE.settledRight, BASELINE.n));
-  const namedWrong = R.filter((x) => x.named && !x.nameRight);
-  s.check('whenever the summary names a card, it is the right Pokemon',
-    namedWrong.length === 0, namedWrong.length + ' of ' + R.filter((x) => x.named).length + ' named' +
-    (namedWrong.length ? ': ' + namedWrong.slice(0, 4).map(tag).join('; ') : ''));
+  /* ---------- light --------------------------------------------------------- */
+  s.section('light');
+  const TONES = { 'half the light': [0.5, 0], 'a third of it': [0.33, 0], 'a veil of haze': [0.35, 90], 'washed flat': [0.5, 60] };
+  const exposure = [];
+  for (const id of ['base1-58', 'sv3pt5-6', 'xy7-54', 'swsh4-188']) {
+    exposure.push(...await page.evaluate(async ({ url, id, tones, v }) => {
+      const img = await __degrade(await __verify.image(url), v), own = CARDS.find((c) => c.id === id);
+      const read = (im) => { const m = matchCard(describeRectified(im), 60), e = m.find((q) => q.card === own); return { score: e ? e.score : -1, first: nameKey(m[0].card) === nameKey(own) }; };
+      const lit = (f) => { const d = new ImageData(new Uint8ClampedArray(img.data), img.width, img.height); for (let i = 0; i < d.data.length; i += 4) for (let k = 0; k < 3; k++) d.data[i + k] = f(img.data[i + k], k); return d; };
+      const was = read(img).score, bulb = [1, 0.86, 0.6];
+      const all = [...Object.entries(tones).map(([name, [gain, lift]]) => [name, (p) => p * gain + lift]), ['a yellow bulb', (p, k) => p * bulb[k]]];
+      return all.map(([name, f]) => { const r = read(lit(f)); return { id, name, moved: Math.abs(r.score - was), first: r.first }; });
+    }, { url: urlOf(id), id, tones: TONES, v: { ...DEGRADATIONS[0], gamma: 1, cast: [1, 1, 1] } }));
+  }
+  s.check('how bright the photo is, how hazy, or what colour the bulb was hardly moves a score (0.03 at most), and never the card',
+    exposure.length === 20 && exposure.every((r) => r.first && r.moved <= 0.03),
+    'most moved: ' + exposure.reduce((a, b) => (b.moved > a.moved ? b : a)).name + ' ' + fx(max(exposure.map((r) => r.moved))));
 
-  // The boundary between the printed number and the bar. The page holds them
-  // to one source of truth on purpose (CONFIDENT_PROBABILITY); a share that
-  // rounds UP to the bar must clear it, or the list says 90% while the summary
-  // and the panel say "below that bar".
+  const patches = [];
+  for (const id of FIXTURE_CARDS) {
+    patches.push(await page.evaluate(async ({ url, id, v }) => {
+      const im = await __verify.image(url), own = CARDS.find((c) => c.id === id), img = await __degrade(im, v);
+      const score = (desc) => { const m = matchCard(desc, 60), e = m.find((q) => q.card === own); return { own: e ? e.score : 0, first: nameKey(m[0].card) === nameKey(own) }; };
+      // A reflection a quarter of the card across the middle of it: pure white, and the same just short of white.
+      const spot = (tone) => {
+        const d = new ImageData(new Uint8ClampedArray(img.data), img.width, img.height), W = d.width, H = d.height;
+        for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i += 4) if (((x / W - 0.55) / 0.36) ** 2 + ((y / H - 0.42) / 0.24) ** 2 < 1) d.data.fill(tone, i, i + 3);
+        return describeRectified(d);
+      };
+      // And a frame set loose, with desk showing all round the card.
+      const loose = describeRectified(await __degrade(im, { ...v, inset: -0.045, rot: 0 }));
+      return { id, white: score(spot(255)), grey: score(spot(238)), loose: score(loose), tight: score({ insets: loose.insets.slice(0, 1) }) };
+    }, { url: urlOf(id), id, v: DEGRADATIONS[0] }));
+  }
+  s.check('a reflection gone to white is left out, not read as part of the picture: it costs less than the same patch just short of white',
+    patches.every((r) => r.white.own > r.grey.own + 0.02), patches.map((r) => r.id + ' ' + fx(r.white.own, 2) + ' vs ' + fx(r.grey.own, 2)).join(', '));
+  const lost = patches.filter((r) => !r.tight.first).length;
+  s.check('a frame 4.5% too loose all round is taken in by the insets, and would not be without them',
+    patches.every((r) => r.loose.first && r.loose.own >= 0.85) && lost >= 4,
+    'lowest ' + fx(min(patches.map((r) => r.loose.own))) + '; at one inset ' + lost + ' of 8 are lost');
+  const blank = await page.evaluate(() => {
+    const img = new ImageData(1500, 2095);
+    img.data.fill(255);
+    const list = byCard(matchCard(describeRectified(img), SHORTLIST), 5);
+    return { named: namePick(list), settled: confidentPick(list), scores: list.map((e) => e.score) };
+  });
+  s.check('a photo with nothing left on it but lamp is nobody\'s card', !blank.named && !blank.settled && max(blank.scores) <= 0, 'best score ' + max(blank.scores));
+
+  /* ---------- speed ---------------------------------------------------------- */
+  s.section('speed');
+  s.check('the fingerprints are ready before the first photo asks for them', warm === baked.cards, warm + ' of ' + baked.cards + ' prepared with nothing scanned');
+  const speed = await page.evaluate(async ({ url, v }) => {
+    const img = await __degrade(await __verify.image(url), v), desc = describeRectified(img);
+    const time = (f, n) => Array.from({ length: n }, () => { const t = performance.now(); f(); return performance.now() - t; }).sort((a, b) => a - b);
+    return { cards: CARDS.length, match: time(() => matchCard(desc, 60), 7), identify: time(() => identify(img, 5), 3) };
+  }, { url: urlOf('base1-4'), v: DEGRADATIONS[0] });
+  // The fastest of several, so a busy machine is not read as a slow page.
+  s.check('a photo is matched with every card there is in well under half a second (a tenth, here)', speed.cards >= 23000 && speed.match[0] < 500,
+    speed.cards + ' cards in ' + fx(speed.match[0], 0) + ' ms (' + fx(1000 * speed.match[0] / speed.cards, 1) + ' µs a card), slowest ' + fx(speed.match.at(-1), 0));
+  s.check('and identified, both ways up and all, in under a second and a half', speed.identify[0] < 1500, fx(speed.identify[0], 0) + ' ms');
+
+  /* ---------- the sweep --------------------------------------------------------- */
+  const t0 = Date.now(), R = [];
+  for (const id of FIXTURE_CARDS) R.push(...(await sweep(page, urlOf(id), id, DEGRADATIONS, true)).map((r) => ({ card: id, fixture: true, ...r })));
+  for (const [i, id] of EXTRA.entries()) R.push(...(await sweep(page, urlOf(id), id, troublesOf(i), WHOLE.includes(id))).map((r) => ({ card: id, ...r })));
+  const n = R.length, fixtures = R.filter((r) => r.fixture), rest = R.filter((r) => !r.fixture);
+  s.section('the right card first — ' + (FIXTURE_CARDS.length + EXTRA.length) + ' cards, ' + n + ' degraded photos of them, against ' + speed.cards +
+    ' cards (' + ((Date.now() - t0) / 1000).toFixed(0) + ' s)');
+  for (const v of DEGRADATIONS) {
+    const x = R.filter((r) => r.v === v.name);
+    console.log('        ' + v.name.padEnd(12) + 'card first ' + x.filter((r) => r.rightName).length + '/' + x.length + '   and printing ' + x.filter((r) => r.right).length +
+      '   named ' + x.filter((r) => r.named).length + '   lowest ' + fx(min(x.map((r) => r.own ?? 0))) + '   nearest stranger ' + fx(max(x.map((r) => r.stranger ?? 0))));
+  }
+  const missed = (list) => list.filter((r) => !r.rightName).slice(0, 4).map(tag).join('; ');
+  s.check('all eight fixture cards come first under every one of the seven degradations',
+    fixtures.length === 56 && fixtures.every((r) => r.rightName), frac(fixtures.filter((r) => r.rightName).length, fixtures.length) + ' ' + missed(fixtures));
+  s.check('and so do the forty others, two degradations each', rest.length === 80 && rest.every((r) => r.rightName),
+    frac(rest.filter((r) => r.rightName).length, rest.length) + ' ' + missed(rest));
+  const single = R.filter((r) => !r.reprinted);
+  s.check('a card whose artwork was never reprinted is found down to the printing', single.length > 40 && single.every((r) => r.right),
+    frac(single.filter((r) => r.right).length, single.length));
+  const right = R.filter((r) => r.right).length;
+  s.check('among printings of one artwork it is right as often as it was (within a point)', n === BASELINE.n && right / n >= BASELINE.right / BASELINE.n - 0.01,
+    frac(right, n) + ', recorded ' + BASELINE.right + ' of ' + BASELINE.n);
+  const wide = R.filter((r) => r.v === 'glare-wide'), dimmer = wide.filter((r) => r.plain).length;
+  s.check('under a lamp across the whole card it is the neighbourhoods that do it: on plain brightness a third or more are lost',
+    wide.length >= 18 && wide.every((r) => r.rightName) && dimmer <= wide.length * 2 / 3, 'first in ' + frac(wide.filter((r) => r.rightName).length, wide.length) +
+    ', against ' + frac(dimmer, wide.length) + ' on plain brightness');
+
+  /* ---------- one entry per card -------------------------------------------- */
+  s.section('one entry per card');
+  const whole = R.filter((r) => r.versions);
+  s.check('no list shows one card twice, whatever versions of it are in the build', R.every((r) => r.twice === 0 && r.alike.length === 0),
+    R.filter((r) => r.twice || r.alike.length).slice(0, 3).map((r) => r.card + ': ' + r.alike.join(' ')).join('; ') || n + ' lists');
+  const has = (id) => (whole.find((r) => r.card === id) || { versions: { of: [] } }).versions;
+  s.check('Base Set and Shadowless are one entry, shown as the plain card', has('base1-4').of.length === 2 && has('base1-4').shown === 'base1-4' &&
+    has('base1-58').of.length === 3 && has('base1-58').shown === 'base1-58', 'Charizard: ' + has('base1-4').of.join(' + ') + '; Pikachu: ' + has('base1-58').of.join(' + '));
+  const finishes = whole.filter((r) => r.card.startsWith('sv8pt5') && r.versions.of.length === 3);
+  s.check('and so are the three foil finishes of a Prismatic Evolutions card', finishes.length > 0 && finishes.every((r) => r.versions.shown === r.card),
+    finishes.map((r) => r.versions.of.join(' + ')).join('; '));
+  // Six of them would otherwise be under the 90% bar, a clean photo of a plain card and all.
+  const split = whole.filter((r) => r.versions.of.length > 1), saved = split.filter((r) => r.versions.most < 0.9 && r.share >= 0.9);
+  s.check('it has all of its versions\' votes, without which most of these would not have cleared the 90% bar',
+    whole.every((r) => r.folded < 1e-9) && saved.length >= 5, split.map((r) => r.card + ' ' + fx(r.versions.most, 2) + ' → ' + fx(r.share, 2)).join(', '));
+  const names = await page.evaluate(() => {
+    const key = (name) => nameKey({ name });
+    return { one: [['Charizard ex', 'Charizard EX'], ['Farfetchd', 'Farfetch’d'], ['Nidoran M', 'Nidoran♂'], ['Boss\'s Orders', 'Boss’s Orders (Lysandre)'], ['Pokemon Breeder', 'Pokémon Breeder']].map(([a, b]) => key(a) === key(b)),
+      two: [['Nidoran♂', 'Nidoran♀'], ['Charizard', 'Dark Charizard'], ['Pikachu', 'Pikachu V']].map(([a, b]) => key(a) !== key(b)) };
+  });
+  s.check('one card spelt two ways is one name, and two cards never are', names.one.every(Boolean) && names.two.every(Boolean), names.one.join(' ') + ' / ' + names.two.join(' '));
+
+  /* ---------- how sure it says it is ---------------------------------------- */
+  s.section('how sure it says it is, with nothing but the fingerprint to go on');
+  s.check('the shares over every card add up to one, and "the other N%" is what the cards not listed hold',
+    whole.length === WHOLE.length && max(whole.map((r) => Math.abs(r.sum - 1))) < 1e-9 && max(whole.map((r) => r.rest)) < 1e-9,
+    'off by ' + max(whole.map((r) => Math.abs(r.sum - 1))).toExponential(1) + ' and ' + max(whole.map((r) => r.rest)).toExponential(1) + ' over ' + whole.length + ' photos');
+  const stated = R.reduce((a, r) => a + r.share, 0) / n;
+  const twins = R.filter((r) => r.reprinted), statedTwins = twins.reduce((a, r) => a + r.share, 0) / twins.length, rightTwins = twins.filter((r) => r.right).length / twins.length;
+  s.check('it never claims more than it delivers, on average, for all of them and for the reprinted ones alone (2 points)',
+    stated <= right / n + 0.02 && statedTwins <= rightTwins + 0.02 && stated >= right / n - 0.12,
+    'says ' + fx(100 * stated, 1) + '%, right ' + fx(100 * right / n, 1) + '%; reprinted: says ' + fx(100 * statedTwins, 1) + '%, right ' + fx(100 * rightTwins, 1) + '%');
+  const sure = R.filter((r) => r.named && r.share >= 0.9), other = R.filter((r) => !r.right);
+  s.check('a printing it gives 90% or more is the right one at least nineteen times in twenty, and most that it gets wrong it gives less',
+    sure.length > 60 && sure.filter((r) => r.right).length / sure.length >= 0.95 && other.filter((r) => r.share < 0.9).length > other.length / 2,
+    frac(sure.filter((r) => r.right).length, sure.length) + ' right at 90% or more; ' + frac(other.filter((r) => r.share < 0.9).length, other.length) + ' of the wrong ones given less');
+  const named = R.filter((r) => r.named);
+  s.check('whenever it is sure of the name, it is the right name', named.length > 0 && named.every((r) => r.rightName), named.length + ' named, ' + named.filter((r) => !r.rightName).length + ' wrong');
+  const fair = R.filter((r) => r.v !== 'rough');
+  s.check('and it is sure in every photo but the roughest, where it is as often as it was', fair.every((r) => r.named) && named.length / n >= BASELINE.named / BASELINE.n - 0.01,
+    frac(fair.filter((r) => r.named).length, fair.length) + ' ordinary or lamp-lit; ' + frac(named.length, n) + ' in all, recorded ' + BASELINE.named);
+  const settled = R.filter((r) => r.settled);
+  s.check('it settles on a printing by itself only when there is one, and then it is the right one',
+    settled.length > 30 && settled.every((r) => r.right && !r.reprinted) && single.filter((r) => r.named).every((r) => r.settled),
+    settled.length + ' settled, ' + settled.filter((r) => !r.right).length + ' wrong; ' + R.filter((r) => r.settled && r.reprinted).length + ' of a reprinted artwork');
+  const shown = R.flatMap((r) => r.shown), pct = shown.filter(Boolean).map((t) => (t === '<1%' ? 0 : parseInt(t, 10)));
+  s.check('no figure is ever above 99%, and none is given for a card it cannot name', pct.length > 0 && max(pct) <= 99 && R.every((r) => r.named || r.shown.every((t) => t === null)),
+    'highest ' + max(pct) + '% of ' + pct.length + ' printed; highest share held ' + fx(100 * max(R.map((r) => r.share)), 4) + '%');
+  // One source of truth for "90%": a share that prints as the bar must clear
+  // it, or the list says 90% while the summary says it is not settled.
   const edge = await page.evaluate(() => {
-    const c = CARDS.find((k) => !/^tcg-/.test(k.id));
-    const e = [{ card: c, score: 0.95, probability: CONFIDENT_PROBABILITY - 0.003, full: 0.95, art: 0.95 },
-      { card: CARDS[1], score: 0.90, probability: 0.002, full: 0.9, art: 0.9 }];
-    return { shown: candidateButton(e[0], () => {}, true).querySelector('.score b').textContent, settles: confidentPick(e) };
+    const card = CARDS.find((c) => c.id === 'sm12-241');
+    let apart = 0, n = 0;
+    for (let p = 0.85; p < 0.95; p += 0.0007, n++) {
+      const list = [{ card, score: 0.95, probability: p, nameProbability: 0.99 }];
+      const printed = parseInt(candidateButton(list[0], () => {}, true).querySelector('.score b').textContent, 10);
+      if ((printed >= Math.round(CONFIDENT_PROBABILITY * 100)) !== confidentPick(list)) apart++;
+    }
+    return { apart, n };
   });
-  s.check('a share printed as 90% is not also treated as below the 90% bar',
-    !(shownPct(edge.shown) >= Math.round(env.bar * 100)) || edge.settles,
-    'probability ' + (env.bar - 0.003).toFixed(3) + ' prints "' + edge.shown + '", confidentPick ' + edge.settles);
+  s.check('a share printed as 90% is over the bar and one printed as 89% is under it, at every step between', edge.n > 100 && edge.apart === 0, edge.apart + ' of ' + edge.n + ' disagree');
 
-  /* ---------- the temperature -------------------------------------------- */
-  s.section('the temperature');
-  s.check('guard: the calibrated temperatures — between cards, printings and languages',
-    env.T === NAME_T && Math.abs(env.TP - PRINT_T) < 1e-12 && Math.abs(env.TL - LANG_T) < 1e-12,
-    'MATCH ' + env.T + ', PRINTING ' + env.TP.toFixed(5) + ', LANGUAGE ' + env.TL.toFixed(5));
-  const replicaOk = R.every((x) => !x.showSure || display(x.top[0].p, env.cap) === shownPct(x.shown[0]));
-  const warnedNow = wrong.filter((x) => !x.showSure || display(x.top[0].p, env.cap) < 90).length;
-  const warnedAt = (T) => wrong.filter((x) => !x.showSure || display(x.pT[T], env.cap) < 90).length;
-  s.check('the single temperature it replaced would warn on fewer of the wrong reads — why it was split',
-    replicaOk && warnedAt(SHIPPED_T) < warnedNow,
-    'warned ' + warnedNow + ' now vs ' + warnedAt(SHIPPED_T) + ' at a single ' + SHIPPED_T + ' (and ' + warnedAt(ECE_OPTIMAL_T) +
-    ' at ' + ECE_OPTIMAL_T + ') of ' + wrong.length + ' wrong' + (replicaOk ? '' : '; DISPLAY REPLICA DISAGREES WITH candidateButton'));
-
-  /* ---------- cards the build does not carry ------------------------------ */
-  s.section('cards from sets never baked in');
-  const absentTop = A.length ? Math.max(...A.map((x) => x.top[0].score)) : null;
-  s.check('a card from a set never baked in never reaches CONFIDENT_MATCH, so it gets no name, no figure and no price',
-    A.length > 0 && absentTop < env.gate && A.every((x) => !x.settled && !x.named && x.shown.every((t) => t == null)),
-    A.length + ' readings, highest ' + (absentTop ?? 0).toFixed(3) + ' vs gate ' + env.gate);
-  // Under ordinary light only. Beneath a lamp a found card can fall below the
-  // gate too, and the page then withholds the figure — the cautious answer,
-  // and the one it intends. What must not happen is a clean photo of a card it
-  // carries being told the card may not be here.
-  const plain = right.filter((x) => x.v === 'mild' || x.v === 'warm');
-  const cleared = plain.filter((x) => x.top[0].score >= env.gate).length;
-  s.check('while under ordinary light a card the build carries, once found, always clears it',
-    plain.length > 0 && cleared === plain.length, frac(cleared, plain.length) + ' mild/warm right reads at or above ' + env.gate +
-    ', lowest ' + Math.min(...plain.map((x) => x.top[0].score)).toFixed(3) + ' (all degradations: lowest ' +
-    Math.min(...right.map((x) => x.top[0].score)).toFixed(3) + ')');
-
-  /* ---------- end to end: the same reads through a real scan ---------------- */
-  const sourcesOf = async (list) => {
-    const out = [];
-    for (const [id, vn] of list) {
-      const c = cases.find((k) => k.id === id);
-      out.push(c ? { id, vn, file: await degradedCard(page, server.fixtureUrl(c.path), id, VARIANTS.find((v) => v.name === vn)) }
-        : { id, vn, file: null });
+  /* ---------- cards the build does not carry -------------------------------- */
+  s.section('a card the build does not carry');
+  // The fixtures, every version of them and every reprint of their artwork.
+  const gone = await page.evaluate((ids) => {
+    const out = new Set();
+    for (const id of ids) {
+      const c = CARDS.find((k) => k.id === id);
+      window.__gone.set(id, c);
+      const fams = new Set([c, ...twinsOf(c)].map(family));
+      for (const k of CARDS) if (fams.has(family(k))) out.add(k.id);
     }
-    return out;
-  };
-  const settledSources = await sourcesOf(SETTLED_WRONG);
-  const namedSources = await sourcesOf(NAMED_WRONG);
-  const sweepErrors = [...app.errors];
-  await app.close();
+    return [...out];
+  }, FIXTURE_CARDS);
+  const went = await setAside(page, gone);
+  const A = [];
+  for (const id of FIXTURE_CARDS) {
+    A.push(...(await sweep(page, urlOf(id), id, DEGRADATIONS.filter((v) => ['mild', 'glare-txt', 'glare-wide', 'rough'].includes(v.name)))).map((r) => ({ card: id, ...r })));
+  }
+  s.check('is not given the name of its nearest stranger, in any light', went === gone.length && went >= 16 && A.length === 32 && A.every((r) => !r.named && !r.settled && r.shown.every((t) => t === null)),
+    A.filter((r) => r.named).slice(0, 3).map(tag).join('; ') || A.length + ' photos of ' + FIXTURE_CARDS.length + ' cards set aside with their reprints (' + went + ' records); nearest ' + fx(max(A.map((r) => r.score))));
+  const bar = await page.evaluate(() => CONFIDENT_MATCH), known = fixtures.filter((r) => r.v === 'mild' || r.v === 'warm');
+  s.check('and it is the score that says so: strangers stay under the bar that every one of these cards clears in ordinary light',
+    max(A.map((r) => r.score)) < bar && min(known.map((r) => r.score)) > bar, 'nearest stranger ' + fx(max(A.map((r) => r.score))) + ' < ' + bar + ' < ' + fx(min(known.map((r) => r.score))));
 
-  s.section('end to end — real scans through the file input, on an iPad');
-  const ipad = await openApp(browser, server, { shards: true, device: 'iPad Pro 11' });
-  const lc = cases.find((k) => k.id === 'base6-57');
-  if (lc) {
-    const r = await scanned(ipad.page, await photo('base6-57', { source: lc.path }), 'base6-57');
-    s.check('framed accurately, a Legendary Collection reprint is never priced as another printing by itself',
-      r.outcome === 'report' && !r.pickedWrong,
-      r.outcome !== 'report' ? r.outcome + ': ' + r.error : 'top ' + r.top + '; selected by itself: ' + (r.picked || 'nothing'));
-  } else s.skip('framed accurately, a Legendary Collection reprint is never priced as another printing by itself', 'base6-57 not fetched');
-  const scanAll = async (list) => {
-    const out = [];
-    for (const src of list) {
-      out.push(src.file ? { ...src, ...(await scanned(ipad.page, await photo(src.id, { source: src.file }), src.id)) }
-        : { ...src, outcome: 'not fetched' });
-    }
-    return out;
-  };
-  const offs = await scanAll(settledSources);
-  s.check('with the frame 1-3% off, a real scan never selects and prices the wrong card by itself',
-    offs.every((r) => r.outcome === 'report' && !r.pickedWrong),
-    offs.map((r) => r.id + '/' + r.vn + ': ' + (r.outcome !== 'report' ? r.outcome : r.picked
-      ? 'selected ' + r.picked + (r.priceOpen ? ', priced' : '') : 'nothing selected, top ' + r.top)).join('; '));
-  const lamps = await scanAll(namedSources);
-  s.check('nor, under a lamp across the card, does the summary name a different Pokemon',
-    lamps.every((r) => r.outcome === 'report' && !r.namedWrong && r.summaryNames),
-    lamps.map((r) => r.id + '/' + r.vn + ': ' + (r.outcome !== 'report' ? r.outcome
-      : (r.named ? 'names ' + r.named : 'names nothing') + (r.summaryNames ? '' : ' (NOT in the summary text)') +
-        ' — "' + r.summary.slice(0, 60) + '…"')).join('; '));
-
+  /* ---------- page health ------------------------------------------------- */
   s.section('page health');
-  s.check('no page errors', sweepErrors.length + ipad.errors.length === 0, sweepErrors[0] || ipad.errors[0]);
+  s.check('no request left the machine', app.net.blocked.length === 0, app.net.blocked.slice(0, 2).join(' '));
+  s.check('no page errors', app.errors.length === 0, app.errors[0]);
 
-  const file = artefact('matching', {
-    env, missing, perVariant, cards: present.map((c) => c.id), absent: absent.map((c) => c.id),
-    readings: R, absentReadings: A, endToEnd: [...offs, ...lamps],
-  });
+  const file = artefact('matching', { baked, byHand, exposure, patches, speed, readings: R, absent: A });
   console.log('\n  every reading: ' + file);
-  console.log('  measured: right ' + right.length + '/' + n + ', bands off ' + offRight + ', settled right ' + settledRight +
-    ', settled wrong ' + settledWrong.length + ', shown >=90% ' + claims.length + ' (' + claimsWrong.length + ' wrong), wrong ' +
-    wrong.length + ' (' + warned.length + ' warned), named wrong ' + namedWrong.length);
+  console.log('  measured: right printing ' + right + '/' + n + ', named ' + named.length + ', settled ' + settled.length + ', stated ' + fx(stated) + ', plain ' + dimmer + '/' + wide.length);
+  await app.close();
 } finally {
   await browser.close();
   await server.close();
