@@ -1210,7 +1210,7 @@
       <span id="corpus-count">2148</span> cards. Then its official picture is fetched and your
       photo is laid over it, which is what settles the printing and the number.
     </p>
-    <p class="note" id="corpus-extra" hidden style="margin:-6px 0 0"></p>
+    <p id="corpus-extra" hidden style="margin-top:-6px"></p>
     <p>
       <b>What it’s worth.</b> TCGplayer’s and Cardmarket’s daily prices, by way of the
       <a href="https://tcgdex.dev" target="_blank" rel="noopener">TCGdex</a> card database; the chart is from the
@@ -3949,10 +3949,7 @@ const LAMP_LIFT = 18;
  */
 function printDifferences(photo, layer, check, stamped) {
   if (!check.gain) return [];
-  // The official picture of an old card is as often as not of a 1st Edition: the
-  // stamp it has and the reader's card has not is no difference in the print.
-  const atStamp = (t) => stamped && STAMP_AT.some(([x, y]) => Math.abs(t.x + LAY_TILE / 2 - x) < 40 && Math.abs(t.y + LAY_TILE / 2 - y) < 34);
-  const poor = new Map(check.tiles.filter((t) => t.v < PRINT.poor && !atStamp(t)).map((t) => [t.x + ',' + t.y, t]));
+  const poor = new Map(check.tiles.filter((t) => t.v < PRINT.poor && !(stamped && atStamp(t))).map((t) => [t.x + ',' + t.y, t]));
   const patches = [], covers = layCover(photo, layer, check);
   while (poor.size) {
     const [first] = poor.keys(), queue = [poor.get(first)], patch = [];
@@ -4023,10 +4020,10 @@ function layCover(photo, layer, check) {
     }
     return found;
   };
-  const around = [-T, 0, T].flatMap((dy) => [-T, 0, T].map((dx) => [dx, dy]));
+  const around = [-T, 0, T].flatMap((dy) => [-T, 0, T].map((dx) => [dx, dy])), grid = (v) => 8 + Math.round((v - 8) / T) * T;
   return (patch) => {
     under = under || areas();
-    return patch.filter((t) => around.some(([dx, dy]) => under.has(key(t.x + dx, t.y + dy)))).length >= patch.length * PRINT.rim;
+    return patch.filter((t) => around.some(([dx, dy]) => under.has(key(grid(t.x) + dx, grid(t.y) + dy)))).length >= patch.length * PRINT.rim;
   };
 }
 /**
@@ -4040,6 +4037,74 @@ function layCover(photo, layer, check) {
  * And how much of a patch has to lie along something covering the card to be its rim.
  */
 const PRINT = { poor: 0.6, patch: 4, print: 12, kept: 0.35, rim: 0.3 };
+
+/**
+ * Is this tile where a 1st Edition stamp goes? The official picture of an old
+ * card is as often as not of a 1st Edition: the stamp it has and the reader's
+ * card has not is no difference in the print.
+ */
+function atStamp(t) {
+  return STAMP_AT.some(([x, y]) => Math.abs(t.x + LAY_TILE / 2 - x) < 40 && Math.abs(t.y + LAY_TILE / 2 - y) < 34);
+}
+
+/**
+ * Small places in the words that are printed differently: one wrong word, one
+ * wrong figure.
+ *
+ * printDifferences needs a patch of five millimetres, because what is smaller
+ * than that is as often a glint, a scratch or a hair. But those are not print.
+ * A glint is brighter than the card and takes the contrast away; dirt is dark;
+ * and print that is only OTHER print keeps the brightness and the contrast of
+ * what should be there. Asked that, a place of three millimetres is enough.
+ *
+ * Only in these `parts`, and only in the words: in the artwork a foil draws
+ * things of its own.
+ */
+function smallDifferences(photo, layer, check, parts, stamped) {
+  if (!check.gain || !parts.length) return [];
+  const T = LAY_TILE, covers = layCover(photo, layer, check), odd = new Set(), patches = [];
+  for (let y = 8; y + T <= LAY_H - 8; y += T / 2) {
+    const down = (y + T / 2) / LAY_H;
+    if (!parts.includes(partAt(down))) continue;
+    for (let x = 8; x + T <= LAY_W - 8; x += T / 2) {
+      if (!layCovered(layer, x, y) || !layReadable(photo, x, y) || tileLight(layer.luma, x, y).spread < 8) continue;
+      let v = layAgreement(photo, layer, x, y);
+      if (v === null || v >= SLIP.poor) continue;
+      const shared = printShared(photo, layer, x, y, 0, 0), t = { x, y, v, down, shared };
+      if (shared.own < SLIP.print * SLIP.print * T * T) continue;
+      const like = shared.mine / (check.gain * check.gain * shared.own), lit = layLit(layer, x, y);
+      if (like < SLIP.like[0] || like > SLIP.like[1] || lit < SLIP.lit[0] || lit > SLIP.lit[1]) continue;
+      // Found a few pixels away it is there all the same, as in layCheck.
+      v = Math.max(v, layAgreement(photo, layer, x, y, 5) || 0);
+      const under = v < SLIP.poor && printUnder(photo, layer, [t], check.gain, 2);
+      if (under && under.kept < SLIP.kept && !(stamped && atStamp(t)) && !covers([t])) odd.add(t);
+    }
+  }
+  while (odd.size) {
+    const [first] = odd, queue = [first], patch = [];
+    odd.delete(first);
+    while (queue.length) {
+      const t = queue.pop();
+      patch.push(t);
+      for (const u of [...odd]) if (Math.abs(u.x - t.x) <= T && Math.abs(u.y - t.y) <= T) { odd.delete(u); queue.push(u); }
+    }
+    if (patch.length < SLIP.tiles) continue;
+    const x0 = Math.min(...patch.map((t) => t.x)), x1 = Math.max(...patch.map((t) => t.x)) + T;
+    const y0 = Math.min(...patch.map((t) => t.y)), y1 = Math.max(...patch.map((t) => t.y)) + T;
+    patches.push({ tiles: patch.length, x: x0 / LAY_W, y: y0 / LAY_H, w: (x1 - x0) / LAY_W, h: (y1 - y0) / LAY_H,
+      down: patch.reduce((sum, t) => sum + t.down, 0) / patch.length, kept: printUnder(photo, layer, patch, check.gain, 2).kept, small: true, at: patch });
+  }
+  return patches.sort((p, q) => q.tiles - p.tiles);
+}
+/**
+ * When a small place is a difference. How poorly its tiles agree, and how little
+ * of their print is there; how much light and dark the official print has there;
+ * how strong the photo's own is beside that, and how far its brightness may be
+ * off, darker and lighter; how many such tiles touch, at half a tile's step; and
+ * how well the usual tile of that part has to agree, for a photo to be sharp
+ * enough to ask at all.
+ */
+const SLIP = { poor: 0.65, kept: 0.4, print: 17.5, like: [0.4, 2.5], lit: [-45, 20], tiles: 2, sharp: 0.9 };
 
 /**
  * The card's colours against the official ones, with the light taken out.
@@ -4450,6 +4515,11 @@ function comparePrint(photo, picture, laid, stamped) {
   // What lies on the card hides it; it does not change it. Its rim is left out.
   const covers = all.filter((d) => d.covered), under = new Set(covers.flatMap((d) => d.at));
   const differences = all.filter((d) => !d.covered && (words || partAt(d.down) === 'art'));
+  // With nothing large the matter in the words, a wrong one is looked for.
+  if (words) {
+    const sound = ['name', 'text'].filter((part) => check[part].median >= SLIP.sharp && !differences.some((d) => partAt(d.down) === part));
+    differences.push(...smallDifferences(photo, layer, check, sound, stamped));
+  }
   const parts = Object.keys(PARTS).map((part) => {
     const c = check[part], here = differences.filter((d) => partAt(d.down) === part);
     const seen = c.of ? Math.min(1, c.n / c.of) : 0;
@@ -4461,7 +4531,7 @@ function comparePrint(photo, picture, laid, stamped) {
       if (own > 0) kept = there / own;
     }
     const missing = kept !== null && c.n >= PART_READ.tiles && kept < PART_KEPT[part];
-    return { part, seen, kept, where: here, covered,
+    return { part, seen, kept, where: here, covered, missing, small: here.length > 0 && !missing && here.every((d) => d.small),
       state: !words && part !== 'art' ? 'other' : here.length || missing ? 'differs'
         // The strip is mostly bare card: it matches when its number does.
         : readable && (part !== 'strip' || (c.digits && layNumber(check))) ? 'match' : 'hidden' };
@@ -4489,6 +4559,11 @@ function comparePrint(photo, picture, laid, stamped) {
       : colour.strength < COLOUR_OFF.weak ? 'weak' : colour.strength > COLOUR_OFF.strong ? 'strong' : null;
   const colourState = colourOff ? 'differs' : !fair || Math.min(...lifts) > COLOUR_OFF.veil ? 'hidden' : 'match';
   return { photo, layer, check, words, parts, colour, colourState, colourOff };
+}
+
+/** Do two places on the card lie over each other? */
+function overlap(a, b) {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
 /** Which part of the card something this far down it belongs to. */
@@ -4587,7 +4662,11 @@ async function referenceSignal(readings, candidate, ctx) {
       opinions++;
       if (!found.words && again.words) { found = again; continue; }
       for (const p of found.parts) {
-        if (p.state === 'differs' && again.parts.find((x) => x.part === p.part).state === 'match') { p.state = 'match'; p.where = []; }
+        if (p.state !== 'differs') continue;
+        const q = again.parts.find((x) => x.part === p.part);
+        // Where only one of two pictures differs from the card, it is the picture that is odd.
+        if (q.state === 'differs' && !p.missing && !q.missing) p.where = p.where.filter((a) => q.where.some((b) => overlap(a, b)));
+        if (q.state === 'match' || !p.where.length) Object.assign(p, { state: 'match', where: [], small: false });
       }
       if (found.colourOff && again.colourState === 'match') {
         Object.assign(found, { colourOff: null, colourState: 'match', colour: again.colour });
@@ -4603,7 +4682,7 @@ async function referenceSignal(readings, candidate, ctx) {
   const share = Math.min(1, read / Math.max(1, printed));
   const base = {
     id: ID, label: LABEL, weight: REFERENCE_WEIGHT, orientationFlipped: flip,
-    parts: parts.map(({ part, state, seen, where, covered }) => ({ part, state, seen, where, covered })), colour: colourState, colourOff, words, opinions,
+    parts: parts.map(({ part, state, seen, where, covered, small }) => ({ part, state, seen, where, covered, small })), colour: colourState, colourOff, words, opinions,
     laid: { picture: layer.picture, map: layer.map },
     outliers: differs.flatMap((p) => p.where.map((w) => ({ ...w, where: PARTS[p.part].words }))),
     measurements: {
@@ -4624,12 +4703,18 @@ async function referenceSignal(readings, candidate, ctx) {
   }
   const limit = ' It cannot see a copy made from a good scan, or anything about the paper.';
   if (differs.length || colourOff) {
-    const said = [];
-    if (differs.length) {
-      const one = listed(differs.map((p) => PARTS[p.part].words));
-      said.push(one.charAt(0).toUpperCase() + one.slice(1) + (differs.length > 1 ? ' do' : ' does') + ' not match the official ' + card.name +
+    const said = [], large = differs.filter((p) => !p.small), small = differs.filter((p) => p.small);
+    if (large.length) {
+      const one = listed(large.map((p) => PARTS[p.part].words));
+      said.push(one.charAt(0).toUpperCase() + one.slice(1) + (large.length > 1 ? ' do' : ' does') + ' not match the official ' + card.name +
         '. A finger, a sticker or a hard reflection over it reads the same way; if nothing was covering it, look closely — altered and ' +
         'copied cards go wrong exactly there.');
+    }
+    if (small.length) {
+      const n = small.reduce((sum, p) => sum + p.where.length, 0);
+      said.push((n > 1 ? 'Some places' : 'One place') + ' in ' + listed(small.map((p) => PARTS[p.part].words)) + (n > 1 ? ' are' : ' is') +
+        ' not printed as on the official ' + card.name + '. By the size of it that is a word or a figure. A hair, a scratch or a stamp on the ' +
+        'card can read the same way; if there is none, look closely: a wrong word is a classic slip of a copy.');
     }
     if (colourOff) {
       said.push('The colours are ' + (colourOff === 'turned' ? 'not' : colourOff === 'weak' ? 'much paler than' : 'much stronger than') +
@@ -9617,6 +9702,18 @@ function openInspector(view) {
   // there is nothing to compare.
   if (open && INSPECT.w === w && INSPECT.h === h) inspectApply();
   else inspectFit();
+  // A single word is not to be found on a card two inches high.
+  const boxes = referenceOf(LAST_RESULT).outliers || [];
+  if (!open && INSPECT.view !== 'photo' && boxes.length && boxes.every((b) => b.small)) inspectOn(boxes[0]);
+}
+
+/** Enlarge one place on the card, in the middle of the view. */
+function inspectOn(box) {
+  const stage = $('inspect-stage');
+  INSPECT.zoom = INSPECT.fit * 3;
+  INSPECT.x = stage.clientWidth / 2 - (box.x + box.w / 2) * INSPECT.w * INSPECT.zoom;
+  INSPECT.y = stage.clientHeight / 2 - (box.y + box.h / 2) * INSPECT.h * INSPECT.zoom;
+  inspectApply();
 }
 
 /** Close it from its own Close button or Escape, and take back the history
@@ -9994,7 +10091,8 @@ function checkRows(result) {
     const said = { match: 'Matches the official card', differs: 'Does not match the official card', hidden: 'Hidden by glare or blur', other: 'In another language, so not compared' };
     for (const p of ref.parts) {
       add(PARTS[p.part].label, { match: 'good', differs: 'warn' }[p.state] || 'none', p.covered && p.state === 'match' ? 'Matches where nothing covers it'
-        : p.covered && p.state === 'hidden' ? 'Something covers it: a finger, or a reflection' : said[p.state]);
+        : p.covered && p.state === 'hidden' ? 'Something covers it: a finger, or a reflection'
+          : p.small ? (p.where.length > 1 ? 'Differs from the official card in some places' : 'Differs from the official card in one place') : said[p.state]);
     }
     if (ref.words !== false) {
       add('Colours', { match: 'good', differs: 'warn' }[ref.colour] || 'none',
