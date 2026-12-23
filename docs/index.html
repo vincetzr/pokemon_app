@@ -4396,9 +4396,11 @@ async function referenceSignal(readings, candidate, ctx) {
   // Already laid over it to settle the match (lookCloser), unless the reader
   // has picked another card since; then both ways up are tried again.
   const look = ctx.look && ctx.look.confirmed && ctx.look.layer && family(ctx.look.card) === family(card) ? ctx.look : null;
-  const print = (look && look.print) || card;
-  const picture = look ? look.layer.picture : await officialPicture(card);
-  if (!picture) {
+  // A card with two prints is compared with both, and judged by the one it is.
+  let print = (look && look.print) || card;
+  const prints = look ? [print] : printsOf(card);
+  const pictures = look ? [look.layer.picture] : await Promise.all(prints.map(officialPicture));
+  if (!pictures.some(Boolean)) {
     return stand('error', 'The official picture of this card could not be fetched, so nothing was compared.',
       'could not fetch the official picture');
   }
@@ -4406,12 +4408,17 @@ async function referenceSignal(readings, candidate, ctx) {
   const stamped = STAMPED_SETS.test(family(card));
   let found = null, flip = false;
   if (look) {
-    found = comparePrint(look.photo, picture, { layer: look.layer, check: look.check }, stamped);
+    found = comparePrint(look.photo, look.layer.picture, { layer: look.layer, check: look.check }, stamped);
   } else {
+    const there = (f) => (f.words ? 4 : 0) + f.parts.reduce((sum, p) => sum + (p.kept || 0), 0);
     for (const [turned, rect] of [[false, readings.image], [true, readings.alternate]]) {
-      found = comparePrint(layPhoto(rect), picture, null, stamped);
+      const photo = layPhoto(rect);
+      for (const [i, picture] of pictures.entries()) {
+        const one = picture && comparePrint(photo, picture, null, stamped);
+        if (one && (!found || there(one) > there(found))) { found = one; print = prints[i]; }
+        await yieldToPaint();
+      }
       if (found) { flip = turned; break; }
-      await yieldToPaint();
     }
   }
   if (!found) {
@@ -4420,13 +4427,14 @@ async function referenceSignal(readings, candidate, ctx) {
   }
 
   // Before anything is called different, the other publishers' pictures are asked.
-  const doubts = () => found.colourOff || found.parts.some((p) => p.state === 'differs');
+  const doubts = () => !found.words || found.colourOff || found.parts.some((p) => p.state === 'differs');
   let opinions = 1;
   if (doubts()) {
-    for await (const other of otherPictures(print, picture)) {
+    for await (const other of otherPictures(print, found.layer.picture)) {
       const again = comparePrint(found.photo, other, null, stamped);
       if (!again) continue;
       opinions++;
+      if (!found.words && again.words) { found = again; continue; }
       for (const p of found.parts) {
         if (p.state === 'differs' && again.parts.find((x) => x.part === p.part).state === 'match') { p.state = 'match'; p.where = []; }
       }
