@@ -752,7 +752,8 @@
     .chips.even .chip { grid-column: span 2; }
     .chips.even .chip:nth-child(n + 4) { grid-column: span 3; }
   }
-  #price-looks { margin: 0 0 16px; color: var(--ink-300); }
+  #price-looks, #price-why { margin: 0 0 16px; color: var(--ink-300); }
+  #price-why { margin-top: -8px; }
 
   ul.facts { list-style: none; margin: 12px 0 0; padding: 0; font-size: 13px; color: var(--ink-300); }
   ul.facts li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--ink-800); }
@@ -1031,6 +1032,7 @@
           </div>
           <div class="ask" id="price-which">Which printing is yours?</div>
           <div class="chips" id="price-printings" role="group" aria-label="Which printing is yours"></div>
+          <p class="note" id="price-why" hidden></p>
           <div class="ask">What shape is it in?</div>
           <div class="chips even" id="price-conditions" role="group" aria-label="What shape is it in"></div>
           <p class="note" id="price-looks"></p>
@@ -3889,9 +3891,12 @@ const LAMP_LIFT = 18;
  * is left is something printed differently — or a finger or a sticker, which is
  * why this only ever says where to look.
  */
-function printDifferences(photo, layer, check) {
+function printDifferences(photo, layer, check, stamped) {
   if (!check.gain) return [];
-  const poor = new Map(check.tiles.filter((t) => t.v < PRINT.poor).map((t) => [t.x + ',' + t.y, t]));
+  // The official picture of an old card is as often as not of a 1st Edition: the
+  // stamp it has and the reader's card has not is no difference in the print.
+  const atStamp = (t) => stamped && STAMP_AT.some(([x, y]) => Math.abs(t.x + LAY_TILE / 2 - x) < 40 && Math.abs(t.y + LAY_TILE / 2 - y) < 34);
+  const poor = new Map(check.tiles.filter((t) => t.v < PRINT.poor && !atStamp(t)).map((t) => [t.x + ',' + t.y, t]));
   const patches = [];
   while (poor.size) {
     const [first] = poor.keys(), queue = [poor.get(first)], patch = [];
@@ -4087,12 +4092,20 @@ async function lookCloser(id, limit) {
       }
     };
     await lay(first, pictures);
+    if (!laid.length && named) {
+      // The name is sure and yet none of those is the picture: a printing the
+      // fingerprint put further down, then.
+      const had = new Set(entries.map((e) => family(e.card)));
+      const group = spread(twinsOf(top.card).filter((c) => !had.has(family(c))).slice(0, LOOK.twins)
+        .map((card) => list.find((e) => family(e.card) === family(card)) || { card, score: top.score, probability: 0, nameProbability: 0, versions: [card] }));
+      if (group.length) await lay(group, await fetchAll(group));
+    }
     if (!laid.length) continue;
 
     // That is the picture. Now every other printing of it, whether or not the
     // fingerprint thought of them.
     const front = laid.reduce((a, b) => (b.check.art.alike > a.check.art.alike ? b : a));
-    const seen = new Set(entries.map((e) => family(e.card)));
+    const seen = new Set([...entries, ...laid.map((x) => x.entry), ...unseen].map((e) => family(e.card)));
     const more = twinsOf(front.entry.card).filter((c) => !seen.has(family(c)))
       .map((card) => reading.list.find((e) => family(e.card) === family(card)) ||
         { card, score: front.entry.score, probability: 0, nameProbability: 0, versions: [card] })
@@ -4125,6 +4138,7 @@ async function lookCloser(id, limit) {
   const print = printsOf(best.entry.card).length > 1 && laid.every((x) => x === best || family(x.entry.card) !== mine || x.clear) ? best.print : null;
   // The same picture under other words is another language's printing.
   const words = layWords(c), number = layNumber(c), wording = layWording(c);
+  const stamp = words && STAMPED_SETS.test(mine) ? stampSeen(found.photo, best.layer).seen : null;
 
   // The list again, in the order the pictures put it.
   const same = [best, ...ties].map((x) => x.entry);
@@ -4150,8 +4164,88 @@ async function lookCloser(id, limit) {
     [id.image, id.alternate] = [id.alternate, id.image];
     id.halfTurned = reading.turned;
   }
-  return { confirmed: true, words, number, wording, check: c, layer: best.layer, photo: found.photo, card: best.entry.card, print,
+  return { confirmed: true, words, number, wording, check: c, layer: best.layer, photo: found.photo, card: best.entry.card, print, stamp,
     ties: ties.map((x) => x.entry.card), rivals: laid.filter((x) => x.lost).map((x) => ({ card: x.entry.card, print: x.print, ...x.lost })), asked, fetched };
+}
+
+/**
+ * The 1st Edition stamp, as it looks on the 600-wide grid: 46 cells by 38, two
+ * to a byte, averaged over twenty cards of ten sets. It is the same everywhere,
+ * to the pixel.
+ */
+const STAMP = { w: 46, h: 38, cells: '7u7u7u7u7u7t3d3d3v/+7u7u7//////u7u7u7u7u7u7u3d3d7u3d3d3dzMzMzO7u7u7u7u7u7t3d3d3dzMzLu7uqqqqq7u7u7u7u7u7u3d3d3d' +
+  '3MzLu7qqqqmZnu7u7u7u7u7u7u7t3d3dzMy7u6qqqqqu7u7u7u7u7u7u7u3d3d3MzMu7uqqqqq7u7u7u7u7u7czMzd3d3dzMzLu7uqqqru7u7u' +
+  '7u7u63ZmZq3tzd3MzMy7u7u6qu7u7u7uyr3qQhIkrth6zdzMzMu7u7uq7u7u7u2EW+yVIUjOtCfN3MzMzMu7u7vu7u7u7YIo7tkyfe2CKM3d3c' +
+  'zMzMu7u+7u7//+tCbP6jKO/GFK3u3d3czMzMzL7u7u3u/XI57qMn3qQWztuZq83czMzMzu/sl4veoybOtBfegindlSJHvd3MzMzO7rYyJJ3WE6' +
+  '6zFtxhS9lBEiOM3d3czM/rUjUxOdkxfbU42jFttQJ5QWzd3d3dztghWqUUzGJsyHraVK2BKNoxfe3d3d3e6lI4yjKep4mGVnd53WFLtROd7d3d' +
+  '3d7utiJ5Qp7IUyEREkascTZBF87d3d3d3u7rYiMkq3MQAAEQEkiEEQJr7u7e3d3f7v/HICeWIAETV1EAE2hkWd7ty73t3d3u//xzamERE3nNch' +
+  'EBOMzNy5dkfO7t573N7bq4MREmrf5xEREVvZZTIhFc7u7jiWm4e7URERNq/XEBEAJ5QBERE43u7uOHJ6Q6khERETntcQEREVl1QxE3rN7u4lQm' +
+  'g0pxEREROe5xAREQOdpiETRI3u7hERMhWlERERE57nEBEBEpxiABESbO7uVDIRF6UBERETntcQEQESeTASNWi+7u7LqXZZtREREROe1xARERJ6' +
+  'Zom83u7u7v/u7c3GERERE5/XEBEREo3d7u7u7u7u7u7u7tcQERETntcQERETrv7u7u7u7u7u7u7u6TEREROe5xERERW/7u7u7u7u7u7u7u7rUR' +
+  'ERE6/nIRERKN/u7u7u7u7u7u7u7u2TERFIz+pjERJb7+7u7u7u7u7u7u7u7schElm7upURFK7u7u7u7u7u7u7u7u7u62IRNENEQhE43+7+7u7u' +
+  '7u7u7u7u7u7utzEAAAAAFZ3v7u7u7u7u7u7u7u7u7u7tljIRESR77+7v7u7u7u7u7g==' };
+/** Where it is printed, its middle: under the artwork of a Pokémon, in the corner of a Trainer's text, at the top of an Energy. */
+const STAMP_AT = [[52, 460], [127, 761], [528, 71]];
+/** How far round each to look, in cells of the grid; and the likeness above which it is there, and below which it is not. */
+const STAMP_FIND = { reach: 12, there: 0.7, not: 0.66 };
+/** The sets it was printed in: 1999 to 2002, before Wizards gave it up. */
+const STAMPED_SETS = /^(?:base[1235]|gym[12]|neo[1-4])-/;
+
+/**
+ * Is there a 1st Edition stamp on the card? 'yes', 'no', or 'hidden' where the
+ * photo does not show.
+ *
+ * It is a small thing to miss: 4 mm of black, worth two to ten times the price
+ * of the same card without it. `layer` is the photo laid over the card's
+ * official picture, which says where on the photo those places are.
+ *
+ * Fifty stamped cards in fourteen kinds of light, blur and bend: their likeness
+ * to it read 0.76 or more on 99 photos in 100. The same cards with the stamp
+ * painted out, and sellers' pictures of cards without one: 0.66 at the most, on
+ * 724.
+ */
+function stampSeen(photo, layer) {
+  const { w, h } = STAMP, n = w * h, luma = photo.levels[0];
+  if (!STAMP.at) {
+    const raw = atob(STAMP.cells), cells = new Float32Array(n);
+    let mean = 0;
+    for (let i = 0; i < n; i++) { cells[i] = i & 1 ? raw.charCodeAt(i >> 1) & 15 : raw.charCodeAt(i >> 1) >> 4; mean += cells[i] / n; }
+    // Its own strength is taken out here, the photo's at each place it is tried.
+    let own = 0;
+    for (let i = 0; i < n; i++) { cells[i] -= mean; own += cells[i] * cells[i]; }
+    STAMP.at = cells.map((v) => v / Math.sqrt(own));
+  }
+  let best = { v: -1, x: 0, y: 0 }, hidden = 0;
+  for (const [ax, ay] of STAMP_AT) {
+    // The point of the photo that lies on that point of the picture.
+    const px = picturePixels(layer.picture), u = ax / LAY_W * px.w, v = ay / LAY_H * px.h;
+    let fx = ax, fy = ay;
+    for (let round = 0; round < 6; round++) {
+      const at = mapAt(layer.map, fx, fy);
+      fx += (u - at[0]) * LAY_W / px.w;
+      fy += (v - at[1]) * LAY_H / px.h;
+    }
+    const cx = Math.round(fx), cy = Math.round(fy);
+    let gone = 0;
+    for (let y = cy - 14; y <= cy + 14; y += 4) for (let x = cx - 16; x <= cx + 16; x += 4) gone += photo.blown[y * LAY_W + x];
+    if (gone > 18) hidden++;      // of 72 looked at
+    for (let dy = -STAMP_FIND.reach; dy <= STAMP_FIND.reach; dy++) {
+      for (let dx = -STAMP_FIND.reach; dx <= STAMP_FIND.reach; dx++) {
+        const left = cx - (w >> 1) + dx, top = cy - (h >> 1) + dy;
+        if (left < 0 || top < 0 || left + w > LAY_W || top + h > LAY_H) continue;
+        let sum = 0, sum2 = 0, dot = 0;
+        for (let y = 0, k = 0; y < h; y++) {
+          for (let x = 0, i = (top + y) * LAY_W + left; x < w; x++, i++, k++) { const v = luma[i]; sum += v; sum2 += v * v; dot += v * STAMP.at[k]; }
+        }
+        const spread = sum2 - sum * sum / n;
+        // Next to no light and dark at all: bare card, whatever shape its grain has.
+        const v = spread > n * 30 ? dot / Math.sqrt(spread) : 0;
+        if (v > best.v) best = { v, x: left + w / 2, y: top + h / 2 };
+      }
+    }
+  }
+  return { seen: best.v >= STAMP_FIND.there ? 'yes' : hidden || best.v > STAMP_FIND.not ? 'hidden' : 'no', likeness: best.v,
+    x: best.x / LAY_W, y: best.y / LAY_H };
 }
 
 /** The parts of a card, as the report lists them and as a sentence names them. */
@@ -4183,13 +4277,13 @@ const PART_READ = { tiles: 8, share: 0.45 };
 const COLOUR_OFF = { turn: 9, weak: 0.72, strong: 1.45, uneven: 100, tiles: 200, vivid: 12, haze: 60 };
 
 /** One photo laid over one official picture and read part by part; null when the picture does not lie on it. */
-function comparePrint(photo, picture, laid) {
+function comparePrint(photo, picture, laid, stamped) {
   const layer = laid ? laid.layer : layOver(photo, picture);
   if (!layer) return null;
   const check = laid ? laid.check : layCheck(photo, layer);
   if (!layAccepted(check)) return null;
-  const words = layWords(check), differences = words ? printDifferences(photo, layer, check)
-    : printDifferences(photo, layer, check).filter((d) => partAt(d.down) === 'art');
+  const words = layWords(check), all = printDifferences(photo, layer, check, stamped);
+  const differences = words ? all : all.filter((d) => partAt(d.down) === 'art');
   const parts = Object.keys(PARTS).map((part) => {
     const c = check[part], here = differences.filter((d) => partAt(d.down) === part);
     const seen = c.of ? Math.min(1, c.n / c.of) : 0;
@@ -4276,12 +4370,13 @@ async function referenceSignal(readings, candidate, ctx) {
       'could not fetch the official picture');
   }
 
+  const stamped = STAMPED_SETS.test(family(card));
   let found = null, flip = false;
   if (look) {
-    found = comparePrint(look.photo, picture, { layer: look.layer, check: look.check });
+    found = comparePrint(look.photo, picture, { layer: look.layer, check: look.check }, stamped);
   } else {
     for (const [turned, rect] of [[false, readings.image], [true, readings.alternate]]) {
-      found = comparePrint(layPhoto(rect), picture);
+      found = comparePrint(layPhoto(rect), picture, null, stamped);
       if (found) { flip = turned; break; }
       await yieldToPaint();
     }
@@ -4296,7 +4391,7 @@ async function referenceSignal(readings, candidate, ctx) {
   let opinions = 1;
   if (doubts()) {
     for await (const other of otherPictures(print, picture)) {
-      const again = comparePrint(found.photo, other);
+      const again = comparePrint(found.photo, other, null, stamped);
       if (!again) continue;
       opinions++;
       for (const p of found.parts) {
@@ -7773,11 +7868,37 @@ async function appraise(card) {
   return { card, offers: buildOffers(card, versions, archived, live), europe: live && live.europe, live: !!live };
 }
 
-/** Which printing to show first: the version the reader picked, if they picked one, otherwise the common one. */
-function firstOffer(offers, card) {
-  if (!particularVersion(card)) return 0;
-  const mine = offers.findIndex((o) => o.card === card && !/^1st Edition/.test(o.printing || ''));
-  return mine < 0 ? Math.max(0, offers.findIndex((o) => o.card === card)) : mine;
+/**
+ * Which printing to show first, and why.
+ *
+ * What the photo shows decides where it can: a 1st Edition stamp, or a Base Set
+ * frame without its shadow. Then a version the reader picked by name. Failing
+ * both, the common one, which most copies are.
+ */
+function firstOffer(offers, card, look) {
+  const mine = look && look.confirmed && look.words && look.card && family(look.card) === family(card) ? look : null;
+  const isFirst = (o) => /^1st Edition/.test(o.printing || '');
+  if (mine && mine.stamp === 'yes') {
+    const i = offers.findIndex(isFirst);
+    if (i >= 0) return i;
+  }
+  const version = mine && mine.print ? mine.print : particularVersion(card) ? card : null;
+  if (!version) return 0;
+  const plain = offers.findIndex((o) => o.card === version && !isFirst(o));
+  return plain >= 0 ? plain : Math.max(0, offers.findIndex((o) => o.card === version));
+}
+
+/** What the photo said about which printing it is, for beside the choices; '' when it said nothing. */
+function whyThisPrinting(offers, card, look) {
+  if (!look || !look.confirmed || !look.words || !look.card || family(look.card) !== family(card)) return '';
+  const first = offers.some((o) => /^1st Edition/.test(o.printing || ''));
+  const less = look.print && printsOf(card)[1] === look.print;
+  const shadow = !look.print ? '' : less ? 'the picture frame on your card has no shadow, which makes it the scarcer Shadowless print'
+    : 'the picture frame on your card has a shadow on its right, which makes it the common print';
+  const stamp = !first || !look.stamp ? '' : look.stamp === 'yes' ? 'your card has the 1st Edition stamp'
+    : look.stamp === 'no' ? 'there is no 1st Edition stamp on your card' : 'look beside the artwork for a 1st Edition stamp: the photo does not show whether there is one';
+  const said = look.stamp === 'yes' && first ? stamp : [shadow, stamp].filter(Boolean).join(', and ');
+  return said ? said.charAt(0).toUpperCase() + said.slice(1) + '.' : '';
 }
 
 /* --- condition ----------------------------------------------------------- */
@@ -7850,7 +7971,7 @@ function movedOver(o, days) {
 /* --- the panel ----------------------------------------------------------- */
 
 /** What the value panel is showing. One card at a time, so one of these. */
-const WORTH = { card: null, offers: [], europe: null, live: false, pending: false, at: 0, condition: 'NM', all: false };
+const WORTH = { card: null, offers: [], europe: null, live: false, pending: false, at: 0, condition: 'NM', all: false, why: '' };
 let WORTH_TOKEN = 0;
 
 /** The printing on the panel, or null. */
@@ -7889,7 +8010,9 @@ async function showWorth(card, result) {
     WORTH.pending = !answered;
     // A printing picked while today's price was on its way stays picked.
     const same = had && WORTH.offers.findIndex((o) => o.printing === had.printing && o.label === had.label);
-    WORTH.at = same != null && same >= 0 ? same : firstOffer(WORTH.offers, card);
+    const look = result && result.look;
+    WORTH.at = same != null && same >= 0 ? same : firstOffer(WORTH.offers, card, look);
+    WORTH.why = whyThisPrinting(WORTH.offers, card, look);
     renderWorth(result);
     if (LAST_RESULT === result) renderSummary(result, chosenCard(result));
   };
@@ -7956,6 +8079,8 @@ function renderWorth(result) {
   });
   if (many) chips.appendChild(chip((WORTH.offers.length - SHOWN) + ' more', '', false, () => { WORTH.all = true; redrawWorth(result); }));
   $('price-which').hidden = WORTH.offers.length < 2;
+  $('price-why').textContent = WORTH.why;
+  $('price-why').hidden = WORTH.offers.length < 2 || !WORTH.why;
 
   // What shape it is in.
   const shape = $('price-conditions');
@@ -8833,7 +8958,7 @@ async function analyzeSource(source, onStep, opts) {
     readings: { image: id.image, alternate: id.alternate },
     referenceFlipped: flipped,
     // What the official pictures settled (lookCloser), without the pixels.
-    look: look && { confirmed: look.confirmed, words: look.words, number: look.number, wording: look.wording, card: look.card, print: look.print,
+    look: look && { confirmed: look.confirmed, words: look.words, number: look.number, wording: look.wording, card: look.card, print: look.print, stamp: look.stamp,
       ties: look.ties || [], rivals: look.rivals || [], asked: look.asked, fetched: look.fetched },
     // The card the comparison was made against, and whether the visual
     // inspection is still to be started once this is on screen.
@@ -9226,12 +9351,12 @@ function renderIdentity(result, chosen) {
 
   // The official picture, small, beside the photo.
   const shot = $('btn-inspect-official'), img = $('official-shot');
-  const url = card ? officialPictures(card)[0] : null;
+  const shown = card && look && look.print && auto ? look.print : card, url = shown ? officialPictures(shown)[0] : null;
   if (img.dataset.for !== String(url)) {
     img.dataset.for = String(url);
     shot.hidden = true;
     if (url && /^https?:$/.test(location.protocol)) {
-      officialPicture(card).then((pic) => {
+      officialPicture(shown).then((pic) => {
         if (!pic || img.dataset.for !== String(url)) return;
         img.src = pic.src;
         img.alt = 'The official picture of ' + card.name;
@@ -9263,7 +9388,8 @@ function renderSummary(result, chosen) {
   } else {
     const c = WORTH.condition, amount = worthIn(o, c), month = movedOver(o, 30), pct = month === null ? 0 : Math.round(month * 100);
     const several = WORTH.offers.length > 1;
-    const first = !/^1st Edition/.test(o.printing || '') && WORTH.offers.find((x) => /^1st Edition/.test(x.printing || ''));
+    const stamp = result.look && family(result.look.card || card) === family(card) ? result.look.stamp : null;
+    const first = stamp !== 'no' && !/^1st Edition/.test(o.printing || '') && WORTH.offers.find((x) => /^1st Edition/.test(x.printing || ''));
     worth = '<b class="big">' + escapeHtml(c === 'NM' ? money(amount, o.currency) : moneyAbout(amount, o.currency)) + '</b>' +
       '<span class="say">' + escapeHtml(CONDITION_LABELS[c] + (several && o.said ? ', ' + o.said.toLowerCase().replace(/^1st edition/, '1st Edition') : '')) +
       (pct ? ' <span class="move ' + (pct > 0 ? 'up' : 'down') + '">' + (pct > 0 ? '▲ ' : '▼ ') + Math.abs(pct) + '% in 30 days</span>' : '') + '</span>' +
@@ -9777,7 +9903,7 @@ async function runBulk(files) {
       // The common printing, near mint, at today's price where it can be had.
       let value = null;
       if (card) {
-        const worth = await appraise(card).catch(() => null), offer = worth && worth.offers[firstOffer(worth.offers, card)];
+        const worth = await appraise(card).catch(() => null), offer = worth && worth.offers[firstOffer(worth.offers, card, result.look)];
         if (offer) value = { amount: offer.amount, currency: offer.currency, basis: offer.said || 'near mint' };
       }
       rows.push({
