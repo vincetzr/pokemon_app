@@ -1,11 +1,13 @@
 {
  "buckets": 64,
+ "catalogueBuckets": 128,
+ "catalogueCards": 17310,
  "cards": 4956,
- "points": 503651,
+ "points": 510883,
  "firstDay": "2024-02-08",
- "lastDay": "2026-12-03",
+ "lastDay": "2026-12-22",
  "englishFrom": "2024-02-08",
  "japaneseFrom": "2025-01-07",
  "source": "TCGplayer, via the TCGCSV daily archive",
- "builtAt": "2026-12-04T13:28:20.799Z"
+ "builtAt": "2026-12-23T05:52:36.182Z"
 }
