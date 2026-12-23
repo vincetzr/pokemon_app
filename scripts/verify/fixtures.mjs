@@ -13,10 +13,10 @@
 
 import sharp from 'sharp';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CARDS_DIR, GENERATED_DIR } from './lib.mjs';
+import { CARDS_DIR, DOCS, GENERATED_DIR, liveRecord } from './lib.mjs';
 
 /** Mirrors FIXTURE_IDS in scripts/fetch-fixtures.ts. */
 export const FIXTURE_CARDS = ['base1-2', 'base1-4', 'base1-58', 'xy7-54', 'sm12-241', 'swsh45-18', 'swsh4-188', 'sv3pt5-6'];
@@ -439,6 +439,53 @@ export async function relit(id, light, opts = {}) {
 }
 
 /**
+ * A graded card in its holder, as a flattened picture to be placed in a scene
+ * with photo(id, { source }).
+ *
+ * The holder has a PSA one's outer size, 83 x 133.5 mm, a pale interior with
+ * the label across the top, and the card where such a holder keeps it. What
+ * matters to a check is its shape: narrower than a card, which is how the page
+ * tells that the outline it found is not the card's own.
+ */
+export async function graded(id, { px = 15 } = {}) {
+  return cached(keyOf('graded-' + id, { px, v: 1 }) + '.png', async (out) => {
+    const W = 83 * px, H = Math.round(133.5 * px), w = 63 * px, h = 88 * px;
+    const card = await sharp(cardImage(id)).ensureAlpha().resize({ width: w, height: h, fit: 'fill' }).png().toBuffer();
+    const rect = (x, y, rw, rh, more) => `<rect x="${x * px}" y="${y * px}" width="${rw * px}" height="${rh * px}" ${more}/>`;
+    // The label's words are bars, so that no machine's fonts can change the file.
+    const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">` +
+      `<rect width="${W}" height="${H}" rx="${4 * px}" fill="rgb(206,210,216)"/>` +
+      rect(3, 3, 77, 127.5, `rx="${2 * px}" fill="rgb(238,239,241)"`) +
+      rect(5, 4, 73, 17, `fill="#fff" stroke="#b3202a" stroke-width="${1.2 * px}"`) +
+      [[8, 8, 30], [8, 12, 16], [56, 8, 18], [66, 12, 8]].map(([x, y, rw]) => rect(x, y, rw, 2, 'fill="#1a1a1a"')).join('') + '</svg>');
+    await sharp(svg).composite([{ input: card, left: Math.round((W - w) / 2), top: Math.round(0.18 * H) }]).png().toFile(out);
+  });
+}
+
+/**
+ * A card with something lying over the number along its bottom edge, as a
+ * flattened card image:
+ *
+ *   strip   a band of paper over the whole of the bottom line
+ *   thumb   the thumb of the hand that is holding it, over the left half
+ *
+ * On a modern card the number is all that tells two printings of one picture
+ * apart, so a photo of either leaves the printing open.
+ */
+export async function covered(id, by) {
+  return cached(keyOf('covered-' + id + '-' + by, { v: 1 }) + '.png', async (out) => {
+    const { width: w, height: h } = await sharp(cardImage(id)).metadata();
+    const shape = { strip: `<rect x="0" y="${0.905 * h}" width="${w}" height="${0.095 * h}" fill="#c79a7c"/>`,
+      thumb: `<ellipse cx="${0.27 * w}" cy="${h}" rx="${0.32 * w}" ry="${0.12 * h}" fill="#c79a7c"/>` }[by];
+    if (!shape) throw new Error('unknown cover ' + by);
+    // 'atop' paints only where the card is, so its rounded corners stay clear.
+    await sharp(cardImage(id)).ensureAlpha()
+      .composite([{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">${shape}</svg>`), blend: 'atop' }])
+      .png().toFile(out);
+  });
+}
+
+/**
  * A .y4m writer for Chromium's fake camera (--use-file-for-fake-video-capture),
  * which plays the file on a loop. Frames are packed RGB; converted to 4:2:0
  * with the full-range BT.601 matrix that the C420jpeg tag declares.
@@ -532,6 +579,71 @@ export async function feed(id, opts = {}) {
       w.close();
     }
   });
+}
+
+/* ------------------------------------------------------------------------ */
+/* Prices                                                                     */
+/* ------------------------------------------------------------------------ */
+
+let ARCHIVE = null;
+/**
+ * The price archive beside the page (docs/history), read straight from its
+ * files, so that a check on a figure has something to hold it to that is not
+ * the page's own reading of them: card id -> { file, dates, printings }.
+ */
+export function priceArchive() {
+  if (!ARCHIVE) {
+    ARCHIVE = new Map();
+    const dir = join(DOCS, 'history');
+    for (const file of readdirSync(dir).filter((f) => /^(hist|cat)-\d+\.json$/.test(f))) {
+      const { dates, cards } = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+      for (const id of Object.keys(cards)) ARCHIVE.set(id, { file, dates, printings: cards[id] });
+    }
+  }
+  return ARCHIVE;
+}
+
+/** One printing's readings in the archive, oldest first: [{ date, amount }]. */
+export function readings(id, printing) {
+  const { file, dates, printings } = priceArchive().get(id), raw = printings[printing];
+  // The catalogue's files hold a first day and then a price a day; the others
+  // hold a day beside each price.
+  const points = file.startsWith('cat-') ? raw.slice(1).map((cents, i) => (cents === null ? null : { date: dates[raw[0] + i], amount: cents / 100 }))
+    : raw.map(([day, cents]) => ({ date: dates[day], amount: cents / 100 }));
+  return points.filter((p) => p && p.amount > 0);
+}
+
+/**
+ * What a printing with these readings has been selling for: the last of them,
+ * or the middle of the last five where that one is more than 1.8 times away
+ * from it, which is the rule the page follows for the odd figure TCGplayer has.
+ */
+export function usual(points) {
+  const five = points.slice(-5).map((p) => p.amount), m = [...five].sort((a, b) => a - b)[five.length >> 1], x = five[five.length - 1];
+  return five.length === 5 && (x > m * 1.8 || x < m / 1.8) ? m : x;
+}
+
+export const dayAfter = (iso, days = 1) => new Date(Date.parse(iso + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10);
+
+/** The last day in the archive. "Today", for a check on prices, is the day after it. */
+export const archiveEnds = () => [...priceArchive().values()].map((c) => c.dates[c.dates.length - 1]).sort().pop();
+
+/**
+ * A frozen live record (scripts/verify/live) as the card database would answer
+ * it on a given day: today, unless told otherwise, so that it stays newer than
+ * the archive however often that is refreshed. `prices` changes some of its
+ * market prices: { holofoil: 1234.56 }. Null for a card that was not copied,
+ * which the harness answers as the database does, with a 404.
+ */
+export function priceToday(id, prices = {}, date = dayAfter(archiveEnds())) {
+  const r = liveRecord(id);
+  if (!r) return null;
+  for (const p of [r.pricing, ...(r.variants_detailed || []).map((v) => v.pricing)]) {
+    if (!p) continue;
+    for (const block of [p.tcgplayer, p.cardmarket]) if (block) block.updated = date + 'T09:00:00.000Z';
+    for (const key of Object.keys(prices)) if (p.tcgplayer && p.tcgplayer[key]) p.tcgplayer[key].marketPrice = prices[key];
+  }
+  return r;
 }
 
 /* ------------------------------------------------------------------------ */
