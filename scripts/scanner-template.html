@@ -1482,6 +1482,20 @@ function properNames() {
   for (const c of CARDS) if (!c.tcgdex) c.name = proper.get(typed(c.name)) || c.name;
 }
 
+/**
+ * Which plain card a patterned foil is a version of, for the Japanese cards:
+ * their Poké Ball, Master Ball and mirror foils are records of their own, with
+ * nothing but the set, the number and the name to say that they are one card.
+ * See family().
+ */
+const PLAIN = new Map();
+function pairVersions() {
+  const key = (c) => [c.language, c.setName, c.number, nameKey(c)].join('|');
+  const loose = CARDS.filter((c) => c.number && !c.tcgdex && !CARD_ALIASES[c.id]);
+  const plain = new Map(loose.filter((c) => !particularVersion(c)).map((c) => [key(c), c.id]));
+  for (const c of loose) if (particularVersion(c) && plain.has(key(c))) PLAIN.set(c.id, plain.get(key(c)));
+}
+
 /** Everything that loads after the page, started once; settles when all of it has landed or failed. */
 let CATALOGUE_LOAD = null;
 function loadCards() {
@@ -1489,6 +1503,7 @@ function loadCards() {
     CATALOGUE_LOAD = Promise.all([loadExtraCards(), loadCatalogue()]).then(() => {
       CATALOGUE.loaded = true;
       properNames();
+      pairVersions();
       sayCardCount();
       warmField();
     });
@@ -7062,9 +7077,9 @@ async function warmField() {
 }
 
 /** Correlation of one of the photo's grids with one card's, -1 to 1. */
-function localAgreement(term, base) {
+function localAgreement(term, base, block = FIELD.local) {
   if (term === null) return 0;
-  const { q, n, at } = term, block = FIELD.local;
+  const { q, n, at } = term;
   let dot = 0, sum = 0, sum2 = 0;
   if (at === null) for (let i = 0, j = base; i < n; i++, j++) { const r = block[j]; dot += q[i] * r; sum += r; sum2 += r * r; }
   else for (let i = 0; i < n; i++) { const r = block[base + at[i]]; dot += q[i] * r; sum += r; sum2 += r * r; }
@@ -7175,7 +7190,7 @@ function matchCard(desc, limit) {
  * Exeggcute, its Poke Ball pattern and its Master Ball pattern.
  */
 function family(card) {
-  return card.tcgdex || CARD_ALIASES[card.id] || card.id;
+  return card.tcgdex || CARD_ALIASES[card.id] || PLAIN.get(card.id) || card.id;
 }
 
 /** Is this the record of one particular version, rather than of the card itself? */
@@ -7586,7 +7601,7 @@ async function selectCard(card, btn, opts) {
   if (result) followPick(result, card);
   // Only the latest selection may draw (showWorth holds the token): a slow
   // price for an earlier tap used to land after a later one.
-  const priced = showWorth(card, result);
+  const priced = showWorth(card, result, opts && opts.kept);
   if (result) renderSummary(result, card);
   // A tap lands on what it changed. The list can sit far from the answers, and
   // without this the tap looked as if it had done nothing.
@@ -8400,9 +8415,9 @@ function priceCaveat(result) {
  * Price a card on the panel: the archive's figures as soon as they are here,
  * then today's. Resolves when nothing more is coming.
  */
-async function showWorth(card, result) {
+async function showWorth(card, result, kept) {
   const token = ++WORTH_TOKEN, mine = () => token === WORTH_TOKEN && LAST_RESULT === result;
-  Object.assign(WORTH, { card, offers: [], europe: null, live: false, pending: true, unread: false, at: 0, condition: 'NM', all: false });
+  Object.assign(WORTH, { card, offers: [], europe: null, live: false, pending: true, unread: false, at: 0, condition: kept ? kept.condition : 'NM', all: false });
   renderWorth(result);
   const versions = versionsOf(card);
   let live = null, answered = false, archived = [], filed = false;
@@ -8410,13 +8425,14 @@ async function showWorth(card, result) {
   const filing = Promise.all(versions.map(archivedPrices)).then((a) => { archived = a; filed = true; });
   const draw = () => {
     if (!mine()) return;
-    const had = worthOffer();
+    const had = worthOffer() || kept;
     WORTH.offers = buildOffers(card, versions, archived, live);
     WORTH.europe = live && live.europe;
     WORTH.live = !!live;
     WORTH.pending = !(answered && filed);
     WORTH.unread = (answered && !live && hasLivePrice(card)) || archived.includes(null);
-    // A printing picked while today's price was on its way stays picked.
+    // A printing picked while today's price was on its way stays picked, and so
+    // does the one chosen when this card of a pile was looked at before.
     const same = had && WORTH.offers.findIndex((o) => o.printing === had.printing && o.label === had.label);
     const look = result && result.look;
     WORTH.at = same != null && same >= 0 ? same : firstOffer(WORTH.offers, card, look);
@@ -8829,10 +8845,12 @@ function typed(text) {
     .replace(/♀/g, ' f').replace(/♂/g, ' m').replace(/[’'.:]/g, '').replace(/[^a-z0-9/]+/g, ' ').trim();
 }
 
-/** Every word of the query somewhere on the card: "charizard 151", "pikachu 58/102", "umbreon evolving skies". */
+/** Every word of the query somewhere on the card: "charizard 151", "pikachu 58/102", "cinderace 018/072", "umbreon evolving skies". */
 function searchCards(query, limit) {
   const words = typed(query).split(' ').filter(Boolean);
   if (!words.length || words.join('').length < 2) return { hits: [], more: 0 };
+  // A number is found with the noughts the card prints before it, and without.
+  const bare = new Map(words.map((w) => [w, w.replace(/(^|\/)0+(?=\d)/g, '$1')]));
   const hits = [], seen = new Set();
   for (const c of CARDS) {
     if (!c._t) {
@@ -8843,7 +8861,7 @@ function searchCards(query, limit) {
     const t = c._t;
     let score = 0;
     for (const w of words) {
-      const s = t.numbers.includes(w) ? 3 : t.name === w ? 4 : (' ' + t.name).includes(' ' + w) ? 3 : t.name.includes(w) ? 2 : (' ' + t.rest).includes(' ' + w) ? 1 : 0;
+      const s = t.numbers.includes(w) || t.numbers.includes(bare.get(w)) ? 3 : t.name === w ? 4 : (' ' + t.name).includes(' ' + w) ? 3 : t.name.includes(w) ? 2 : (' ' + t.rest).includes(' ' + w) ? 1 : 0;
       if (!s) { score = 0; break; }
       score += s;
     }
@@ -10422,8 +10440,14 @@ let BACK_BEFORE = null;
 const BACK_KEPT_MS = 5 * 60 * 1000;
 
 function renderSingle(result) {
+  // The same photo again, with its frame adjusted: what was found about the card itself still holds.
+  const again = LAST_RESULT && result.sourceImage && LAST_RESULT.sourceImage === result.sourceImage ? LAST_RESULT : null;
   LAST_RESULT = result;
-  if (result.shownBack) BACK_BEFORE = { back: result.back, at: Date.now() };
+  result.pileRow = PILE.at;
+  if (again) Object.assign(result, { back: result.back || again.back, hands: again.hands });
+  // Two photos of a pile have nothing to do with each other.
+  if (PILE.at) BACK_BEFORE = null;
+  else if (result.shownBack) BACK_BEFORE = { back: result.back, at: Date.now() };
   else {
     if (BACK_BEFORE && !result.back && Date.now() - BACK_BEFORE.at < BACK_KEPT_MS) {
       const say = BACK_BEFORE.back.say;
@@ -10467,7 +10491,12 @@ function renderSingle(result) {
   renderReport(result.report);
   renderSummary(result, null);
 
-  if (settled) selectCard(top.card, $('candidates').firstElementChild, { auto: true });
+  const kept = PILE.at && PILE.at.kept;
+  if (kept) {
+    // A card of the pile looked at before: as it was left.
+    const at = result.candidates.findIndex((c) => c.card === kept.card);
+    selectCard(kept.card, $('candidates').children[at] || null, { auto: !!settled && at === 0, kept });
+  } else if (settled) selectCard(top.card, $('candidates').firstElementChild, { auto: true });
   // Named, but not which printing: the closest one's price is shown, and said to be that.
   else if (named) previewPrinting(named, result);
 
@@ -10642,9 +10671,19 @@ function leavePile() {
 function returnToPile() {
   const row = PILE.at, result = LAST_RESULT, card = result && !$('results').hidden ? namedCard(result, chosenCard(result)) : null;
   if (row && card) {
-    const offer = WORTH.card === card ? worthOffer() : null, line = verdictLine(result);
+    const offer = WORTH.card === card ? worthOffer() : null, line = verdictLine(result), condition = WORTH.condition;
+    // Left before the price of the card just picked had come: the row gets it when it does.
+    if (!offer && WORTH.card === card && WORTH.pending) {
+      appraise(card).then((worth) => {
+        const late = worth.offers[firstOffer(worth.offers, card, result.look)];
+        if (!late || row.card !== card || row.value) return;
+        row.value = pileValue(late, condition);
+        if (!$('sec-bulk').hidden) renderBulk();
+      }).catch(() => {});
+    }
     Object.assign(row, { card, name: card.name, printingUnsure: !settledMatch(result) && !chosenCard(result), opened: true,
-      value: offer ? pileValue(offer, WORTH.condition) : null, doubt: line.tone === 'warn' || line.tone === 'bad' ? line.label : '' });
+      kept: chosenCard(result) ? { card, printing: offer ? offer.printing : null, label: offer ? offer.label : null, condition } : null,
+      value: offer ? pileValue(offer, condition) : null, doubt: line.tone === 'warn' || line.tone === 'bad' ? line.label : '' });
   }
   leavePile();
   for (const id of ['results', 'sec-align', 'sec-error', 'sec-progress']) $(id).hidden = true;
@@ -12094,12 +12133,40 @@ function tick() {
   }
 }
 
+/** The official backs as the matcher would see them, each both ways up; fetched when the camera opens. */
+let LIVE_BACKS = [];
+async function readyLiveBacks() {
+  if (LIVE_BACKS.length || !/^https?:$/.test(location.protocol)) return;
+  const pictures = await Promise.all(BACKS.map((f) => loadReferenceImage(new URL(f, location.href).href)));
+  LIVE_BACKS = pictures.filter(Boolean).flatMap((picture) => {
+    const img = imageDataFromImg(picture), w = img.width - 1, h = img.height - 1;
+    const rect = rectifyCard(img, [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }], LIVE_RECT_W, LIVE_RECT_H);
+    return [rect, rotate180(rect)].map((way) => {
+      const [rgb] = cellMeans(way, insetGrids(way, 0).slice(0, 1)), local = new Float32Array(FP_BYTES.full);
+      localContrast(greyOf(rgb), 0, DESC_FULL.w, DESC_FULL.h, null, LOCAL_FLOOR.build, local, 0, LOCAL_STEPS);
+      return local;
+    });
+  });
+}
+
 /**
- * Is the rectangle in the frame actually a Pokemon card?
+ * Is it the back of a card? No front is like one, and the page asks for it to
+ * be scanned, so it is worth a photo like any card.
+ *
+ * 96 views of two backs — six lights, tilted, upside down, out of focus, under
+ * small and large glare — agree with the official one by 0.70 or more; 303
+ * views of the fronts of 101 cards by 0.43 at the most.
+ */
+function looksLikeABack(seen) {
+  return LIVE_BACKS.some((back) => seen.insets.some((inset) => localAgreement(inset.full, 0, back) >= LIVE_MATCH_MIN));
+}
+
+/**
+ * Is the rectangle in the frame actually a Pokemon card, its front or its back?
  *
  * Everything above this asks whether something CARD-SHAPED is being held
- * where the frame points, which a book, a phone, a beer mat and the back of
- * another card all satisfy. That was tolerable while the shutter was the only
+ * where the frame points, which a book, a phone and a beer mat all satisfy.
+ * That was tolerable while the shutter was the only
  * way to fire; a trigger that goes off by itself has to be sure of its subject
  * or it fills the report with pictures of the desk.
  *
@@ -12162,14 +12229,14 @@ function looksLikeACard() {
     if (!(w > 8 && h > 8)) { CAM.cardCheckResult = false; return false; }
 
     const rect = rectifyCard(frame.img, frame.corners, LIVE_RECT_W, LIVE_RECT_H);
-    const best = matchCard(describeRectified(rect), 1);
+    const seen = describeRectified(rect), best = matchCard(seen, 1);
     const score = best && best[0] ? best[0].score : 0;
     CAM.lastLiveScore = score;
 
     // Try it the other way up before giving up: a card held upside down is
     // still a card, and refusing to photograph it would be a strange way to
     // find that out.
-    if (score >= LIVE_MATCH_MIN) { CAM.cardCheckResult = true; return true; }
+    if (score >= LIVE_MATCH_MIN || looksLikeABack(seen)) { CAM.cardCheckResult = true; return true; }
     const flipped = matchCard(describeRectified(rotate180(rect)), 1);
     const flippedScore = flipped && flipped[0] ? flipped[0].score : 0;
     CAM.lastLiveScore = Math.max(score, flippedScore);
@@ -12851,6 +12918,7 @@ async function openViewfinder() {
   $('btn-scan-next').hidden = true;
   $('btn-shutter').hidden = false;
   setHint('searching');
+  readyLiveBacks();
 
   // Torch genuinely helps on a matte card and genuinely hurts on a holo one,
   // so it is offered rather than applied, and only where it exists. A new
@@ -13757,6 +13825,7 @@ function reshowReport() {
   $('sec-bulk').hidden = true;
   $('sec-progress').hidden = true;
   $('results').hidden = false;
+  PILE.at = PILE.rows.includes(LAST_RESULT.pileRow) ? LAST_RESULT.pileRow : null;
   collapseCapture();
   if (CAM.stream) revealLiveReport();
   else $('results').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -13772,6 +13841,11 @@ window.addEventListener('popstate', () => {
     }
   } else if (view === 'pile') {
     if (PILE.rows.length && $('sec-bulk').hidden) returnToPile();
+  } else if (PILE.at && $('results').hidden) {
+    // Back from a photo of the pile that gave no report, and so no step of its
+    // own: the step just gone was the pile's.
+    navPush('pile');
+    returnToPile();
   } else if (['results', 'sec-align', 'sec-error', 'sec-bulk'].some((id) => !$(id).hidden)) {
     // Back from a report: to the scanner, by the same path as the button the
     // reader would otherwise have pressed. The entry is already gone, so
