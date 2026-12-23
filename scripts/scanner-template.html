@@ -285,6 +285,22 @@
     height: 100%;
     pointer-events: none;
   }
+  /* The shutter's acknowledgement: a brief white wash the moment the frame is
+     taken. Its resting opacity is 0, so where motion is reduced (and every
+     animation is switched off below) it simply never shows, rather than
+     sitting over the picture as a white box. */
+  .viewfinder::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: #fff;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .viewfinder.flash::after { animation: cam-flash 0.4s ease-out; }
+  @keyframes cam-flash { from { opacity: 0.6; } to { opacity: 0; } }
+  /* Above the flash: the words that say the picture was taken are the point. */
+  .viewfinder .hint { z-index: 1; }
 
   /* Wraps rather than ellipsing. It was one line with an ellipsis, and at
      390px the hint after a capture read "READ — TAP SCAN ANOTHER CARD FOR T…"
@@ -7726,6 +7742,15 @@ function namePick(candidates) {
  * across is exactly the failure being fixed, so the test is how close the
  * measured proportions are to a CARD's, with size only breaking a tie.
  */
+/**
+ * When a found outline counts as lying off to one side of the guide (see
+ * photoRegion): its centre more than this share of the guide away from the
+ * guide's centre, along an axis on which it also reaches more than
+ * OFF_GUIDE_REACH of the guide past the guide's edge.
+ */
+const OFF_GUIDE_SHIFT = 0.05;
+const OFF_GUIDE_REACH = 0.02;
+
 function photoRegion(source) {
   // A photo from the library was never held inside the live guide, so where
   // the viewfinder last saw a card says nothing about it — and a photo of the
@@ -7748,30 +7773,87 @@ function photoRegion(source) {
   try { aimed = detectCard(source, { roi: region.roi, expect: region.expect }); } catch { /* */ }
   try { blind = detectCard(source); } catch { /* */ }
 
-  // A card cut off by the edge of the region searched is a card the region was
-  // not centred on. The region is the live guide, centred in the frame; a card
-  // a quarter of the frame to one side poked out of it, the detection came back
-  // clipped (aspect 0.62 against 0.72) and the wrong card was read. Search again
-  // with the region moved onto it.
+  // A card the region was not centred on is searched for again with the
+  // region moved onto it. Two things give one away.
+  //
+  // It is cut off by the edge of the region searched. The region is the live
+  // guide, centred in the frame; a card a quarter of the frame to one side
+  // poked out of it, the detection came back clipped (aspect 0.62 against
+  // 0.72) and the wrong card was read.
+  //
+  // Or it reaches out past the guide, off to one side. That puts card in the
+  // band around the guide, and the band is where the SURFACE is learned from
+  // (surfaceModel): a card lying across it is learned as desk, the tolerance
+  // swells until the surface proposal finds nothing, and what is left to win is
+  // a bright panel INSIDE the card. Measured on a Shining Fates Cinderace V and
+  // a 151 Charizard ex a fifth of the frame left of centre, the outline came
+  // back as the card's skewed inner panel (IoU 0.70 and 0.69 against the
+  // card); the aligner put the first in front of the reader as "found
+  // automatically" and fell back to a blind default for the second, and both,
+  // accepted, were read as other cards (Poltchageist, Magcargo ex). Base Set
+  // cards at the same offsets came through only because a yellow border is
+  // nothing like the desk. Moved onto the card, the band is desk again.
+  //
+  // Off to one SIDE, not merely past the guide: a card held closer than the
+  // guide reaches past it all round from the middle, moving the region would
+  // change nothing, and that case is surfaceModel's (it samples the outer half
+  // of the band for exactly that reason).
   if (aimed && aimed.method === 'contour') {
     const xs = aimed.corners.map((c) => c.x), ys = aimed.corners.map((c) => c.y);
     const x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
     const y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
-    const r = region.roi, m = 8, W = source.width, H = source.height;
+    const r = region.roi, e = region.expect, m = 8, W = source.width, H = source.height;
     const cut = (x0 <= r.x + m && r.x > m) || (x1 >= r.x + r.w - m && r.x + r.w < W - m) ||
                 (y0 <= r.y + m && r.y > m) || (y1 >= r.y + r.h - m && r.y + r.h < H - m);
-    if (cut) {
+    const offX = Math.abs((x0 + x1) / 2 - (e.x + e.w / 2)) > e.w * OFF_GUIDE_SHIFT;
+    const offY = Math.abs((y0 + y1) / 2 - (e.y + e.h / 2)) > e.h * OFF_GUIDE_SHIFT;
+    const past = (offX && (x0 < e.x - e.w * OFF_GUIDE_REACH || x1 > e.x + e.w * (1 + OFF_GUIDE_REACH))) ||
+                 (offY && (y0 < e.y - e.h * OFF_GUIDE_REACH || y1 > e.y + e.h * (1 + OFF_GUIDE_REACH)));
+    if (cut || past) {
       const dx = (x0 + x1) / 2 - (region.expect.x + region.expect.w / 2);
       const dy = (y0 + y1) / 2 - (region.expect.y + region.expect.h / 2);
       const shift = (q) => ({ x: Math.max(0, Math.min(W - q.w, q.x + dx)), y: Math.max(0, Math.min(H - q.h, q.y + dy)), w: q.w, h: q.h });
       const moved = { expect: shift(region.expect), roi: shift(region.roi) };
       try {
         const again = detectCard(source, { roi: moved.roi, expect: moved.expect });
-        if (score(again) > score(aimed)) { aimed = again; region = moved; }
+        // Which of the two outlines is the card. Mostly the one nearer a card's
+        // proportions — but a card's inner panels are card-shaped too, by
+        // design, so when one outline lies inside the other that decides it:
+        // the outer one is the card, if it is card-shaped, and the inner one a
+        // part of it. On proportions alone, a small card off to one side traded
+        // its whole outline (IoU 0.97 against the card) for a slightly inset
+        // one whose aspect happened to be a hair nearer (0.91), on three cards
+        // of eight; and the Cinderace V's whole outline beat its inner panel's
+        // by under a hundredth. Card-shaped and not merely holder-shaped: on
+        // dark wood grain the outer outline was the card with a stretch of
+        // desk below it, which happens to measure like a slab.
+        const shaped = (d) => score(d) >= 0 &&
+          Math.abs(d.measuredAspect - CARD_ASPECT) / CARD_ASPECT <= ASPECT_TOLERANCE.suspicious;
+        const take = score(again) < 0 ? false
+          : outlineWithin(again, aimed) ? false
+            : outlineWithin(aimed, again) && shaped(again) ? true
+              : score(again) > score(aimed);
+        if (take) { aimed = again; region = moved; }
       } catch { /* keep the first */ }
     }
   }
   return score(aimed) >= score(blind) ? region : undefined;
+}
+
+/**
+ * Whether outline `a` lies inside outline `b` — their bounding boxes, with a
+ * margin of 1% of `b`'s size so the same outline found twice counts as inside
+ * itself.
+ */
+function outlineWithin(a, b) {
+  if (!a || !b || a.method !== 'contour' || b.method !== 'contour') return false;
+  const box = (d) => {
+    const xs = d.corners.map((c) => c.x), ys = d.corners.map((c) => c.y);
+    return { x0: Math.min.apply(null, xs), x1: Math.max.apply(null, xs), y0: Math.min.apply(null, ys), y1: Math.max.apply(null, ys) };
+  };
+  const p = box(a), q = box(b);
+  const mx = (q.x1 - q.x0) * 0.01, my = (q.y1 - q.y0) * 0.01;
+  return p.x0 >= q.x0 - mx && p.x1 <= q.x1 + mx && p.y0 >= q.y0 - my && p.y1 <= q.y1 + my;
 }
 
 async function analyzePhoto(file, onStep, opts) {
@@ -8806,7 +8888,16 @@ function writeReframeNote(result) {
   const offer = $('sec-reframe');
   const where = (el) =>
     (offer.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING ? 'above' : 'below');
-  $('reframe-note').textContent = confidentPick(result.candidates)
+  // And worded from whether edges were found at all. A frame nobody found — the
+  // rectangle the aligner starts from when detection comes back with nothing
+  // card-shaped, analysed as it stood — was described as "found automatically"
+  // too, under a match that had read the desk around a small card as a
+  // different card.
+  $('reframe-note').textContent = !ALIGN.detected
+    ? 'The card\'s edges were not found in this photo, so it was read in a frame placed in the ' +
+      'middle of the photo rather than on the card. If none of the matches ' + where($('candidates')) +
+      ' is your card, that is the reason: adjust the frame onto the card\'s corners and scan again.'
+    : confidentPick(result.candidates)
     ? 'The card\'s edges were found automatically.'
     : 'The card\'s edges were found automatically — if none of the matches ' + where($('candidates')) +
       ' is your card, or the flattened card ' + where($('rectified')) + ' looks cut off, the frame ' +
@@ -9129,36 +9220,18 @@ function collapseCapture() {
   // itself, so that button is now the only thing that starts the next card,
   // and hiding it while the camera was open left no way to scan a second one
   // at all.
+  //
+  // "The viewfinder is open" is whether a camera session exists, not whether
+  // the loop is ticking at this instant. A capture pauses the loop while it is
+  // analysed — exactly when this is called for it — so asking CAM.running
+  // never exempted a camera capture: the photo buttons were hidden, and after
+  // "Close camera" the only control left restarted the camera, so picking a
+  // photo meant opening the camera first and closing it again.
   $('btn-reset').hidden = false;
-  if (CAM.running) return;
+  if (CAM.stream) return;
   $('capture-target').hidden = true;
   $('btn-library').hidden = true;
   $('btn-bulk').hidden = true;
-}
-
-async function scan(file) {
-  // Same reason as the aligner: a viewfinder left running can fire its own
-  // capture over the top of the files the user just picked.
-  stopCamera();
-
-  $('sec-error').hidden = true;
-  $('results').hidden = true;
-  $('sec-bulk').hidden = true;
-  $('sec-progress').hidden = false;
-
-  try {
-    const result = await analyzePhoto(file, renderSteps);
-    renderSingle(result);
-
-    $('sec-progress').hidden = true;
-    collapseCapture();
-    $('results').hidden = false;
-    $('results').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  } catch (err) {
-    $('sec-progress').hidden = true;
-    $('sec-error').hidden = false;
-    $('error-text').textContent = (err && err.message) || String(err);
-  }
 }
 
 /* ===================================================================
@@ -9410,7 +9483,21 @@ const CAM = {
   preflight: 'maybe',
   lastState: '',
   firing: false,
+  // Where the card's outline was on the last tick that found one, and when.
+  // Stillness is read from how far THAT moved — see assessFrame.
+  prevQuad: null,
+  // Set by "Scan another card" while the card just read is still under the
+  // lens; automatic capture waits for a different one.
+  awaitingSwap: false,
+  // The track told us it stopped delivering frames for now (another app, a
+  // call, the device locking); the loop pauses rather than read a frozen frame.
+  muted: false,
+  zoomGaveUp: false,
+  zoomGaveUpShown: 0,
 };
+
+/** The loop's period. Movement is normalised to it, so a slow tick is not "still". */
+const LIVE_TICK_MS = 120;
 
 /** Working width for the live loop. Small enough to stay smooth at 8fps. */
 const SCOUT_W = 320;
@@ -9604,8 +9691,16 @@ const LIVE = {
   fillMax: 1.20,
   offsetMax: 0.08,      // centre drift, as a fraction of guide width
   aspectTol: 0.08,      // foreshortening on an un-rectified quad eats the 3% nominal budget
-  motionMax: 0.012,     // fraction of pixels that changed by more than MOTION_DELTA
-  motionExit: 0.025,    // hysteresis, so a borderline hand does not flicker the state
+  // How far the card's own outline may move in one tick and still be "still",
+  // as a fraction of the card's width (mean corner displacement), with a
+  // hysteresis exit so a borderline hand does not flicker the state. Measured
+  // on 1080x1440 feeds (card ~250px wide in the loop's frame): a one-pixel
+  // tremor moved it 0.2-0.66% on every card, a +-4px hand walk at most 0.5%,
+  // a card slid at 2px a frame 0.44% (median) and at 4px a frame 0.93% — about
+  // two pixels of smear in a 1/30s exposure, which is where "hold still" should
+  // start being said.
+  quadMotionMax: 0.006,
+  quadMotionExit: 0.009,
   // How the focus plateau is judged. Every one of these compares TYPICAL
   // readings rather than extremes — see the gate itself for why that matters.
   sharpLevel: 0.80,     // recent level, against the best SUSTAINED reading
@@ -9619,6 +9714,41 @@ const MOTION_DELTA = 16;
 
 /** Working width for the motion plane. Deliberately coarse — see scoutFrame. */
 const MOTION_W = 128;
+
+/**
+ * When the scene has CHANGED rather than wobbled: a card arriving, leaving or
+ * being swapped. Every window the loop keeps describes the scene before, and
+ * carrying them across the change is what let a card that arrived moving be
+ * treated as still on the strength of votes cast by the empty desk.
+ *
+ * Measured: a card arriving over an empty desk changed 53% of the coarse plane
+ * in one tick, a card slid at 16px a frame 30%, while a steady hand on the
+ * busiest card in the fixtures stayed under 12%. On the outline, the same
+ * arrival moved it by far more than a tenth of its width, while the worst
+ * flicker between two readings of one still card (151's Charizard ex and its
+ * rounded border) moved it 3% and changed its area 5%.
+ */
+const SCENE_CHANGE_MOTION = 0.35;
+const SCENE_CHANGE_SHIFT = 0.10;
+const SCENE_CHANGE_AREA = 0.25;
+
+/** How long an outline is remembered across ticks that found none. */
+const QUAD_MEMORY_MS = 500;
+
+/**
+ * Below this much printed detail inside the guide there is nothing to search
+ * for — the view is the desk.
+ *
+ * Measured as the mean step between neighbours on the coarse plane, inside the
+ * guide: empty cloth, linen, wood and a mid desk read 1.4-2.7 (their texture is
+ * finer than the plane, and what is left is the slow fall-off of the light);
+ * every fixture card read 29-45 filling the guide, 12-15 at half the guide's
+ * height, and 25 blurred past focus. Without this the detector found a region
+ * in an empty desk, the viewfinder told nobody to "Centre the card" and "Fit
+ * the whole card inside the frame", and those ticks were counted as a card
+ * being held — still votes and patience included.
+ */
+const EMPTY_DETAIL = 6;
 
 /** Box-average a luma plane down, subtracting the frame mean as it goes. */
 function downsampleLuma(luma, w, h, outW, mean) {
@@ -9674,16 +9804,32 @@ const HINTS = {
   // and put it back. Moving the card away is the only thing that helps.
   tooclose: ['Move the card further away — the lens cannot focus this close', 'warn'],
   locked: ['Hold it — capturing', 'locked'],
+  // Said the moment the frame is in hand, not when the report arrives: reading
+  // the card takes another one to two seconds, and "Hold it — capturing" used
+  // to stay up for all of it, so the reader held still for nothing.
+  captured: ['Captured — reading the card…', 'locked'],
   scanned: ['Read — tap Scan another card for the next one', 'locked'],
+  swap: ['This one is read — swap in the next card', 'ready'],
+  paused: ['Camera paused — waiting for it to come back', 'warn'],
 };
 
-/** Frames the card must be absent before another read is allowed. */
+/**
+ * Ticks in a row without the card just read in view before "Scan another card"
+ * lets automatic capture fire again. About 0.7s: shorter than the gates take to
+ * lock onto the next card anyway, so a real swap costs nothing.
+ */
 const REARM_CLEAR_FRAMES = 6;
 
-/** States that mean no card is properly in the frame. */
-const CARD_ABSENT = new Set(['searching', 'far', 'near', 'skew']);
-
-/** Below this similarity to the card just read, it is a different card. */
+/**
+ * At or above this similarity to the card just read, it is that card.
+ *
+ * Measured on the coarse fingerprint (cardFingerprint) of the eight fixture
+ * cards: the same card misregistered by 2-4% of its size — what a live outline
+ * does — scored 0.937-0.993; the most alike DIFFERENT cards, Base Set holos
+ * sharing every line of their frame, 0.79-0.83, and the median different pair
+ * about 0. A dip below the line for a tick or two does not matter: it takes
+ * REARM_CLEAR_FRAMES of them in a row.
+ */
 const SAME_CARD_CORRELATION = 0.92;
 
 function similarity(a, b) {
@@ -10020,6 +10166,14 @@ function scoutFrame(video, scout) {
   // weak one. The scanner would then read one card and sit in "hold still"
   // forever on the next. Scaling by the frame's own spread makes it mean
   // "moved relative to what is there to move".
+  //
+  // That scaling was not enough, and this figure no longer decides stillness
+  // (assessFrame reads that from the card's outline). Measured on the same
+  // one-pixel tremor it still changed 1.6-5.7% of the plane on six of the
+  // eight fixture cards against a 1.2% bar, so those cards were told "Hold
+  // still" on every tick of a perfectly steady feed and only ever captured by
+  // the patience timer. What it is still good for is the gross change: a card
+  // arriving, leaving or being swapped (SCENE_CHANGE_MOTION).
   let spread = 0;
   for (let i = 0; i < coarse.length; i++) spread += coarse[i] * coarse[i];
   spread = Math.sqrt(spread / coarse.length);
@@ -10035,7 +10189,25 @@ function scoutFrame(video, scout) {
   }
   CAM.prevLuma = coarse;
 
-  return { img, w, h, k, guide: { gx, gy, gw, gh }, motion, frameMean: mean };
+  // How much printed detail the guide holds: the mean step between neighbours
+  // on the coarse plane, inside the guide. The plane is coarser than any desk
+  // texture and finer than a card's printing, so an empty surface reads near
+  // zero and any card reads high — see EMPTY_DETAIL.
+  const kc = MOTION_W / w;
+  const ch = Math.round(coarse.length / MOTION_W);
+  const cx0 = Math.max(0, Math.floor(gx * kc)), cx1 = Math.min(MOTION_W - 1, Math.ceil((gx + gw) * kc));
+  const cy0 = Math.max(0, Math.floor(gy * kc)), cy1 = Math.min(ch - 1, Math.ceil((gy + gh) * kc));
+  let steps = 0, stepN = 0;
+  for (let y = cy0; y < cy1; y++) {
+    for (let x = cx0; x < cx1; x++) {
+      const i = y * MOTION_W + x;
+      steps += Math.abs(coarse[i + 1] - coarse[i]) + Math.abs(coarse[i + MOTION_W] - coarse[i]);
+      stepN++;
+    }
+  }
+  const detail = stepN ? steps / stepN : 0;
+
+  return { img, w, h, k, guide: { gx, gy, gw, gh }, motion, detail, frameMean: mean };
 }
 
 /**
@@ -10152,8 +10324,22 @@ function inspectCard(scout, corners) {
 
   const meanLum = lum.reduce((a, b) => a + b, 0) / lum.length;
 
-  // A coarse fingerprint of whatever is in the frame, so the loop can tell
-  // "still the same card" from "a different card".
+  return {
+    focus,
+    meanLum,
+    fingerprint: cardFingerprint(lum, W, H),
+    glareLargest: largest / glareTile.length,
+    glareCritical: criticalTiles > 0 ? criticalGlare / criticalTiles : 0,
+  };
+}
+
+/**
+ * A coarse fingerprint of a flattened card — the mean brightness of each tile
+ * of an 8x11 grid — so the loop can tell "still the same card" from "a
+ * different card" (compared with similarity(), against SAME_CARD_CORRELATION).
+ */
+function cardFingerprint(lum, W, H) {
+  const tw = Math.floor(W / TILE_X), th = Math.floor(H / TILE_Y);
   const fp = new Float32Array(TILE_X * TILE_Y);
   for (let ty = 0; ty < TILE_Y; ty++) {
     for (let tx = 0; tx < TILE_X; tx++) {
@@ -10164,14 +10350,18 @@ function inspectCard(scout, corners) {
       fp[ty * TILE_X + tx] = n ? sum / n : 0;
     }
   }
+  return fp;
+}
 
-  return {
-    focus,
-    meanLum,
-    fingerprint: fp,
-    glareLargest: largest / glareTile.length,
-    glareCritical: criticalTiles > 0 ? criticalGlare / criticalTiles : 0,
-  };
+/** The fingerprint of the card inside `corners` of a live frame. */
+function quadFingerprint(img, corners) {
+  const rect = rectifyCard(img, corners, LIVE_RECT_W, LIVE_RECT_H);
+  const d = rect.data;
+  const lum = new Float32Array(LIVE_RECT_W * LIVE_RECT_H);
+  for (let i = 0, p = 0; i < lum.length; i++, p += 4) {
+    lum[i] = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
+  }
+  return cardFingerprint(lum, LIVE_RECT_W, LIVE_RECT_H);
 }
 
 /**
@@ -10191,12 +10381,20 @@ function assessFrame(f) {
   // held a card used to stand indefinitely — and the capture gate reads it.
   CAM.cardSeen = false;
   CAM.lastFrame = null;
+  CAM.last = null;
+
+  // Nothing printed inside the guide: the view is the desk, and the one thing
+  // to say is to bring a card. Asked before the detector, because on an empty
+  // surface the detector still finds SOME region — on cloth it found one with
+  // two corners on the search boundary — and every hint that followed talked
+  // about a card that was not there ("Centre the card", then "Fit the whole
+  // card inside the frame") while those ticks were counted as one being held.
+  if (f.detail < EMPTY_DETAIL) return 'searching';
 
   const det = detectCard(f.img, {
     roi: expandRect(guideBox, GUIDE_ROI_MARGIN, f.w, f.h),
     expect: guideBox,
   });
-  CAM.last = null;
 
   if (det.method !== 'contour') return 'searching';
 
@@ -10206,6 +10404,47 @@ function assessFrame(f) {
   const qh = Math.max.apply(null, ys) - Math.min.apply(null, ys);
   const cx = (Math.min.apply(null, xs) + Math.max.apply(null, xs)) / 2;
   const cy = (Math.min.apply(null, ys) + Math.max.apply(null, ys)) / 2;
+
+  // How far the card's own outline moved since the last tick that found one.
+  //
+  // This is what stillness is read from now, because it asks the question
+  // directly — did the CARD move — in units of the card's own size, which no
+  // amount of printing on it can change. The frame-wide pixel count it replaced
+  // could not be made card-independent: measured on a steady one-pixel tremor,
+  // six of the eight fixture cards (Cinderace V worst, 1.7-5.8% of the plane
+  // against a 1.2% bar) read as moving on almost every tick, so the eager path
+  // never fired on them and the hint asked the reader to hold still while they
+  // were. On the outline the same tremor is 0.2-0.66% of the card's width on
+  // every card. Normalised to one tick of the loop, so a tick that ran late is
+  // not mistaken for a steadier hand.
+  const now = performance.now();
+  const prev = CAM.prevQuad;
+  let quadMotion = Infinity;
+  let sceneChange = f.motion >= SCENE_CHANGE_MOTION;
+  if (prev && now - prev.at <= QUAD_MEMORY_MS) {
+    const shift = det.corners.reduce((s, c, i) => s + Math.hypot(c.x - prev.corners[i].x, c.y - prev.corners[i].y), 0) /
+      4 / Math.max(1, qw);
+    quadMotion = shift * (LIVE_TICK_MS / Math.max(LIVE_TICK_MS, now - prev.at));
+    if (shift >= SCENE_CHANGE_SHIFT ||
+        Math.abs(qw * qh - prev.area) / Math.max(1, prev.area) >= SCENE_CHANGE_AREA) sceneChange = true;
+  }
+  CAM.prevQuad = { corners: det.corners, area: qw * qh, at: now };
+
+  // A new scene starts its windows empty. The stillness votes, the "cut off"
+  // votes and the focus readings all describe what was there before: votes
+  // cast by an empty desk let a card that arrived moving through as still, and
+  // stale "clipped" votes from it held a card that arrived whole on "Fit the
+  // whole card inside the frame" for two more ticks. Starting the focus
+  // history afresh costs nothing now that it is gathered while the hand
+  // settles (below), and saves a card less detailed than the last one from
+  // waiting out the previous card's best reading.
+  if (sceneChange) {
+    CAM.stillRing = [];
+    CAM.stillSince = 0;
+    CAM.wasStill = false;
+    CAM.clipRing = [];
+    CAM.focusRing = [];
+  }
 
   // Remember where the card actually was, in this frame's own coordinates.
   // A capture a moment later is far better served by this than by the generic
@@ -10280,8 +10519,11 @@ function assessFrame(f) {
   // deliberate one-pixel oscillation — which is what a hand holding a tablet
   // actually does — motion sat at 0.4% but spiked past the threshold every
   // third or fourth frame as the sub-pixel phase came round, and a consecutive
-  // counter reset to zero on every one of those.
-  const still = f.motion <= (CAM.wasStill ? LIVE.motionExit : LIVE.motionMax);
+  // counter reset to zero on every one of those. The outline has its own
+  // version of that spike: on some cards the detector alternates between two
+  // readings of a still card's rounded border (3% of its width on 151's
+  // Charizard ex, about one tick in five), which the window absorbs the same way.
+  const still = quadMotion <= (CAM.wasStill ? LIVE.quadMotionExit : LIVE.quadMotionMax);
   CAM.wasStill = still;
   CAM.stillRing.push(still);
   if (CAM.stillRing.length > STILL_WINDOW) CAM.stillRing.shift();
@@ -10302,6 +10544,24 @@ function assessFrame(f) {
   if (offset > LIVE.offsetMax) return 'centre';
   if (aspectErr > LIVE.aspectTol) return 'skew';
 
+  // Inspected — and its focus reading kept — while the hand is still settling,
+  // not only once it has. The focus plateau below needs FOCUS_MIN_SAMPLES
+  // readings, and gathering them only after the stillness window filled added
+  // four "Focusing…" ticks to every card, in series with the stillness wait.
+  // Gathered alongside it, the two waits overlap. Only the READING moves up:
+  // the hints keep their order, so a moving card is still told to hold still
+  // first, and the plateau is still judged only once it is still.
+  const card = inspectCard(f, det.corners);
+  CAM.last = card;
+  const lit = card.meanLum >= LIVE.lumMin && card.meanLum <= LIVE.lumMax;
+  // Glare is judged by the biggest contiguous patch and by whether it lands on
+  // the bands that have to stay readable — not by how much of the card is lit.
+  const glare = card.glareLargest > 0.06 || card.glareCritical > 0.22;
+  if (lit && !glare) {
+    CAM.focusRing.push(card.focus);
+    if (CAM.focusRing.length > FOCUS_RING) CAM.focusRing.shift();
+  }
+
   // Stillness is counted over a window, not as an unbroken run.
   //
   // Traced on a feed with a deliberate one-pixel oscillation — which is what a
@@ -10312,15 +10572,9 @@ function assessFrame(f) {
   // and the trigger could not fire on a perfectly good shot.
   if (CAM.stillSince < STILL_MOVING) return 'moving';
 
-  const card = inspectCard(f, det.corners);
-  CAM.last = card;
-
   if (card.meanLum < LIVE.lumMin) return 'dark';
   if (card.meanLum > LIVE.lumMax) return 'bright';
-
-  // Glare is judged by the biggest contiguous patch and by whether it lands on
-  // the bands that have to stay readable — not by how much of the card is lit.
-  if (card.glareLargest > 0.06 || card.glareCritical > 0.22) return 'glare';
+  if (glare) return 'glare';
 
   // Contrast-detect autofocus takes a few hundred milliseconds to converge
   // after the scene stops moving, and sampling the rising edge fires soft. The
@@ -10356,9 +10610,8 @@ function assessFrame(f) {
   // What actually protects against a hunting lens is the spread term, and
   // behind it the sharpness check after rectification, which is calibrated
   // against real cards and is the one entitled to make the decision.
-  CAM.focusRing.push(card.focus);
-  if (CAM.focusRing.length > FOCUS_RING) CAM.focusRing.shift();
-
+  //
+  // (The readings themselves are gathered above, while the hand settles.)
   if (CAM.framesSeen < MIN_FRAMES_BEFORE_LOCK) return 'focusing';
   if (CAM.focusRing.length < FOCUS_MIN_SAMPLES) return 'focusing';
 
@@ -10374,6 +10627,17 @@ function assessFrame(f) {
 
 function tick() {
   if (!CAM.running || CAM.firing) return;
+
+  // A camera that has stopped for good. Asked here as well as by the track's
+  // 'ended' event, because the event is not fired for every way a track ends —
+  // stop() from anywhere ends it silently — and the loop used to carry on
+  // reading the frozen last frame for as long as the page was open, with
+  // whatever hint it last showed.
+  if (CAM.track && CAM.track.readyState === 'ended') { cameraEnded(CAM.track); return; }
+  // Interrupted for now: the frames are frozen, so there is nothing to read
+  // and no hint about the card is true. See cameraMuted.
+  if (CAM.muted) return;
+
   const video = $('video');
   if (!video.videoWidth) return;
 
@@ -10382,6 +10646,7 @@ function tick() {
     $('viewfinder').style.aspectRatio = video.videoWidth + ' / ' + video.videoHeight;
     CAM.lastState = '';
     CAM.prevLuma = null;
+    CAM.prevQuad = null;
   }
 
   let state;
@@ -10449,12 +10714,32 @@ function tick() {
     return;
   }
 
+  // "Scan another card" with the card just read still under the lens.
+  //
+  // The tap re-armed the loop unconditionally, so unless the reader swapped
+  // cards within about a second the same card was captured again and its
+  // report replaced the screen — measured, 1.0-2.5s after the tap — and they
+  // had to tap again. Automatic capture now waits until the view has not shown
+  // that card for REARM_CLEAR_FRAMES ticks in a row: it was taken away, or
+  // another card is there. Counted in a row rather than over a window because
+  // the evidence runs one way — a single tick that sees the old card again is
+  // proof it has not gone. The shutter is not held: tapping "Capture now" is a
+  // request to read whatever is there, including this card again.
+  if (CAM.awaitingSwap) {
+    CAM.clearFrames = sameCardInView() ? 0 : CAM.clearFrames + 1;
+    if (CAM.clearFrames < REARM_CLEAR_FRAMES) {
+      if (!CAM.autoDisabled) setHint('swap');
+      return;
+    }
+    CAM.awaitingSwap = false;
+  }
+
   // A zoom that had to be undone is worth one clear sentence, once, ahead of
   // whatever else the frame is doing — it is the only state here the reader
   // cannot fix by reframing.
   if (CAM.zoomGaveUp && state !== 'locked') {
     if (!CAM.autoDisabled) setHint('tooclose');
-    CAM.zoomGaveUpShown = (CAM.zoomGaveUpShown || 0) + 1;
+    CAM.zoomGaveUpShown++;
     if (CAM.zoomGaveUpShown > 25) CAM.zoomGaveUp = false;
   // No 'locked' exemption, unlike the zoom note above. That one is a transient
   // remark and yielding to "Hold it — capturing" is right; this is a standing
@@ -10606,6 +10891,23 @@ function looksLikeACard() {
 }
 
 /**
+ * Is the card just read the one in view on THIS tick?
+ *
+ * Only a card seen this tick can answer yes: an empty view, a card cut off or
+ * nothing detected all mean the card that was read is not (wholly) there,
+ * which is what "Scan another card" is waiting for.
+ */
+function sameCardInView() {
+  const frame = CAM.lastFrame;
+  if (!CAM.lastCaptureFingerprint || !frame || frame.at !== CAM.framesSeen) return false;
+  try {
+    return similarity(quadFingerprint(frame.img, frame.corners), CAM.lastCaptureFingerprint) >= SAME_CARD_CORRELATION;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Close the resolution gap by magnifying, rather than by asking the user to
  * hold the card closer than they can hold it steady.
  *
@@ -10674,7 +10976,11 @@ async function maybeAutoZoom() {
       // thing the reader can do about it is move the card, which no amount of
       // constraint fiddling here can substitute for.
       CAM.zoomSettled = true;
+      // The note's clock starts again with every give-up. It was a counter that
+      // nothing reset, so after the first one in a page any later give-up showed
+      // the note for a single tick.
       CAM.zoomGaveUp = true;
+      CAM.zoomGaveUpShown = 0;
       await refocus(CAM.track, 0.5, 0.5);
       CAM.window = [];
       CAM.focusRing = [];
@@ -10896,6 +11202,15 @@ async function fireCapture(how) {
   // cost a second and re-trigger autofocus.
   CAM.running = false;
 
+  // What the card being captured looks like, so "Scan another card" can tell
+  // whether the one still under the lens is this one (sameCardInView). Taken
+  // from the frame the trigger judged, which is the card that fired it.
+  let fingerprint = null;
+  const judged = CAM.lastFrame;
+  if (judged && CAM.framesSeen - judged.at <= 1) {
+    try { fingerprint = quadFingerprint(judged.img, judged.corners); } catch { fingerprint = null; }
+  }
+
   let source = null;
   const trackW = $('video').videoWidth;
   try {
@@ -10903,6 +11218,12 @@ async function fireCapture(how) {
     // takePhoto mutes the track while the photo pipeline runs, so the preview
     // frame is taken first and kept as the guaranteed candidate.
     const still = await takeStill(CAM.track);
+    // The picture is taken; say so now. Everything after this works on the
+    // frame already in hand, and "Hold it — capturing" used to stay up through
+    // all of it — measured, 1.6-2.3s after the frame was grabbed on every
+    // capture — so the reader held a card still for a photo that had been
+    // taken, and the only sign of the shutter was the report arriving.
+    if (CAM.stream === session) acknowledgeCapture();
     source = chooseCapture([still, preview]);
   } catch {
     source = null;
@@ -10915,10 +11236,10 @@ async function fireCapture(how) {
     return;
   }
 
-  // A capture taken because the user has plainly been holding a card there is
-  // not thrown away for missing the sharpness bar by a little — see below.
+  // A capture is not thrown away for missing the sharpness bar by a little —
+  // see below — on either automatic path.
   const discardIf = how === 'manual' ? null : (q) => q.tooBlurry &&
-    (how === 'auto' || q.sharpness < QUALITY_THRESHOLDS.sharpness * PATIENCE_SHARPNESS_FLOOR);
+    q.sharpness < QUALITY_THRESHOLDS.sharpness * PATIENCE_SHARPNESS_FLOOR;
   let result;
   try {
     result = await analyzeSource(source, undefined, { ...captureRegion(source), discardIf });
@@ -10930,18 +11251,23 @@ async function fireCapture(how) {
   }
   if (CAM.stream !== session) return;
 
-  // A capture taken because the user has plainly been holding a card there is
-  // not thrown away for missing the sharpness bar by a little.
+  // A capture is not thrown away for missing the sharpness bar by a little.
   //
-  // The eager path can afford to be fussy: it fires the instant everything
-  // lines up, so discarding one frame costs a fraction of a second and it will
-  // get another. The patient path has already established that another chance
-  // is not coming — the gates have been unsatisfied for three seconds. Measured
-  // on a card turned five degrees, the capture came back correctly cropped at
-  // sharpness 29 against a threshold of 30, was discarded four times, and the
-  // scanner then stood down and told the user its lens was dirty. Marginal
-  // captures are kept and reported as soft, which the report already does
-  // properly; only a capture nowhere near the bar is put back.
+  // Measured first on the patient path, which has already established that
+  // another chance is not coming: on a card turned five degrees the capture
+  // came back correctly cropped at sharpness 29 against a threshold of 30, was
+  // discarded four times, and the scanner then stood down and told the user
+  // its lens was dirty. Marginal captures are kept and reported as soft, which
+  // the report already does properly; only a capture nowhere near the bar is
+  // put back.
+  //
+  // The eager path used to stay fussy on the theory that it would get another
+  // frame a moment later. It does, and the frame is no better: the eager path
+  // fires on a focus plateau, so the retake is taken on the same plateau.
+  // Measured on a card at 0.8 of the frame with a slight blur, the eager
+  // capture (sharpness 25, identified correctly) was discarded and the patient
+  // path retook it 0.6s later at sharpness 26 and kept that — the report came
+  // after 6.8s instead of about 3.5s, for a photo of the same quality.
   if (result.discarded) {
     CAM.retries++;
     // Soft AND overfilling the guide is the near-limit signature, and this is
@@ -11017,14 +11343,32 @@ async function fireCapture(how) {
   // and the working distance has not changed, so the plateau it learned still
   // describes this camera — throwing it away costs half a second of relearning
   // on every card, which is the difference between reading a stack and
-  // missing every second one.
+  // missing every second one. (The next card ARRIVING is a scene change and
+  // does start it afresh — see assessFrame — which no longer costs that half
+  // second, because the readings are now gathered while the hand settles.)
   CAM.armed = false;
   CAM.clearFrames = 0;
-  CAM.lastCaptureFingerprint = CAM.last ? CAM.last.fingerprint : null;
+  CAM.awaitingSwap = false;
+  CAM.lastCaptureFingerprint = fingerprint;
   CAM.lastState = '';
   CAM.running = true;
   CAM.firing = false;
   setHint('scanned');
+}
+
+/**
+ * Tell the reader the picture has been taken: the hint changes and the
+ * viewfinder flashes once, the moment the frame is in hand.
+ */
+function acknowledgeCapture() {
+  setHint('captured');
+  const vf = $('viewfinder');
+  vf.classList.remove('flash');
+  // Restart the animation even when two captures come close together.
+  void vf.offsetWidth;
+  vf.classList.add('flash');
+  clearTimeout(acknowledgeCapture.timer);
+  acknowledgeCapture.timer = setTimeout(() => vf.classList.remove('flash'), 450);
 }
 
 /**
@@ -11050,10 +11394,36 @@ function revealLiveReport() {
 function stopCamera() {
   CAM.running = false;
   CAM.firing = false;
+  // Cancels a session still being opened (startCamera checks this after every
+  // wait): a viewfinder that finished opening after the reader had picked a
+  // photo used to pop up over it and capture into its report.
+  CAM.openSeq = (CAM.openSeq || 0) + 1;
   if (CAM.timer) { clearInterval(CAM.timer); CAM.timer = null; }
   if (CAM.stream) { CAM.stream.getTracks().forEach((t) => t.stop()); CAM.stream = null; }
   CAM.track = null;
+  CAM.muted = false;
+
+  // Only one thing may hold the camera at a time, and every path that changes
+  // what is on screen — a photo, a pile, the viewfinder opened again, the
+  // surface check itself — already comes through here. The surface check used
+  // to be left running: "Scan another card" opened a second stream beside it
+  // (on iPad a camera already held hands the second one a track that never
+  // delivers a frame), and when it timed out, hidden, it wrote its verdict into
+  // the panel of whatever card was on screen by then. Called whether or not it
+  // is running: one still waiting on its camera holds neither a stream nor a
+  // timer yet, and is cancelled only by the number this moves on. Its writes
+  // to the page are the panel's resting state, so it costs nothing otherwise.
+  stopSurfaceCapture();
+
   CAM.prevLuma = null;
+  CAM.prevQuad = null;
+  CAM.awaitingSwap = false;
+  // A zoom give-up belongs to the session it happened in. Left standing, the
+  // next session opened with the too-close note already up, and a magnify
+  // still being judged was judged against focus readings from another session.
+  CAM.zoomGaveUp = false;
+  CAM.zoomGaveUpShown = 0;
+  CAM.zoomProbe = null;
   CAM.sharpPeak = 0;
   CAM.goodFrames = 0;
   CAM.window = [];
@@ -11087,31 +11457,84 @@ function stopCamera() {
   $('sec-capture').hidden = false;
 }
 
-async function startCamera() {
+/** The viewfinder session being opened, while one is — shared by every caller. */
+let CAMERA_OPENING = null;
+
+/**
+ * Open the viewfinder. One session at a time: a call made while one is being
+ * opened gets that same session rather than a second one.
+ *
+ * Two callers race on an ordinary visit. The page opens the camera by itself
+ * at load once permission has been granted, and "Scan a card" stays on screen
+ * and tappable while that is waiting on the camera; a tap then opened a SECOND
+ * stream and a second tick timer, neither of which anything ever stopped.
+ * Measured with the camera slowed by 1.5s: two streams, two live tracks, the
+ * loop ticking at 16.6 a second instead of 8.3 — so every count in it ran
+ * twice as fast — and one track still live after "Close camera". On iOS a
+ * second request for a camera already held returns a track that never
+ * delivers a frame, so the viewfinder could open black.
+ */
+function startCamera() {
+  if (!CAMERA_OPENING) {
+    CAMERA_OPENING = openViewfinder().finally(() => { CAMERA_OPENING = null; });
+  }
+  return CAMERA_OPENING;
+}
+
+async function openViewfinder() {
   if (!camSupported()) {
     CAM.lastError = 'no camera API in this browser';
     return false;
   }
+
+  // Put down whatever holds the camera now — a session left open, or the
+  // surface check — before asking for it again. Then note the session number:
+  // anything that closes the camera while this waits (a photo picked, the
+  // surface check started, "Close camera") changes it, and this one stands down.
+  stopCamera();
+  const seq = CAM.openSeq;
+  const cancelled = () => seq !== CAM.openSeq;
 
   let stream;
   CAM.lastError = null;
   try {
     stream = await openCamera();
   } catch (err) {
+    // Nothing to explain to a reader who has already moved on.
+    if (cancelled()) return false;
     CAM.lastError = (err && err.name) || 'unknown error';
     $('sec-camera').hidden = true;
     $('sec-capture').hidden = false;
     return false;
   }
+  if (cancelled()) {
+    // The camera works — the reader just did something else meanwhile. Release
+    // it rather than open a viewfinder over what they chose.
+    stream.getTracks().forEach((t) => t.stop());
+    return true;
+  }
 
   CAM.stream = stream;
   CAM.track = stream.getVideoTracks()[0] || null;
+
+  // The track can stop or pause underneath the page — another app takes the
+  // camera, a call comes in, the device locks — and nothing listened: the loop
+  // went on reading the last frame it was given, under a hint that no longer
+  // meant anything. Bound to THIS track, so a late event from an earlier
+  // session's track cannot touch the current one.
+  const track = CAM.track;
+  if (track && track.addEventListener) {
+    track.addEventListener('ended', () => cameraEnded(track));
+    track.addEventListener('mute', () => cameraMuted(track));
+    track.addEventListener('unmute', () => cameraUnmuted(track));
+  }
 
   const video = $('video');
   video.srcObject = stream;
   video.setAttribute('playsinline', '');
   video.muted = true;
   try { await video.play(); } catch { /* autoplay attribute covers it */ }
+  if (cancelled()) return true;
 
   CAM.scout = CAM.scout || (() => {
     const canvas = document.createElement('canvas');
@@ -11120,22 +11543,33 @@ async function startCamera() {
 
   $('sec-camera').hidden = false;
   $('sec-capture').hidden = true;
+  $('capture-note').hidden = true;
   $('results').hidden = true;
   $('sec-bulk').hidden = true;
+  // A new session is armed, so it offers the shutter, not "Scan another card":
+  // after a capture, "Close camera" and the viewfinder opened again, the
+  // previous session's buttons were still showing.
+  $('btn-scan-next').hidden = true;
+  $('btn-shutter').hidden = false;
   setHint('searching');
 
   // Torch genuinely helps on a matte card and genuinely hurts on a holo one,
-  // so it is offered rather than applied, and only where it exists.
+  // so it is offered rather than applied, and only where it exists. A new
+  // track starts with it off, whatever the button said last session.
   const caps = CAM.track && CAM.track.getCapabilities ? CAM.track.getCapabilities() : {};
   $('btn-torch').hidden = !(caps && 'torch' in caps);
+  $('btn-torch').setAttribute('aria-pressed', 'false');
+  $('btn-torch').textContent = 'Light';
 
   // Focus, exposure and white balance, none of which getUserMedia negotiates.
   CAM.tuned = await tuneCamera(CAM.track);
+  if (cancelled()) return true;
 
   // Start from no magnification, whatever the last session left behind, so the
   // figure quoted below describes what the user is about to see.
   CAM.zoomRange = zoomRange(CAM.track);
   CAM.zoom = CAM.zoomRange ? await setZoom(CAM.track, CAM.zoomRange.min) : null;
+  if (cancelled()) return true;
   CAM.zoomTries = 0;
   CAM.zoomSettled = false;
 
@@ -11165,8 +11599,56 @@ async function startCamera() {
   CAM.firing = false;
   CAM.armed = true;
   CAM.clearFrames = 0;
-  CAM.timer = setInterval(tick, 120);
+  CAM.timer = setInterval(tick, LIVE_TICK_MS);
   return true;
+}
+
+/**
+ * The camera has stopped for good: put the viewfinder down and say how to get
+ * it back, where the reader will look for it.
+ */
+function cameraEnded(track) {
+  if (track !== CAM.track) return;
+  stopCamera();
+  $('capture-target').hidden = false;
+  const note = $('capture-note');
+  note.hidden = false;
+  note.textContent = 'The camera stopped — another app may have taken it, or the screen locked. ' +
+    'Tap Scan a card to start it again.';
+}
+
+/**
+ * The camera has paused, which the platform does while another app or a call
+ * has it, or while the page is hidden. The frames stop changing, so the loop
+ * stops reading them and says so; it resumes by itself on 'unmute'.
+ */
+function cameraMuted(track) {
+  if (track !== CAM.track || !CAM.stream) return;
+  CAM.muted = true;
+  // A capture in progress keeps its own message. takePhoto mutes the track
+  // while the photo pipeline runs (see fireCapture), and that is the shutter
+  // working, not the camera going away.
+  if (!CAM.firing) setHint('paused');
+}
+
+function cameraUnmuted(track) {
+  if (track !== CAM.track || !CAM.muted) return;
+  CAM.muted = false;
+  if (CAM.firing) return;
+  // Anything could be under the lens now. Start the windows afresh rather than
+  // judge the new view against the one from before the pause.
+  CAM.prevLuma = null;
+  CAM.prevQuad = null;
+  CAM.stillRing = [];
+  CAM.stillSince = 0;
+  CAM.wasStill = false;
+  CAM.clipRing = [];
+  CAM.window = [];
+  CAM.goodFrames = 0;
+  CAM.heldRing = [];
+  CAM.cardHeld = 0;
+  CAM.lastState = '';
+  setHint(CAM.armed ? 'searching' : 'scanned');
 }
 
 /* ===================================================================
@@ -11200,6 +11682,20 @@ const ALIGN = {
 /** Touch targets need to be far bigger than the dot that represents them. */
 const HANDLE_HIT = 30;
 const HANDLE_R = 11;
+
+/**
+ * Whether a detected outline is worth showing the reader as the card's edges:
+ * shaped like a card (within the proportions tolerance) or like a grading
+ * holder, and not the search region itself — a region running into the edge
+ * of where it was allowed to look at three or more corners is that region,
+ * whatever it measures. Deliberately says nothing about SIZE; see openAligner.
+ */
+function cardOutline(det) {
+  if (!det || det.method !== 'contour' || !(det.measuredAspect > 0)) return false;
+  const shaped = Math.abs(det.measuredAspect - CARD_ASPECT) / CARD_ASPECT <= ASPECT_TOLERANCE.suspicious ||
+    looksLikeSlab(det.measuredAspect);
+  return shaped && !(det.clippedCorners >= 3);
+}
 
 function defaultCorners(w, h) {
   let ch = h * 0.78;
@@ -11331,10 +11827,16 @@ function updateAlignNote() {
   const off = Math.abs(aspect - CARD_ASPECT) / CARD_ASPECT;
 
   const parts = [];
+  // Said from what actually happened. With no outline found, the frame starts
+  // as a rectangle in the middle of the photo, and a reader shown it with no
+  // word of that has no reason to think it is not on the card.
   parts.push(
-    ALIGN.detected && !ALIGN.moved
-      ? 'The card\'s edges were found automatically. Drag any corner if the frame is not sitting on them.'
-      : 'Drag the four corners onto the corners of the card.'
+    ALIGN.moved
+      ? 'Drag the four corners onto the corners of the card.'
+      : ALIGN.detected
+        ? 'The card\'s edges were found automatically. Drag any corner if the frame is not sitting on them.'
+        : 'The card\'s edges could not be found in this photo, so the frame starts in the middle of it, ' +
+          'not on the card. Drag the four corners onto the corners of the card.'
   );
   parts.push('Frame is ' + Math.round(w) + ' pixels across' +
     (w >= RESOLUTION_TIERS.compare
@@ -11407,9 +11909,28 @@ async function openAligner(file) {
       : detectCard(source);
   } catch { detection = null; }
 
+  // Two questions, which one number used to answer.
+  //
+  // WHETHER the outline found is put in front of the reader as the card's
+  // edges is a question about the outline: is it shaped like a card, or a
+  // holder, and is it something other than the search region itself? It was
+  // decided on detection.confidence, which blends that with how much of the
+  // photo the card FILLS — so a card lying small in the photo was found almost
+  // exactly and then thrown away for being small. Measured at 30% of the
+  // photo's height, three cards of eight were outlined at IoU 0.94-0.98 with
+  // confidence 0.43-0.44 against a bar of 0.45; the aligner opened on a blind
+  // rectangle in the middle of the photo instead (IoU 0.15), and accepted as
+  // it stood that read the desk as a Shining Fates card. The other way round,
+  // the whole search region — cut off at all four corners and 28% off a
+  // card's proportions — cleared the bar on size alone and was offered as
+  // "found automatically" (IoU 0.18 against the card).
+  //
+  // WHETHER to go ahead without asking stays the fill-weighted bar below: a
+  // card that small is still worth a look at its frame before it is analysed.
   const usable = !!detection && detection.method === 'contour' && detection.confidence >= 0.45;
-  ALIGN.detected = usable ? detection.corners.map((c) => ({ x: c.x, y: c.y })) : null;
-  ALIGN.detection = usable ? detection : null;
+  const outline = !!detection && cardOutline(detection);
+  ALIGN.detected = outline ? detection.corners.map((c) => ({ x: c.x, y: c.y })) : null;
+  ALIGN.detection = outline ? detection : null;
 
   // If the card's edges were found cleanly, do not make the user confirm them.
   // Dragging corners is a repair tool, not a step — asking for it on every
@@ -11419,16 +11940,13 @@ async function openAligner(file) {
   // aspect regardless threw, the rejection went unhandled, and the page sat on
   // the progress panel for good — neither a report, nor the aligner, nor an error.
   const holder = !!detection && looksLikeSlab(detection.measuredAspect);
-  const shapeKnown = !!detection && (
-    Math.abs(detection.measuredAspect - CARD_ASPECT) / CARD_ASPECT <= ASPECT_TOLERANCE.suspicious ||
-    holder);
 
   // Detection confidence blends how much of the frame is filled with how close
   // the shape is to a CARD's proportions — so a graded holder is penalised for
   // being holder-shaped and can never clear a card's bar, however cleanly its
   // edges were found. The bar drops when the shape is a recognised holder,
   // because in that case the aspect term is measuring the wrong thing.
-  if (usable && shapeKnown && detection.confidence >= (holder ? 0.32 : 0.55)) {
+  if (usable && outline && detection.confidence >= (holder ? 0.32 : 0.55)) {
     ALIGN.corners = ALIGN.detected.map((c) => ({ x: c.x, y: c.y }));
     ALIGN.moved = false;
     ALIGN.autoFramed = true;
@@ -11537,8 +12055,9 @@ $('capture-target').addEventListener('click', async () => {
   cameraWorked = await startCamera();
   // Deliberately no automatic fall-through to the photo app. Falling through
   // is what made the failure invisible: the camera app opens, the live frame
-  // never appears, and nothing says why.
-  if (!cameraWorked) showCameraFallback();
+  // never appears, and nothing says why. Only a real failure is explained: a
+  // session the reader cancelled by doing something else has nothing to say.
+  if (!cameraWorked && CAM.lastError) showCameraFallback();
 });
 
 /**
@@ -11579,7 +12098,7 @@ $('btn-retry-camera').addEventListener('click', async () => {
   $('cam-fallback').hidden = true;
   $('capture-note').hidden = true;
   cameraWorked = await startCamera();
-  if (!cameraWorked) showCameraFallback();
+  if (!cameraWorked && CAM.lastError) showCameraFallback();
 });
 
 // The preflight now only chooses wording, never whether to try.
@@ -11612,14 +12131,19 @@ $('btn-retry-camera').addEventListener('click', async () => {
 $('btn-shutter').addEventListener('click', () => fireCapture('manual'));
 $('btn-cam-close').addEventListener('click', () => stopCamera());
 
+// Through the accumulator like every other camera setting. Sent on its own, the
+// torch request REPLACED the track's constraints (applyConstraints does not
+// merge — see applyCameraSettings), discarding continuous focus, exposure and
+// white balance the moment the light came on; and because CAM.settings never
+// heard of it, the next tap-to-focus re-sent a set without it and put the light
+// out while the button still read "Light on".
 $('btn-torch').addEventListener('click', async () => {
   if (!CAM.track) return;
   const on = $('btn-torch').getAttribute('aria-pressed') === 'true';
-  try {
-    await CAM.track.applyConstraints({ advanced: [{ torch: !on }] });
+  if (await applyCameraSettings(CAM.track, { torch: !on })) {
     $('btn-torch').setAttribute('aria-pressed', String(!on));
     $('btn-torch').textContent = !on ? 'Light on' : 'Light';
-  } catch {
+  } else {
     $('btn-torch').hidden = true;
   }
 });
@@ -11779,8 +12303,8 @@ $('file-bulk').addEventListener('change', (e) => {
   const files = Array.from(e.target.files || []);
   e.target.value = '';
   // One photo picked through the pile button is a single photo: it takes the
-  // same path as "Choose an existing photo", with its own frame. Through scan()
-  // it inherited the aligner state of whatever photo came before, and "Adjust
+  // same path as "Choose an existing photo", with its own frame. Through a path
+  // of its own it inherited the aligner state of whatever photo came before, and "Adjust
   // the frame" then reopened — and re-analysed — the PREVIOUS card.
   if (files.length === 1) openAligner(files[0]);
   else if (files.length > 1) runBulk(files);
@@ -11798,6 +12322,10 @@ function scanNextLive() {
   $('btn-shutter').hidden = false;
   $('results').hidden = true;
   $('sec-error').hidden = true;
+  // Not the card just read: automatic capture waits until it has left the view
+  // or another has taken its place (see the swap gate in tick).
+  CAM.awaitingSwap = !!CAM.lastCaptureFingerprint;
+  CAM.clearFrames = 0;
   CAM.armed = true;
   CAM.goodFrames = 0;
   CAM.window = [];
@@ -11820,6 +12348,10 @@ function scanNextLive() {
 $('btn-scan-next').addEventListener('click', scanNextLive);
 
 async function resetToCapture() {
+  // Put down anything still holding the camera — the surface check above all,
+  // which this button is in view beside while it runs — whether or not the
+  // viewfinder is about to be reopened.
+  stopCamera();
   $('results').hidden = true;
   $('sec-bulk').hidden = true;
   $('sec-align').hidden = true;
@@ -11965,6 +12497,9 @@ function setSurfaceHint(text) { $('surface-hint').textContent = text; }
 
 function stopSurfaceCapture() {
   SURF.running = false;
+  // Cancels a capture still being opened: startSurfaceCapture checks this after
+  // each of its waits, as startCamera does for the viewfinder.
+  SURF.seq = (SURF.seq || 0) + 1;
   if (SURF.timer) { clearInterval(SURF.timer); SURF.timer = null; }
   // Put the light out explicitly before dropping the track. Stopping a track is
   // supposed to release the torch and usually does, but a light left burning is
@@ -11991,12 +12526,16 @@ function finishSurfaceCapture() {
   const target = SURF.result;
   stopSurfaceCapture();
 
-  const signal = surfaceSignal(frames);
   // Into the report of the card it was measured against, and only that one —
   // and through replaceSignal, so the summary at the top is redrawn too. It
   // used to update the panel and leave the summary describing the report as
-  // it stood before the capture.
-  if (target && target.report && target === LAST_RESULT) replaceSignal(target, signal);
+  // it stood before the capture. The panel line obeys the same rule: written
+  // unconditionally, a capture that outlived its card put "Measured: not
+  // enough to read" under the next card, whose own row still said it had not
+  // been given a capture.
+  if (!target || target !== LAST_RESULT) return;
+  const signal = surfaceSignal(frames);
+  if (target.report) replaceSignal(target, signal);
   renderSurfaceState(signal);
 }
 
@@ -12101,6 +12640,12 @@ async function startSurfaceCapture() {
   // constraint applies to that dead track perfectly well, which is why the
   // symptom was "it turns the light on and does nothing".
   stopCamera();
+  // This capture's number. Anything that stops the surface check while this is
+  // still waiting on the camera — a photo picked, "Scan another card", or a
+  // second tap that starts another capture — moves it on, and this one then
+  // releases what it opened instead of starting a hidden loop on it.
+  const seq = SURF.seq = (SURF.seq || 0) + 1;
+  const superseded = () => seq !== SURF.seq;
 
   SURF.frames = [];
   SURF.started = Date.now();
@@ -12122,10 +12667,12 @@ async function startSurfaceCapture() {
 
   let stream;
   try { stream = await openCamera(); } catch (err) {
+    if (superseded()) return;
     $('surface-state').textContent =
       'The camera could not be opened (' + ((err && err.name) || 'unknown error') + ').';
     return;
   }
+  if (superseded()) { stream.getTracks().forEach((t) => t.stop()); return; }
   SURF.stream = stream;
   SURF.track = stream.getVideoTracks()[0] || null;
 
@@ -12134,11 +12681,13 @@ async function startSurfaceCapture() {
   video.setAttribute('playsinline', '');
   video.muted = true;
   try { await video.play(); } catch { /* the autoplay attribute covers it */ }
+  if (superseded()) return;   // stopSurfaceCapture has released this stream already
 
   // A steady light source of its own makes the shading move predictably as the
   // card turns. Where the torch cannot be driven — iOS does not expose it —
   // room light and a tilt do the same job, so this is attempted and dropped.
   try { await SURF.track.applyConstraints({ advanced: [{ torch: true }] }); } catch { /* not available */ }
+  if (superseded()) return;
 
   $('surface-view').hidden = false;
   $('btn-surface-start').hidden = true;

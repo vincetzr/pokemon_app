@@ -399,6 +399,9 @@ try {
         const typed = await page.evaluate(() => document.querySelectorAll('#search-results .cand').length);
         await page.evaluate(() => { window.__prev = LAST_RESULT; });
         await page.click('#btn-scan-next');
+        // The feed goes on showing the same card, and the viewfinder does not
+        // read that one again by itself (see viewfinder.mjs) — the shutter does.
+        await page.click('#btn-shutter', { timeout: 5000 }).catch(() => {});
         const second = await waitReport();
         const carried = await page.evaluate(() => ({ value: document.getElementById('search').value,
           listed: document.querySelectorAll('#search-results .cand').length }));
