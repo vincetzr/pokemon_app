@@ -787,6 +787,37 @@ export async function feed(id, opts = {}) {
   });
 }
 
+/**
+ * A live-camera feed in which one card takes another's place under the lens.
+ *
+ *   scenes   in order, { source, frames }: a picture of a card, or no source
+ *            for the empty surface between two cards
+ *
+ * Held steady with the same one-pixel tremor as feed(). A new camera session
+ * starts at the first scene, and the file goes round after the last one.
+ */
+export async function swapFeed(scenes, opts = {}) {
+  const p = { fill: 0.8, bg: 'cloth', width: 1080, height: 1440, fps: 10, seed: 11, ...opts };
+  const named = scenes.map((c) => ({ card: c.source ? relative(FIXTURES, c.source) : null, frames: c.frames }));
+  return cached(keyOf('feed-swap', { ...p, scenes: named, v: 1 }) + '.y4m', async (out) => {
+    const bg = background(p.bg, p.width, p.height, p.seed);
+    const w = y4mWriter(out, p.width, p.height, p.fps);
+    try {
+      for (const { source, frames } of scenes) {
+        const card = source ? await sharp(source).ensureAlpha().resize({ height: Math.round(p.height * p.fill) }).png().toBuffer() : null;
+        const cm = card ? await sharp(card).metadata() : null;
+        for (let k = 0; k < frames; k++) {
+          let img = sharp(bg, { raw: { width: p.width, height: p.height, channels: 3 } });
+          if (card) img = img.composite([{ input: card, left: Math.round((p.width - cm.width) / 2) + (k % 3) - 1, top: Math.round((p.height - cm.height) / 2) + (k % 2) }]);
+          w.frame(await img.removeAlpha().raw().toBuffer());
+        }
+      }
+    } finally {
+      w.close();
+    }
+  });
+}
+
 /* ------------------------------------------------------------------------ */
 /* Prices                                                                     */
 /* ------------------------------------------------------------------------ */

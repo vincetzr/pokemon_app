@@ -13,26 +13,23 @@
  * that the card's own layout is asked — artwork above, attack text below — and
  * if that cannot tell either, the card stays as photographed.
  *
- * The threshold is SCALED BY REGION_NORM, and this suite is what proves it has
- * to be. 0.15 was calibrated on scores that summed the picture terms alone; the
- * written-band terms renormalise every score, compressing every DIFFERENCE by
- * the same factor, so a bare 0.15 is silently 1.55x stricter and readings that
- * separate perfectly well stop clearing it.
+ * That margin is the whole of the matter for a card the build does not carry.
+ * It matches some stranger about as well one way up as the other, and letting
+ * the better of two such readings decide is a coin toss: that is where the
+ * upside-down reports used to come from. So the margin is held to both of the
+ * things it is for: every card the build carries clears it, and no stranger
+ * clears it the wrong way up.
  *
- * Method, as in the suite this replaces: official images with a known
- * orientation, given a tone curve, a colour cast and JPEG at the flattened
- * size, fed to the shipped identify() both ways up. The card set is the
- * matching suite's — the eight fixtures plus every 34th corpus id — so 96
- * readings, six of them of the three fixtures the corpus does not carry. Which
- * way up a card is has a ground truth whether or not the card is known, so
- * they stay in.
+ * Method: official images with a known orientation, given a tone curve, a
+ * colour cast and JPEG at the flattened size, fed to the shipped identify()
+ * both ways up. The eight fixtures and every 68th card of the page's own
+ * corpus, 56 readings. The whole English catalogue is in the build now, so the
+ * card it does not know has to be made: the same card is read again with it
+ * and every card of its name set aside.
  *
  * Full-art cards are measured on their own, from a systematic draw. The layout
  * rule's premise — artwork above, text below — is exactly what a full-art card
- * does not have, and a bar met over ordinary cards says nothing about them. The
- * rule only decides when the match cannot, so they are also read as a card from
- * a set this build does not carry would be: with the card and every card of its
- * name set aside for the reading.
+ * does not have, and a bar met over ordinary cards says nothing about them.
  *
  * Then end to end: real photographs through the file input on an iPad, and the
  * card the report actually draws compared with its official image both ways up
@@ -40,21 +37,15 @@
  * with that image out of reach, where identify() decides alone.
  */
 import { existsSync } from 'node:fs';
-import { artefact, cachePathFor, download, launch, openApp, openDetails, scan, serve, suite } from '../lib.mjs';
+import { artefact, cachePathFor, download, launch, openApp, openDetails, scan, serve, setAside, suite } from '../lib.mjs';
 import { cardImage, FIXTURE_CARDS, photo } from '../fixtures.mjs';
 
 const s = suite('orientation');
 
-/**
- * The matching suite's set: every 34th non-'tcg-' id of the inline corpus,
- * sorted by id (bake of 2026-12). Shared so the two suites measure one set.
- */
+/** Every 68th non-'tcg-' id of the inline corpus, sorted by id (bake of 2026-12). */
 const EXTRA = [
-  'base1-1', 'base1-38', 'base1-69', 'base2-1', 'base2-40', 'base3-13', 'base3-44', 'base5-19',
-  'base5-5', 'base5-80', 'base6-26', 'base6-57', 'base6-88', 'cel25-6', 'neo1-26', 'neo1-57',
-  'neo1-88', 'sm115-29', 'sm115-6', 'sv3pt5-117', 'sv3pt5-148', 'sv3pt5-179', 'sv3pt5-22', 'sv3pt5-53',
-  'sv3pt5-84', 'sv8pt5-114', 'sv8pt5-145', 'sv8pt5-176', 'sv8pt5-44', 'sv8pt5-75', 'swsh12pt5-105', 'swsh12pt5-136',
-  'swsh12pt5-22', 'swsh12pt5-53', 'swsh12pt5-84', 'swsh45-25', 'swsh45-56', 'xy12-11', 'xy12-39', 'xy12-7',
+  'base1-1', 'base1-69', 'base2-40', 'base3-44', 'base5-5', 'base6-26', 'base6-88', 'neo1-26', 'neo1-88', 'sm115-6',
+  'sv3pt5-148', 'sv3pt5-22', 'sv3pt5-84', 'sv8pt5-145', 'sv8pt5-44', 'swsh12pt5-105', 'swsh12pt5-22', 'swsh12pt5-84', 'swsh45-56', 'xy12-39',
 ];
 
 /**
@@ -70,8 +61,11 @@ const FULL_ART = [
   'sv8pt5-149', 'sv8pt5-157', 'sv8pt5-165', 'sv8pt5-173', 'swsh12pt5-147', 'swsh12pt5-155', 'swsh45-67', 'xy12-101',
 ];
 
-/** The threshold as first calibrated, on the picture terms alone. */
-const BARE = 0.15;
+/** The ordinary cards also read as strangers: the fixtures, and every other one of the rest. */
+const STRANGERS = [...FIXTURE_CARDS, ...EXTRA.filter((_, i) => i % 2 === 0)];
+
+/** Two cards the page itself does not carry, taken out of the catalogue for the scans at the end. */
+const UNKNOWN = ['xy7-54', 'sm12-241'];
 
 /** The bar the layout rule was held to before: right at least nine times in ten when it speaks. */
 const LAYOUT_BAR = 0.9;
@@ -174,8 +168,6 @@ function read(page, url, { turns = [false, true], without = null } = {}) {
   }, { url, turns, without });
 }
 
-/** identify()'s rule, at a chosen threshold: the match if it is decisive, else the layout, else as shot. */
-const decide = (r, t) => (Math.abs(r.margin) >= t ? r.margin > 0 : r.layout !== null ? !r.layout : false);
 const tag = (r) => r.id + (r.turned ? ' half-turned' : ' upright');
 const said = (layout) => (layout === null ? 'no opinion' : layout ? 'says upright' : 'says half-turned');
 const why = (r) => tag(r) + ' (margin ' + Math.abs(r.margin).toFixed(3) + ', layout ' + said(r.layout) + ')';
@@ -263,87 +255,60 @@ const unavailable = [];
 }
 
 const server = await serve();
-const browser = await launch();
+const browser = await launch(), second = await launch();
 try {
   const app = await openApp(browser, server, { shards: true, device: 'iPad Pro 11' });
   const { page } = app;
+  // Everything is asked of two pages at once, a browser each because two pages of
+  // one browser wait for each other: a reading is half a second of arithmetic
+  // and a scan three, and there are some two hundred of them.
+  const beside = await openApp(second, server, { shards: true, device: 'iPad Pro 11' });
+  const pages = [page, beside.page];
+  /** Every job done by whichever page is free; the results in the order the jobs were given. */
+  const share = async (targets, jobs, work) => {
+    const out = [];
+    let next = 0;
+    await Promise.all(targets.map(async (target) => {
+      while (next < jobs.length) { const i = next++; out[i] = await work(target, jobs[i]); }
+    }));
+    return out;
+  };
   const everyId = [...images.keys()];
   const env = await page.evaluate((ids) => ({
-    margin: CONFIDENT_MATCH_MARGIN, norm: REGION_NORM,
+    margin: CONFIDENT_MATCH_MARGIN,
     present: ids.filter((i) => CARDS.some((c) => c.id === i)),
   }), everyId);
 
   async function readAll(ids, opts = {}) {
-    const out = [];
-    for (const id of ids) {
-      if (!images.has(id)) continue;
+    const rows = await share(pages, ids.filter((id) => images.has(id)), async (target, id) => {
       try {
         const o = typeof opts === 'function' ? opts(id) : opts;
-        for (const r of await read(page, server.fixtureUrl(images.get(id)), o)) out.push({ id, ...r });
+        return (await read(target, server.fixtureUrl(images.get(id)), o)).map((r) => ({ id, ...r }));
       } catch (err) {
         unavailable.push(id);
         console.log('  could not read ' + id + ': ' + err.message.split('\n')[0]);
+        return [];
       }
-    }
-    return out;
+    });
+    return rows.flat();
   }
 
-  /* ---------- the threshold ------------------------------------------------ */
-  s.section('the threshold');
-  s.check('CONFIDENT_MATCH_MARGIN is 0.15 x REGION_NORM, not a bare 0.15 (guards a calibrated constant)',
-    Math.abs(env.margin - BARE * env.norm) < 1e-12 && env.margin < BARE,
-    env.margin.toFixed(4) + ' = 0.15 x ' + env.norm.toFixed(4));
-
-  /* ---------- the matching set, both ways up -------------------------------- */
-  const t0 = Date.now();
+  /* ---------- cards the build carries, both ways up -------------------------- */
   const main = await readAll([...FIXTURE_CARDS, ...EXTRA]);
   const mainCards = [...new Set(main.map((r) => r.id))];
-  const absent = mainCards.filter((id) => !env.present.includes(id));
-  s.section('both ways up: ' + mainCards.length + ' cards (' + absent.length + ' the corpus does not carry: ' +
-    absent.join(', ') + ') = ' + main.length + ' readings, ' + ((Date.now() - t0) / 1000).toFixed(0) + 's');
-  const mags = main.filter((r) => env.present.includes(r.id)).map((r) => Math.abs(r.margin)).sort((a, b) => a - b);
-  const at = (q) => (mags.length ? mags[Math.floor(mags.length * q)].toFixed(3) : '—');
-  console.log('  REGION_NORM ' + env.norm.toFixed(4) + '   |margin| on known cards: min ' + at(0) +
-    '  p25 ' + at(0.25) + '  median ' + at(0.5) +
-    (main.every((r) => r.observed) ? '' : '   (identify() did not ask for every input; the rest were asked for directly)'));
+  const absent = everyId.filter((id) => !env.present.includes(id));
+  s.section('both ways up: ' + mainCards.length + ' cards, ' + main.length + ' readings');
+  s.check('the build carries every card in the set, and each reading asked for both ways up', absent.length === 0 && main.length === mainCards.length * 2 &&
+    main.every((r) => r.observed || Math.abs(r.margin) >= env.margin), absent.length ? 'not carried: ' + absent.join(', ') : main.length + ' readings');
 
-  const L = layoutRecord(main);
-  s.check('the card-layout rule is right when it has an opinion (9 in 10 or better)',
-    L.spoke > 0 && L.right / L.spoke >= LAYOUT_BAR, L.detail);
+  const least = main.reduce((a, b) => (Math.abs(b.margin) < Math.abs(a.margin) ? b : a));
+  const timid = main.filter((r) => (r.turned ? r.margin : -r.margin) < env.margin);
+  s.check('every one of them is told by the match alone, by more than the margin asked for', timid.length === 0,
+    (main.length - timid.length) + '/' + main.length + ' by ' + env.margin + ' or more; ' + (timid.length ? 'not: ' + timid.map(why).join(', ') : 'the least: ' + why(least)));
 
-  // A counterfactual cannot be read off the product, so it is computed with
-  // identify()'s rule — and only trusted if that rule, at the shipped
-  // threshold, reproduces what identify() actually did on every reading.
-  const bare = main.filter((r) => decide(r, BARE) !== r.turned);
-  const unmodelled = main.filter((r) => decide(r, env.margin) !== r.halfTurned);
-  s.check('at a bare 0.15 at least one card would be shown upside down: the regression guarded',
-    bare.length > 0 && unmodelled.length === 0,
-    (main.length - bare.length) + '/' + main.length + ' at 0.15' + (bare.length ? '; wrong: ' + bare.map(why).join(', ') : '') +
-    (unmodelled.length ? '; the rule modelled here disagrees with identify() on ' + unmodelled.map(tag).join(', ') : ''));
-
-  // The contract, as the page states it: a card the match can place is
-  // always shown the right way up; a card it cannot place (one this build does
-  // not carry) is turned only on evidence — the layout rule speaking — and
-  // otherwise left as photographed, because "people hold cards upright" is the
-  // fallback the page chose. So an absent card held upright must never be
-  // turned over, and one held upside down is turned when the layout can tell.
-  // One that gives no evidence either way stays as photographed; that is
-  // listed, not failed — it is the cost of not turning full-art cards over.
-  const carried = main.filter((r) => env.present.includes(r.id));
-  const away = main.filter((r) => !env.present.includes(r.id));
-  const scaled = carried.filter((r) => decide(r, env.margin) !== r.turned);
-  s.check('at the scaled threshold every card the build carries is shown the right way up', scaled.length === 0,
-    (carried.length - scaled.length) + '/' + carried.length + (scaled.length ? '; wrong: ' + scaled.map(why).join(', ') : ''));
-
-  const live = carried.filter((r) => r.halfTurned !== r.turned);
-  const awayWrong = away.filter((r) => r.halfTurned !== r.turned && (!r.turned || r.layout !== null));
-  const awayUndecided = away.filter((r) => r.halfTurned !== r.turned && r.turned && r.layout === null);
-  s.check('the shipped identify() returns every card the right way up, and never turns an absent card on no evidence',
-    live.length === 0 && awayWrong.length === 0,
-    (carried.length - live.length) + '/' + carried.length + ' carried' + (live.length ? '; wrong: ' + live.map(why).join(', ') : '') +
-    '; absent ' + (away.length - awayWrong.length - awayUndecided.length) + '/' + away.length + ' right' +
-    (awayWrong.length ? '; WRONG: ' + awayWrong.map(why).join(', ') : '') +
-    (awayUndecided.length ? '; left as photographed with no evidence either way: ' + awayUndecided.map((r) => r.id).join(', ') : ''));
+  const live = main.filter((r) => r.halfTurned !== r.turned);
+  s.check('identify() returns every one the right way up', live.length === 0,
+    (main.length - live.length) + '/' + main.length + (live.length ? '; wrong: ' + live.map(why).join(', ') : ''));
 
   const pairs = mainCards.map((id) => main.filter((r) => r.id === id)).filter((p) => p.length === 2);
   const renamed = pairs.filter(([a, b]) => a.named !== b.named);
@@ -362,36 +327,49 @@ try {
   const fullLive = full.filter((r) => r.halfTurned !== r.turned);
   s.check('identify() returns every full-art card the right way up', full.length > 0 && fullLive.length === 0,
     (full.length - fullLive.length) + '/' + full.length + (fullLive.length ? '; wrong: ' + fullLive.map(why).join(', ') : ''));
-  // Where the layout rule actually decides: a card the match cannot place.
-  // Every card from a set this build does not carry is in that position, so
-  // each card here is read with it and every card of its name set aside. Held
-  // upright, nothing should turn it — "people hold cards upright" is the
-  // fallback the page itself chose.
-  const unknown = await readAll(FULL_ART, (id) => ({ turns: [false], without: id }));
-  const overturned = unknown.filter((r) => r.halfTurned);
-  s.check('a full-art card the corpus does not carry, photographed upright, is left upright',
-    unknown.length > 0 && overturned.length === 0,
-    (unknown.length - overturned.length) + '/' + unknown.length + ' left upright' +
-    (overturned.length ? '; turned upside down: ' + overturned.map((r) => r.id + ' (margin ' + Math.abs(r.margin).toFixed(3) +
-      ', layout ' + said(r.layout) + ', named as ' + r.named + ')').join(', ') : ''));
+
+  /* ---------- cards the build does not carry --------------------------------- */
+  // Where the layout rule actually decides. A card the match cannot place is
+  // turned over only on evidence, and otherwise left as photographed, because
+  // people hold cards upright. So one held upright must never be turned, and
+  // one held upside down is turned when its layout can tell. One that gives no
+  // evidence either way stays as it is; that is listed, not failed.
+  const strange = await readAll(STRANGERS, (id) => ({ without: id }));
+  const strangeArt = await readAll(FULL_ART, (id) => ({ without: id }));
+  const strangers = [...strange, ...strangeArt];
+  s.section('cards the build does not carry: ' + strangers.length + ' readings, each with every card of its name set aside');
+  // Set too low, the better of two readings of a stranger wins however slight its lead.
+  const sure = strangers.filter((r) => Math.abs(r.margin) >= env.margin), misled = sure.filter((r) => (r.margin > 0) !== r.turned);
+  const tossed = strangers.filter((r) => (r.margin > 0) !== r.turned);
+  s.check('where the match speaks by more than the margin about a card it does not know, it is right', sure.length > 0 && misled.length === 0,
+    misled.length ? 'misled: ' + misled.map(why).join(', ') : sure.length + ' readings; below it, it would have been wrong on ' + (tossed.map(tag).join(', ') || 'none'));
+  const L = layoutRecord(strange);
+  s.check('the card-layout rule is right when it has an opinion (9 in 10 or better)',
+    L.spoke >= strange.length / 4 && L.right / L.spoke >= LAYOUT_BAR, L.detail);
+  const ordinary = strange.filter((r) => !r.turned && r.halfTurned);
+  s.check('an ordinary card photographed upright is left upright', strange.length > 0 && ordinary.length === 0,
+    ordinary.length ? 'turned upside down: ' + ordinary.map(why).join(', ') : strange.length / 2 + ' left upright');
+  const overturned = strangeArt.filter((r) => !r.turned && r.halfTurned);
+  s.check('and so is a full-art one', strangeArt.length > 0 && overturned.length === 0,
+    overturned.length ? 'turned upside down: ' + overturned.map(why).join(', ') : strangeArt.length / 2 + ' left upright');
+  const down = strange.filter((r) => r.turned), silent = down.filter((r) => !r.halfTurned && r.layout === null && Math.abs(r.margin) < env.margin);
+  const missed = down.filter((r) => !r.halfTurned && !silent.includes(r));
+  s.check('one photographed upside down is turned wherever its layout can tell', missed.length === 0 && down.some((r) => r.halfTurned && Math.abs(r.margin) < env.margin),
+    down.filter((r) => r.halfTurned).length + ' of ' + down.length + ' turned; ' + (missed.length ? 'MISSED: ' + missed.map(why).join(', ')
+      : 'no evidence either way: ' + (silent.map((r) => r.id).join(', ') || 'none')));
 
   /* ---------- in the report ---------------------------------------------------- */
-  // Upside down, only the cards the corpus carries are asked of: with no
-  // confident match and nothing to compare against, an unknown card is turned
-  // only if its layout says so and is otherwise left as photographed, by
-  // design. Upright, every card is — nothing may turn a card that was the
-  // right way up.
+  // Upright, cards the build does not know are scanned as well: nothing may
+  // turn a card that was the right way up.
   s.section('in the report: photographs through the file input, on an iPad');
   const known = FIXTURE_CARDS.filter((id) => env.present.includes(id) && images.has(id));
   const urlOf = (id) => server.fixtureUrl(images.get(id));
-  const run = async (target, ids, angle) => {
-    const rows = [];
-    for (const id of ids) rows.push([id, await shown(target, await photo(id, { angle }), urlOf(id))]);
-    return rows;
-  };
-  const upside = await run(page, known, 180);
-  const sideways = [...await run(page, known, 90), ...await run(page, known, 270)];
-  const upright = await run(page, FIXTURE_CARDS.filter((id) => images.has(id)), 0);
+  const run = (targets, jobs) => share(targets, jobs, async (target, [id, angle]) =>
+    [id + (angle % 180 ? '@' + angle : ''), await shown(target, await photo(id, { angle }), urlOf(id)), id]);
+  const upside = await run(pages, known.map((id) => [id, 180]));
+  // The detector cannot tell the two sideways ways from each other, so half the cards lie on each side.
+  const sideways = await run(pages, known.map((id, i) => [id, i % 2 ? 270 : 90]));
+  const upright = await run(pages, FIXTURE_CARDS.filter((id) => images.has(id)).map((id) => [id, 0]));
 
   s.check('photographed upside down, each card is shown the right way up',
     upside.length > 0 && upside.every(([, o]) => drawnUpright(o)), 'agreement upright/half-turned: ' + agreement(upside));
@@ -399,7 +377,7 @@ try {
     upside.filter(([, o]) => o.saysTurned).length + '/' + upside.length + ' say so');
   s.check('photographed on its side, each card is shown the right way up',
     sideways.length > 0 && sideways.every(([, o]) => drawnUpright(o)),
-    agreement(sideways.map(([id, o], i) => [id + (i < known.length ? '@90' : '@270'), o])));
+    agreement(sideways));
   s.check('photographed upright, every card is left upright and nothing says it was turned',
     upright.length > 0 && upright.every(([, o]) => drawnUpright(o) && !o.halfTurned && !o.saysTurned),
     agreement(upright) + (upright.some(([, o]) => o.halfTurned || o.saysTurned)
@@ -408,22 +386,28 @@ try {
   s.check('upside down, the report names the card it names upright',
     upside.length > 0 && upside.every(([id, o]) => o.named && o.named === uprightName[id]),
     upside.map(([id, o]) => id + ' ' + o.named + (o.named === uprightName[id] ? '' : ' (upright: ' + uprightName[id] + ')')).join('  '));
-  const errors = [...app.errors];
-  await app.close();
-
-  const offline = await openApp(browser, server, { shards: true, device: 'iPad Pro 11', references: 'missing' });
-  const alone = await run(offline.page, known, 180);
+  const gone = await setAside(page, UNKNOWN);
+  await beside.close();
+  const offline = await openApp(second, server, { shards: true, device: 'iPad Pro 11', references: 'missing' });
+  const [strays, alone] = await Promise.all([
+    run([page], UNKNOWN.map((id) => [id, 0])),
+    run([offline.page], known.filter((_, i) => i % 2).map((id) => [id, 180])),
+  ]);
+  s.check('and a card the build does not know, photographed upright, is left upright too', gone === UNKNOWN.length &&
+    strays.every(([id, o]) => drawnUpright(o) && !o.halfTurned && !o.saysTurned && o.named !== id), agreement(strays));
   s.check('with the official image out of reach, identify() alone still turns them the right way up',
     alone.length > 0 && alone.every(([, o]) => drawnUpright(o) && o.halfTurned), 'agreement upright/half-turned: ' + agreement(alone));
-  errors.push(...offline.errors);
+  const errors = [...app.errors, ...beside.errors, ...offline.errors];
+  await app.close();
   await offline.close();
 
   if (unavailable.length) s.skip('every card in the set could be read', [...new Set(unavailable)].join(' '));
   s.check('no page errors', errors.length === 0, errors[0]);
 
-  artefact('orientation', { env, main, full, unknown, upside, sideways, upright, alone, unavailable });
+  artefact('orientation', { env, main, full, strange, strangeArt, strays, upside, sideways, upright, alone, unavailable });
 } finally {
   await browser.close();
+  await second.close();
   await server.close();
 }
 s.finish();

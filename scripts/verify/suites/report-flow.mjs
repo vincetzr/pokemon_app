@@ -1,165 +1,458 @@
 /**
- * The report as the owner asked for it: the price chart and the authenticity,
- * on screen, without hunting — and a way to scan the next card.
+ * What follows what: a card picked, a photo after a photo, Back and Forward,
+ * and a pile gone through card by card.
  *
- * Every check here was a fault found on an iPad viewport: after a confident
- * scan the chart stayed behind a closed fold and a tap; the summary told the
- * reader to "tap it below" with nothing below to tap; a tapped card's price
- * opened thousands of pixels off-screen; after any photo there was no control
- * that started another scan; an absent card was listed as its nearest stranger
- * at "99% sure"; two quick taps drew one card's history under the other's.
+ * What one report says is checked elsewhere (summary, pricing, authenticity),
+ * and how it is laid out in report-ui. Here it is the way from one thing to the
+ * next, where this page has gone wrong before:
+ *
+ *  - two quick taps drew one card's history under the other's name, and a
+ *    tapped card's price opened thousands of pixels off the screen;
+ *  - after any photo there was no control that started another scan;
+ *  - a button that closed a report left its step in the history, so that the
+ *    next press of Back did nothing;
+ *  - one photo picked through the pile button reported the card before it;
+ *  - a detector that threw left the page on its progress panel for good.
+ *
+ * Nothing that is slow here is slow by a clock. An answer is held back until
+ * the check lets it go, and is then waited for, so that "it never landed" is
+ * said of an answer that did come.
  */
-import { launch, openApp, scan, serve, suite, textOf } from '../lib.mjs';
-import { photo, wornCard } from '../fixtures.mjs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { GENERATED_DIR, isVisible, launch, liveRecord, openApp, openDetails, scan, serve, setAside, suite, textOf } from '../lib.mjs';
+import { cardBack, covered, photo, priceArchive, priceToday, wornCard } from '../fixtures.mjs';
 
 const s = suite('report-flow');
+
+/** A file picked as a photo that is not an image. */
+function notAPhoto() {
+  mkdirSync(GENERATED_DIR, { recursive: true });
+  const file = join(GENERATED_DIR, 'not-a-photo-v1.jpg');
+  if (!existsSync(file)) writeFileSync(file, 'This is a text file, not a photograph.\n');
+  return file;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Reading the page                                                           */
+/* ------------------------------------------------------------------------ */
+
+/** The three answers, and everything under them that is about one card, as they stand on the page. */
+const read = (page) => page.evaluate(() => {
+  const el = (id) => document.getElementById(id), t = (x) => (x ? x.textContent.replace(/\s+/g, ' ').trim() : '');
+  const row = [...document.querySelectorAll('#checks li')].find((li) => /^Back of the card/.test(t(li.querySelector('b'))));
+  const on = (id) => t(document.querySelector('#' + id + ' .chip[aria-pressed=true] span'));
+  const svg = document.querySelector('#history-panel svg');
+  return {
+    name: t(el('sum-name')), set: t(el('sum-set')), what: t(el('sum-what')), worth: t(el('sum-worth')), real: t(el('sum-real')), next: t(el('sum-next')),
+    big: t(document.querySelector('#sum-worth .big')), state: el('sec-price').hidden ? 'hidden' : el('sec-price').dataset.state, now: el('price-now').getClientRects().length ? t(el('price-now')) : '',
+    printing: on('price-printings'), condition: on('price-conditions'), chart: svg ? svg.getAttribute('aria-label') : '',
+    verdict: t(el('verdict-blurb')), checks: [...document.querySelectorAll('#checks li')].map((li) => t(li) + ' ' + li.dataset.state).join(' | '),
+    back: row ? { state: row.dataset.state, says: t(row) } : null,
+    list: [...document.querySelectorAll('#candidates .cand')].map((b) => t(b.querySelector('.nm')) + ' · ' + t(b.querySelector('.mt'))),
+    picked: [...document.querySelectorAll('.cand[aria-pressed=true]')].map((b) => t(b.querySelector('.nm')) + ' · ' + t(b.querySelector('.mt'))),
+  };
+});
+
+const pile = (page) => page.evaluate(() => {
+  const t = (x) => (x ? x.textContent.replace(/\s+/g, ' ').trim() : '');
+  return { intro: t(document.getElementById('bulk-intro')), foot: t(document.getElementById('bulk-foot')),
+    rows: [...document.querySelectorAll('#bulk-list li')].map((li) => ({ name: t(li.querySelector('.nm')), line: t(li.querySelector('.mt')),
+      warn: [...li.querySelectorAll('.mt.warn')].map(t).join(' | '), price: t(li.querySelector('.val span')), basis: t(li.querySelector('.val small')) })) };
+});
+
+const amount = (text) => Number(((/\$\s?([\d,]*\d(?:\.\d+)?)/.exec(text) || [])[1] || 'x').replace(/,/g, ''));
+/** Is the figure in this text that amount, as the page rounds it: whole dollars from $100, cents below? */
+const reads = (text, want) => Math.abs(amount(text) - want) <= (want >= 100 ? 0.5 : 0.005) + 1e-6;
+const market = (id, printing) => liveRecord(id).pricing.tcgplayer[printing].marketPrice;
+
+const until = (page, fn, arg, timeout = 5000) => page.waitForFunction(fn, arg, { timeout }).then(() => true, () => false);
+const priced = (page) => until(page, () => {
+  const p = document.getElementById('sec-price');
+  return p.hidden || (p.dataset.state && p.dataset.state !== 'pending');
+}, null, 30000);
+/** Wait for a smooth scroll to come to rest: five frames in a row in the same place. */
+const scrollRest = (page) => page.evaluate(() => new Promise((done) => {
+  let last = -1, same = 0, left = 300;
+  const look = () => {
+    same = scrollY === last ? same + 1 : 0;
+    last = scrollY;
+    if (same >= 5 || !left--) done(); else requestAnimationFrame(look);
+  };
+  look();
+}));
+
+/**
+ * Where the three answers have come to rest: { top, on } with `on` true once
+ * all of them are on the screen, which is waited for, because the page scrolls
+ * to them smoothly and at its own pace.
+ */
+async function answersAt(page) {
+  const on = await until(page, () => {
+    const r = document.getElementById('sec-summary').getBoundingClientRect();
+    return r.top > -2 && r.bottom <= innerHeight;
+  });
+  await scrollRest(page);
+  return page.evaluate((on) => { const r = document.getElementById('sec-summary').getBoundingClientRect(); return { on: on && r.top > -2 && r.bottom <= innerHeight, top: Math.round(r.top) }; }, on);
+}
+
+/** Scan a photo and read the report once its price is in; null where there was no report. */
+async function report(page, file) {
+  const r = await scan(page, file);
+  if (r.outcome !== 'report') return null;
+  await priced(page);
+  return read(page);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Where the reader is, and Back                                              */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * What is on the screen: 'inspector', 'aligner', 'error', 'report', 'pile' or
+ * 'scanner'; 'left' once Back has gone past the page (see mark).
+ */
+const place = (page) => page.evaluate(() => {
+  if (history.state && history.state.before) return 'left';
+  const on = (id) => document.getElementById(id).getClientRects().length > 0;
+  return on('inspector') ? 'inspector' : on('sec-align') ? 'aligner' : on('sec-error') ? 'error' : on('results') ? 'report' : on('sec-bulk') ? 'pile'
+    : on('capture-target') ? 'scanner' : 'nothing';
+});
+
+/**
+ * Start a history of its own for what follows. An entry of ours stands for the
+ * page the reader came from, so that a Back that leaves the scanner can be told
+ * from one that does nothing, without loading the page again to find out.
+ */
+const mark = (page) => page.evaluate(() => { history.pushState({ before: true }, ''); history.pushState(null, ''); });
+
+/** Go through the history by one step, and say where that led. */
+async function step(page, by) {
+  await page.evaluate((n) => new Promise((done) => {
+    const late = setTimeout(done, 2000);
+    addEventListener('popstate', () => { clearTimeout(late); setTimeout(done, 0); }, { once: true });
+    history.go(n);
+  }), by);
+  return place(page);
+}
+/** Press Back until the scanner is left, and list what each press led to. A press that changes nothing shows as the same place twice. */
+async function backOut(page) {
+  const trail = [await place(page)];
+  while (trail[trail.length - 1] !== 'left' && trail.length < 8) trail.push(await step(page, -1));
+  return trail.join(' > ');
+}
+const same = (what, got, want) => s.check(what, got === want, got);
+
+/** "Scan another card", and the step it retires with it: that lands a moment after the press. */
+async function another(page) {
+  if (!await isVisible(page, '#btn-reset')) return 'no button';
+  await page.click('#btn-reset');
+  await until(page, () => history.state === null, null, 2000);
+  return place(page);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Working it                                                                 */
+/* ------------------------------------------------------------------------ */
+
+/** An answer held back until it is let go, which knows whether it was asked for. */
+function hold() {
+  const h = { asked: false };
+  const gate = new Promise((r) => { h.letGo = r; });
+  h.wait = () => { h.asked = true; return gate; };
+  return h;
+}
+
+/** Tap a card in the list, or one looked up by name and number. */
+const inList = (page, words) => page.locator('#candidates .cand').filter({ hasText: words }).first();
+async function lookUp(page, query, words) {
+  await openDetails(page);
+  await page.fill('#search', query);
+  return page.locator('#search-results .cand').filter({ hasText: words }).first();
+}
+/** Wait until the comparison with the official picture of the card picked last has landed. */
+const compared = (page) => until(page, () => {
+  const r = LAST_RESULT.report.signals.find((x) => x.id === 'reference');
+  return !!r && !r.pending;
+}, null, 30000);
+
+const row = (p, name) => p.rows.find((r) => r.name === name) || { name: 'no such row', line: '', warn: '', price: '', basis: '' };
+async function openRow(page, name) {
+  await page.evaluate(() => { window.__prev = LAST_RESULT; });
+  await page.locator('#bulk-list li').filter({ has: page.locator('.nm', { hasText: new RegExp('^' + name + '$') }) }).first().locator('button').click();
+  await until(page, () => !document.getElementById('sec-error').hidden || (LAST_RESULT !== __prev && !document.getElementById('results').hidden), null, 60000);
+  await priced(page);
+  return read(page);
+}
+async function scanPile(page, files) {
+  await page.setInputFiles('#file-bulk', files);
+  await until(page, () => !document.getElementById('sec-bulk').hidden, null, 120000);
+  return pile(page);
+}
+
 const server = await serve();
 const browser = await launch();
-
-const vis = (page, sel) => page.evaluate((q) => {
-  const el = document.querySelector(q);
-  if (!el || el.closest('[hidden]')) return false;
-  const d = el.closest('details');
-  if (d && !d.open && !el.matches('summary')) return false;
-  const r = el.getBoundingClientRect();
-  return r.width > 0 && r.height > 0;
-}, sel);
-const topOf = (page, sel) => page.evaluate((q) => { const el = document.querySelector(q); return el ? el.getBoundingClientRect().top + scrollY : null; }, sel);
-const inDetails = (page, sel) => page.evaluate((q) => !!document.querySelector(q).closest('#report-details'), sel);
-
 try {
-  const app = await openApp(browser, server, { shards: true, device: 'iPad Pro 11' });
+  // What the price service, the archive and the picture servers wait for before they answer. Nothing, unless a check says so.
+  const slow = { price: () => null, archive: () => null, picture: () => null };
+  const app = await openApp(browser, server, { shards: true, device: 'iPad Pro 11',
+    prices: async (id) => { await slow.price(id); return priceToday(id); },
+    references: async (url) => { await slow.picture(url); return null; } });
   const { page } = app;
-
-  /* ---------- a confident scan: price and chart, no tap ------------------- */
-  s.section('a confident scan');
-  const r1 = await scan(page, await photo('base1-4'));
-  await page.waitForFunction(() => !document.getElementById('sec-price').hidden, null, { timeout: 15000 }).catch(() => {});
-  await page.waitForFunction(() => !document.getElementById('sec-history').hidden, null, { timeout: 30000 }).catch(() => {});
-  s.check('the card is named at once', r1.summary && r1.summary.top[0].id === 'base1-4' &&
-    /Charizard/.test(await textOf(page, '#sum-worth')), r1.summary && r1.summary.top[0].probability);
-  s.check('its price opens by itself, without a tap', await vis(page, '#sec-price'), await textOf(page, '#price-as-card'));
-  s.check('and so does its price chart', await vis(page, '#sec-history') && await page.evaluate(() => !!document.querySelector('#history-panel svg')),
-    (await textOf(page, '#history-panel') || '').slice(0, 60));
-  const order = { summary: await topOf(page, '#sec-summary'), price: await topOf(page, '#sec-price'),
-    history: await topOf(page, '#sec-history'), verdict: await topOf(page, '#sec-verdict') };
-  s.check('in the order asked for: summary, price, chart, then authenticity',
-    order.summary < order.price && order.price < order.history && order.history < order.verdict, JSON.stringify(order));
-  const worth = await textOf(page, '#sum-worth');
-  s.check('the summary no longer points at a tap that is not there', !/Tap it below/.test(worth), worth.slice(0, 90));
-  // Base and Shadowless are the same picture, so this card is named and its
-  // printing asked: the printings to choose between are the next thing to do,
-  // and sit right under the summary rather than folded away.
-  const placed = await page.evaluate(() => ({
-    afterSummary: document.getElementById('sec-summary').nextElementSibling === document.getElementById('sec-identify'),
-    asks: /not which PRINTING/.test(document.getElementById('sum-worth').textContent),
-  }));
-  s.check('a printing in doubt puts the printings to choose between right under the summary',
-    placed.asks && placed.afterSummary && !(await inDetails(page, '#candidates')), JSON.stringify(placed));
-  const settledScan = await scan(page, await photo('swsh45-18'));
-  await page.waitForFunction(() => !document.getElementById('sec-price').hidden, null, { timeout: 15000 }).catch(() => {});
-  s.check('a card settled outright keeps the candidate list folded away as working',
-    settledScan.summary && settledScan.summary.top[0].id === 'swsh45-18' && await inDetails(page, '#candidates') &&
-      !(await page.evaluate(() => document.getElementById('report-details').open)),
-    settledScan.summary && settledScan.summary.top[0].id + ' ' + settledScan.summary.top[0].probability.toFixed(3));
-  await scan(page, await photo('base1-4'));
-  s.check('the frame offer is not shown once the official image confirmed it',
-    await page.evaluate(() => {
-      const ok = (LAST_RESULT.report.signals || []).some((x) => x.id === 'reference' && x.status === 'ok');
-      return !ok || document.getElementById('sec-reframe').hidden;
-    }));
-
-  /* ---------- the next card ------------------------------------------------ */
-  s.section('scanning another');
-  s.check('after a photo there is a visible way to scan another card', await vis(page, '#btn-reset'), await textOf(page, '#btn-reset'));
-  await page.click('#btn-reset');
-  await page.waitForTimeout(300);
-  s.check('and it brings back the ways to pick a photo', await vis(page, '#btn-library'));
-
-  /* ---------- a card absent from the build ---------------------------------- */
-  s.section('a card that is not in the build');
-  const absent = await wornCard('sm12-241');   // Cosmic Eclipse is not baked in
-  await scan(page, await photo('sm12-241', { source: absent.path }));
-  const rowsSure = await page.evaluate(() => [...document.querySelectorAll('#candidates .cand')].map((b) => b.textContent.replace(/\s+/g, ' ')));
-  s.check('its nearest strangers are not listed as "% sure"', rowsSure.length > 0 && rowsSure.every((t) => !/sure/.test(t)), rowsSure[0]);
-  const scale = await textOf(page, '#id-scale');
-  s.check('and the page says the ranking is by resemblance only', /resemblance only/.test(scale) && !/means what it sounds like/.test(scale), scale.slice(0, 80));
-  s.check('no price is quoted for it', !(await vis(page, '#sec-price')) && /could not settle/.test(await textOf(page, '#sum-worth')));
-  s.check('the list to pick from sits right under the summary, outside the fold',
-    !(await inDetails(page, '#candidates')) && await vis(page, '#candidates') &&
-    (await topOf(page, '#sec-identify')) < (await topOf(page, '#sec-verdict')));
-  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
-  await page.click('#candidates .cand');
-  await page.waitForTimeout(900);
-  const priceTop = await page.evaluate(() => document.getElementById('sec-price').getBoundingClientRect().top);
-  const vh = await page.evaluate(() => innerHeight);
-  s.check('tapping one opens its price ON SCREEN', await vis(page, '#sec-price') && priceTop > -40 && priceTop < vh * 0.6, 'price top ' + Math.round(priceTop) + ' of ' + vh);
-
-  /* ---------- two quick taps: only the second draws ---------------------- */
-  s.section('two quick taps');
-  // Hold the FIRST tapped card's history bucket back, so it lands last.
-  const first = await page.evaluate(() => [...document.querySelectorAll('#candidates .cand')].length);
-  const ids = await page.evaluate(() => LAST_RESULT.candidates.slice(0, 2).map((c) => c.card.id));
-  const bucketOf = (id) => page.evaluate((x) => (typeof historyBucket === 'function' ? historyBucket(x) : null), id);
-  let delayed = 0;
-  await app.ctx.route('**/history/hist-*.json', async (route) => {
-    delayed++;
-    if (delayed === 1) await new Promise((r) => setTimeout(r, 2500));
-    route.continue();
+  await app.ctx.route(/\/history\/(?:hist|cat)-\d+\.json/, async (route) => {
+    await slow.archive(/((?:hist|cat)-\d+\.json)/.exec(route.request().url())[1]);
+    return route.continue().catch(() => {});
   });
-  await page.evaluate(() => { HISTORY_CACHE.clear(); });
-  const cands = await page.$$('#candidates .cand');
-  if (first >= 2 && cands.length >= 2) {
-    await cands[0].click();
-    await page.waitForTimeout(100);
-    await cands[1].click();
-    await page.waitForTimeout(4000);
-    const charts = await page.evaluate(() => document.querySelectorAll('#history-panel svg').length);
-    const asCard = await textOf(page, '#price-as-card');
-    const pressed = await page.evaluate(() => [...document.querySelectorAll('#candidates .cand')].findIndex((b) => b.getAttribute('aria-pressed') === 'true'));
-    s.check('a slow history for the first tap never draws under the second', charts <= 1, charts + ' chart(s); ' + ids.join(' then '));
-    s.check('and the price shown is for the card tapped last', pressed === 1, 'pressed #' + pressed + ' — ' + asCard);
-  } else {
-    s.skip('a slow history for the first tap never draws under the second', 'fewer than two candidates');
-    s.skip('and the price shown is for the card tapped last', 'fewer than two candidates');
-  }
-  await app.ctx.unroute('**/history/hist-*.json');
-  void bucketOf;
+  await mark(page);
 
-  /* ---------- a single photo through the pile button --------------------- */
+  const zard = await photo('base1-4'), cinder = await photo('swsh45-18'), pika = await photo('base1-58');
+  const theBack = await photo('xy7-54', { source: await cardBack() }), wrongPhoto = await photo('xy7-54', { source: await cardBack({ hue: -60 }) });
+
+  /* ---------- picking a card ------------------------------------------------- */
+  s.section('a card picked');
+  const first = await report(page, zard);
+  s.check('a card it settles is named and priced, with its chart, and nothing has been tapped',
+    !!first && first.name === 'Charizard' && first.set.includes('Base Set') && amount(first.big) > 0 && first.big === first.now && /Charizard/.test(first.chart),
+    first && first.big + ' | ' + first.chart.slice(0, 50));
+  await page.click('#btn-not-this');
+  await scrollRest(page);
+  const far = await page.evaluate(() => Math.round(document.getElementById('sec-summary').getBoundingClientRect().bottom));
+  await inList(page, 'Base Set 2').click();
+  await priced(page);
+  await compared(page);
+  const second = await read(page), at2 = await answersAt(page);
+  s.check('picking one in the list answers what it is and what it is worth for that card',
+    second.set.includes('Base Set 2') && second.set.includes('4/130') && /you picked/i.test(second.what) && reads(second.big, market('base4-4', 'holofoil')) &&
+    second.now === second.big && second.picked.length === 1 && second.picked[0].includes('Base Set 2'), second.set + ' | ' + second.big);
+  s.check('and it brings the answers back onto the screen, from below them', far < 0 && at2.on, 'they ended at ' + far + ', now at ' + at2.top);
+
+  await (await lookUp(page, 'blastoise 2/102', 'Base Set')).click();
+  await priced(page);
+  await compared(page);
+  const third = await read(page), at3 = await answersAt(page);
+  s.check('one looked up by name does the same, down to whether it is real: the photo is not that card',
+    third.name === 'Blastoise' && reads(third.big, market('base1-2', 'holofoil')) && /Blastoise/.test(third.chart) &&
+    /nothing looks wrong/i.test(first.real) && !/nothing looks wrong/i.test(third.real) && !/Charizard/.test(JSON.stringify({ ...third, list: 0 })),
+    third.big + ' | ' + third.real);
+  s.check('and it, too, is answered on the screen', at3.on, 'at ' + at3.top);
+
+  /* ---------- two picks, the first one slow ---------------------------------- */
+  s.section('a slow answer for a card left behind');
+  // Everything about the first is held back: its price, its archive file and its official picture.
+  const fileOf = (id) => priceArchive().get(id).file, late = { price: hold(), archive: hold(), picture: hold() };
+  await page.evaluate(() => {
+    LIVE_ANSWERS.clear(); HISTORY_CACHE.clear(); PICTURES.clear();
+    window.__compared = [];
+    window.__referenceSignal = referenceSignal;
+    window.referenceSignal = async (readings, candidate, ctx) => { const r = await __referenceSignal(readings, candidate, ctx); __compared.push(candidate.card.id); return r; };
+  });
+  const picturesOf = await page.evaluate(() => officialPictures(CARDS.find((c) => c.id === 'base4-4')));
+  slow.price = (id) => (id === 'base4-4' ? late.price.wait() : null);
+  slow.archive = (file) => (file === fileOf('base4-4') ? late.archive.wait() : null);
+  slow.picture = (url) => (picturesOf.includes(url) ? late.picture.wait() : null);
+  await inList(page, 'Base Set 2').click();
+  const between = await read(page);
+  await (await lookUp(page, 'blastoise 2/102', 'Base Set')).click();
+  await priced(page);
+  await compared(page);
+  const before = await read(page);
+  s.check('until its own price is in, a card just picked shows none of the last one\'s', between.set.includes('Base Set 2') && !/\$/.test(between.worth) && between.now === '' && between.state === 'pending',
+    between.worth);
+  const letGo = async () => {
+    for (const h of Object.values(late)) h.letGo();
+    const all = await until(page, () => __compared.includes('base4-4'), null, 20000);
+    await page.evaluate(async (file) => { await Promise.all([(LIVE_ANSWERS.get('base4-4') || {}).answer, HISTORY_CACHE.get(file)]); await new Promise((r) => setTimeout(r, 0)); }, fileOf('base4-4'));
+    return all;
+  };
+  const landed = await letGo(), after = await read(page);
+  s.check('its price, its chart and its comparison all come, and none of them lands on the card picked after it',
+    fileOf('base4-4') !== fileOf('base1-2') && late.price.asked && late.archive.asked && late.picture.asked && landed &&
+    before.name === 'Blastoise' && before.state === 'live' && JSON.stringify(after) === JSON.stringify(before), 'asked ' + Object.keys(late).filter((k) => late[k].asked) + '; ' + after.name + ' ' + after.now);
+
+  // The same again, and this time what is left behind is a whole report.
+  Object.assign(late, { price: hold(), archive: hold(), picture: hold() });
+  await page.evaluate(() => { LIVE_ANSWERS.clear(); HISTORY_CACHE.clear(); PICTURES.clear(); __compared.length = 0; });
+  await inList(page, 'Base Set 2').click();
+  // And the photo of a back, still being read when the next card is scanned.
+  await page.evaluate(() => {
+    window.__checkBack = checkBack;
+    window.checkBack = () => new Promise((r) => { window.__backIs = r; });
+  });
+  await page.setInputFiles('#file-back', theBack);
+  const reading = await until(page, () => !!window.__backIs, null, 20000);
+  const next = await report(page, cinder);
+  await compared(page);
+  const settled = await read(page);
+  const landed2 = await letGo();
+  await page.evaluate(async () => { window.checkBack = __checkBack; __backIs({ state: 'differs', say: 'The back of the card before.' }); await new Promise((r) => setTimeout(r, 0)); });
+  s.check('nor on the next card scanned, and nor does a back photographed for the last one',
+    reading && landed2 && !!next && settled.name === 'Cinderace V' && settled.back === null && JSON.stringify(await read(page)) === JSON.stringify(settled), settled.name + ' ' + settled.now);
+  Object.assign(slow, { price: () => null, archive: () => null, picture: () => null });
+  await page.evaluate(() => { window.referenceSignal = __referenceSignal; });
+
+  /* ---------- Back, Forward and the next card --------------------------------- */
+  s.section('Back, Forward and the next card');
+  same('however many cards have been scanned, one Back is the scanner and the next leaves it', await backOut(page), 'report > scanner > left');
+  const kept = [await step(page, 1), await step(page, 1)].join(' > ');
+  s.check('and Forward brings the last report back, whole', kept === 'scanner > report' && JSON.stringify(await read(page)) === JSON.stringify(settled), kept);
+
+  s.check('a report has a button for the next card', await isVisible(page, '#btn-reset'), await textOf(page, '#btn-reset'));
+  const cleared = await another(page), ways = [await isVisible(page, '#btn-library'), await isVisible(page, '#btn-bulk')];
+  s.check('which clears the report and brings back every way to take one', cleared === 'scanner' && ways.every(Boolean), cleared + ' ' + ways);
+  same('and leaves no step behind for Back to spend', await backOut(page), 'scanner > left');
+
+  await mark(page);
+  await report(page, cinder);
+  await page.click('#btn-inspect-official');
+  same('Back from the enlarged card is the report, then the scanner', await backOut(page), 'inspector > report > scanner > left');
+  const forward = [await step(page, 1), await step(page, 1), await step(page, 1)].join(' > ');
+  const view = await page.evaluate(() => document.getElementById('btn-view-official').getAttribute('aria-pressed'));
+  s.check('and Forward opens each of them again, on the picture that was open', forward === 'scanner > report > inspector' && view === 'true', forward + ', official: ' + view);
+  await page.keyboard.press('Escape');
+  await until(page, () => navView() === 'report', null, 2000);
+  await page.click('#btn-inspect');
+  await page.click('#btn-inspect-close');
+  await until(page, () => navView() === 'report', null, 2000);
+  same('enlarged, closed twice over and on to the next card, there is still nothing for Back to do but leave', await another(page) + ' > ' + (await backOut(page)), 'scanner > scanner > left');
+
+  /* ---------- a card it does not know ------------------------------------------ */
+  s.section('a card that is not in the build');
+  await mark(page);
+  const gone = await setAside(page, ['sm12-241']);
+  const stranger = await report(page, await photo('sm12-241', { source: (await wornCard('sm12-241')).path }));
+  const under = await page.evaluate(() => document.getElementById('sec-summary').nextElementSibling.id === 'sec-identify' && !document.getElementById('candidates').closest('details'));
+  s.check('it is not named and not priced, and the nearest are listed under the answers, none of them said to be likely',
+    gone > 0 && !!stranger && stranger.name === 'Not settled' && stranger.state === 'hidden' && !/\$/.test(stranger.worth) && stranger.list.length > 1 && under &&
+    !/%|sure/.test(await textOf(page, '#candidates') + await textOf(page, '#id-scale')), stranger && stranger.name + ' | ' + stranger.list.length + ' listed');
+  await answersAt(page);
+  await page.evaluate(() => scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }));
+  await page.evaluate(() => document.querySelector('#candidates .cand:last-child').click());
+  await priced(page);
+  const one = await read(page), atOne = await answersAt(page);
+  s.check('picking one of them from the foot of the page names it, looks its price up, and shows both on the screen',
+    !!stranger && one.name !== 'Not settled' && stranger.list[stranger.list.length - 1].startsWith(one.name + ' · ') && one.state !== 'hidden' && one.state !== 'pending' && atOne.on,
+    one.name + ' ' + (one.big || one.worth) + ', at ' + atOne.top);
+  const offered = await isVisible(page, '#btn-reframe');
+  if (offered) await page.click('#btn-reframe');
+  same('Back from the frame reopened on it is the scanner, not a press that does nothing', await backOut(page), 'aligner > scanner > left');
+  await step(page, 1);
+
+  /* ---------- a pile ------------------------------------------------------------ */
+  s.section('a pile');
+  await mark(page);
+  const half = await photo('swsh45-18', { source: await covered('swsh45-18', 'strip') });
+  const p0 = await scanPile(page, [zard, half, pika, wrongPhoto, notAPhoto()]);
+  const total = (p) => p.rows.reduce((sum, r) => sum + (r.price ? amount(r.price) : 0), 0), order = (p) => p.rows.map((r) => r.name).join(', ');
+  const back = async () => { await page.click('#btn-pile'); await until(page, () => !document.getElementById('sec-bulk').hidden); return pile(page); };
+
+  // Its printing and its condition.
+  await openRow(page, 'Charizard');
+  await page.locator('#price-printings .chip', { hasText: 'Unlimited' }).click();
+  await page.locator('#price-conditions .chip', { hasText: 'Damaged' }).click();
+  const chosen = await read(page), p1 = await back(), mine = row(p1, 'Charizard');
+  s.check('the printing and the condition chosen on a card\'s report are the ones its row has after it',
+    row(p0, 'Charizard').price !== chosen.now && amount(chosen.now) > 0 && mine.price === chosen.now && /Damaged/.test(mine.basis) && /Unlimited/i.test(mine.basis),
+    row(p0, 'Charizard').price + ' before; now ' + mine.price + ', ' + mine.basis);
+  s.check('and the pile is put in order and added up again by them',
+    order(p0).startsWith('Charizard, Pikachu') && order(p1).startsWith('Pikachu, Charizard') && Math.abs(amount(p1.foot) - total(p1)) < 1 && amount(p1.foot) < amount(p0.foot),
+    order(p1) + ' | ' + p1.foot.slice(0, 30));
+  await openRow(page, 'Charizard');
+  const p2 = await back();
+  s.check('looked at again and left as it was, it keeps what was chosen for it', row(p2, 'Charizard').price === mine.price && row(p2, 'Charizard').basis === mine.basis,
+    mine.price + ' ' + mine.basis + ' became ' + row(p2, 'Charizard').price + ' ' + row(p2, 'Charizard').basis);
+
+  // Which card it is.
+  const unsure = await openRow(page, 'Cinderace V');
+  await inList(page, 'Rebel Clash').click();
+  await priced(page);
+  const settledOn = await read(page), p3 = await back(), told = row(p3, 'Cinderace V');
+  s.check('a card whose printing was uncertain is, once picked on its report, that card in the pile, at its price and uncertain no more',
+    /uncertain/i.test(row(p0, 'Cinderace V').warn) && /more than once/.test(p0.intro) && unsure.set.includes('Shining Fates') && settledOn.set.includes('Rebel Clash') &&
+    told.line.includes('Rebel Clash') && told.price === settledOn.now && told.warn === '' && !/more than once/.test(p3.intro),
+    row(p0, 'Cinderace V').line + ' (' + row(p0, 'Cinderace V').warn + ') became ' + told.line + ' ' + told.price + ' (' + told.warn + ')');
+
+  // A back is a photo like any other here, and says nothing of the row opened next.
+  const lone = await openRow(page, 'The back of a card');
+  await back();
+  const pikachu = await openRow(page, 'Pikachu');
+  s.check('a back opened in the pile is not held against whichever card is opened after it',
+    lone.name === 'The back of a card' && lone.back !== null && lone.back.state === 'warn' && pikachu.name === 'Pikachu' && pikachu.back === null, pikachu.back ? pikachu.back.says : 'nothing said');
+
+  // Back and Forward through all of it.
+  await page.click('#btn-inspect');
+  same('Back goes up one floor at a time: the enlarged card, its report, the pile, the scanner', await backOut(page), 'inspector > report > pile > scanner > left');
+  const down = [];
+  for (let i = 0; i < 3; i++) down.push(await step(page, 1));
+  await priced(page);
+  s.check('and Forward goes down again, to the same report', down.join(' > ') === 'scanner > pile > report' && (await read(page)).name === 'Pikachu', down.join(' > '));
+  const way = await isVisible(page, '#btn-pile');
+  await page.locator('#price-conditions .chip', { hasText: 'Heavily Played' }).click();
+  const worn = await read(page), up = await step(page, -1), p4 = await pile(page);
+  s.check('which is still a card of the pile: the button back is there, and what is chosen on it is taken over',
+    way && up === 'pile' && row(p4, 'Pikachu').price === worn.now && /Heavily/.test(row(p4, 'Pikachu').basis), 'button: ' + way + '; ' + worn.now + ' chosen, the row says ' + row(p4, 'Pikachu').price);
+
+  // The next card, from the pile and from a report on top of it.
+  same('"Scan another card" from the pile leaves no step behind', await another(page) + ' > ' + (await backOut(page)), 'scanner > scanner > left');
+  for (let i = 0; i < 2; i++) await step(page, 1);
+  await openRow(page, 'Cinderace V');
+  same('nor does it from a report opened from the pile, which leaves two', await another(page) + ' > ' + (await backOut(page)), 'scanner > scanner > left');
+  for (let i = 0; i < 2; i++) await step(page, 1);
+  await openRow(page, 'Not identified');
+  same('Back from a photo of the pile that cannot be read is the pile, as it is from one that can', await backOut(page), 'error > pile > scanner > left');
+
+  /* ---------- the back first ------------------------------------------------------ */
+  s.section('the back first');
+  await mark(page);
+  const shown = await report(page, theBack);
+  s.check('a back scanned first is said to be one, and what comes next is its front',
+    !!shown && shown.name === 'The back of a card' && /front/i.test(shown.next) && shown.state === 'hidden' && !/\$/.test(shown.worth), shown && shown.next);
+  await another(page);
+  const failed = await scan(page, notAPhoto());
+  const at = await place(page), quiet = !await isVisible(page, '#sec-progress');
+  s.check('a file that is no photo says so, with nothing still turning and no report under it', failed.outcome === 'error' && failed.error.length > 10 && at === 'error' && quiet && !await isVisible(page, '#results'), failed.error);
+  const front = await report(page, pika);
+  s.check('and the scan after it is a report like any other', !!front && front.name === 'Pikachu' && await place(page) === 'report', front && front.name);
+  s.check('the back is carried over to the card scanned next, and said to be from the photo before',
+    !!front && !!front.back && front.back.state === 'good' && /photo before/i.test(front.back.says), front && front.back && front.back.says);
+  const later = await report(page, cinder);
+  s.check('and no further', !!later && later.name === 'Cinderace V' && later.back === null, later && later.back && later.back.says);
+  await report(page, wrongPhoto);
+  const doubted = await report(page, cinder);
+  s.check('a back in the wrong colours is carried over as the doubt it is, up to the answer at the top',
+    !!doubted && !!doubted.back && doubted.back.state === 'warn' && /look closer/i.test(doubted.real) && /nothing looks wrong/i.test(later.real), doubted && doubted.real);
+  await report(page, theBack);
+  await page.evaluate(() => { BACK_BEFORE.at -= 6 * 60 * 1000; });
+  const cold = await report(page, pika);
+  s.check('one scanned six minutes ago is somebody else\'s', !!cold && cold.name === 'Pikachu' && cold.back === null, cold && cold.back && cold.back.says);
+  same('and however it went, there is one step to take back', await backOut(page), 'report > scanner > left');
+
+  /* ---------- one photo through the pile button ------------------------------------- */
   s.section('one photo through the pile button');
-  await page.click('#btn-reset').catch(() => {});
-  await scan(page, await photo('base1-4'));
-  const before = await page.evaluate(() => LAST_RESULT.candidates[0].card.id);
+  await mark(page);
+  await report(page, zard);
+  await another(page);
   await page.evaluate(() => { window.__prev = LAST_RESULT; });
-  await page.setInputFiles('#file-bulk', await photo('base1-58'));
-  await page.waitForFunction(() => {
-    const sh = (id) => !document.getElementById(id).hidden;
-    return sh('sec-error') || sh('sec-align') || (sh('results') && LAST_RESULT !== window.__prev);
-  }, null, { timeout: 120000 });
-  if (await vis(page, '#sec-align')) { await page.click('#btn-analyse'); await page.waitForFunction(() => LAST_RESULT !== window.__prev, null, { timeout: 120000 }); }
-  const after = await page.evaluate(() => ({ id: LAST_RESULT.candidates[0].card.id, w: ALIGN.source && ALIGN.source.width, h: ALIGN.source && ALIGN.source.height }));
-  s.check('it reports the photo picked, not the one before', before === 'base1-4' && after.id === 'base1-58', before + ' then ' + after.id);
-  s.check('and the frame on offer belongs to that photo', !!after.w, after.w + 'x' + after.h);
+  await page.setInputFiles('#file-bulk', await photo('base1-58', { width: 3024, height: 4032 }));
+  await until(page, () => LAST_RESULT !== __prev && !document.getElementById('results').hidden, null, 60000);
+  await priced(page);
+  const single = await read(page), frame = await page.evaluate(() => ({ tall: ALIGN.source.height > ALIGN.source.width, pile: !document.getElementById('sec-bulk').hidden || !document.getElementById('btn-pile').hidden }));
+  s.check('it is a report of the photo picked, not a pile of one, and not of the photo before', single.name === 'Pikachu' && !frame.pile, single.name);
+  s.check('and the frame that can be adjusted is on that photo', frame.tall, frame.tall ? 'the upright one' : 'the one before');
+  same('with one step for Back', await backOut(page), 'report > scanner > left');
 
-  /* ---------- a detector failure is not a hang ---------------------------- */
+  /* ---------- a detector failure is not a hang --------------------------------------- */
   s.section('a detector failure');
+  await mark(page);
   // A top-level function declaration is a property of the global object, so
   // replacing it on window replaces what the page calls.
   await page.evaluate(() => {
     window.__realDetect = detectCard; window.__throws = 0;
     window.detectCard = () => { window.__throws++; throw new Error('forced'); };
   });
-  await page.setInputFiles('#file-library', await photo('base1-2'));
-  const settled = await page.waitForFunction(() => {
-    const sh = (id) => !document.getElementById(id).hidden;
-    return (sh('sec-align') || sh('sec-error') || (sh('results') && document.getElementById('sec-progress').hidden)) ? true : false;
-  }, null, { timeout: 30000 }).then(() => true).catch(() => false);
-  const throws = await page.evaluate(() => window.__throws);
-  s.check('if detection throws, the page offers the frame or an error instead of hanging',
-    throws > 0 && settled && (await page.evaluate(() => document.getElementById('sec-progress').hidden)),
-    'detector threw ' + throws + ' time(s); aligner shown ' + (await vis(page, '#sec-align')));
-  await page.evaluate(() => { window.detectCard = window.__realDetect; });
+  const forced = await scan(page, await photo('base1-2'), { frame: 'stop', timeout: 30000 }).catch(() => ({ outcome: 'nothing' }));
+  const threw = await page.evaluate(() => { window.detectCard = window.__realDetect; return window.__throws; });
+  s.check('if detection throws, the page comes to a report, the frame or an error instead of hanging', threw > 0 && forced.outcome !== 'nothing' && !await isVisible(page, '#sec-progress'),
+    'it threw ' + threw + ' time(s), and the page came to: ' + forced.outcome);
 
   s.section('isolation');
   s.check('no uncaught errors or unhandled rejections', app.errors.length === 0, app.errors[0]);
