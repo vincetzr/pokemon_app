@@ -1737,7 +1737,13 @@ function classifySubject(source, detection) {
 // should show NO rosette, while a copy reproducing them in process colour will.
 // That is a real difference; it needs the patch mode and confirmation against
 // known-genuine cards before it can be trusted.
-const RESOLUTION_TIERS = { identify: 500, compare: 900, print: 5000 };
+//
+// The other two are about how small the card may be in the photo. Measured on
+// 26 cards photographed from 240 to 850 pixels across: every one was named,
+// settled and found to match its official print at every size. What a small
+// photo costs is altered print: text moved by 0.7 mm was caught on 85% of them
+// up to 430 pixels and on 93% from 520 up.
+const RESOLUTION_TIERS = { identify: 240, compare: 500, print: 5000 };
 // The band has to cover the screen's GEOMETRY, not just its ruling.
 //
 // A halftone dot screen is a grid, which is the product of two gratings at the
@@ -5668,12 +5674,19 @@ const MEASURABLE_RARITIES = new Set([
   'rare holo 1st edition', 'holo rare 1st edition', 'rare 1st edition',
 ]);
 
-/** Published FRONT centering tolerances. Reference lines, never a verdict. */
+/**
+ * PSA's published FRONT centering tolerances, as its grade definitions stood in
+ * December 2026. A 4 is allowed what a 5 is, and a 2 what a 3 is. Reference
+ * lines, never a verdict: PSA calls the first four approximate.
+ */
 const CENTERING_BANDS = [
   { label: 'PSA 10', ratio: 55 },
   { label: 'PSA 9', ratio: 60 },
   { label: 'PSA 8', ratio: 65 },
   { label: 'PSA 7', ratio: 70 },
+  { label: 'PSA 6', ratio: 80 },
+  { label: 'PSA 5', ratio: 85 },
+  { label: 'PSA 3', ratio: 90 },
 ];
 
 /**
@@ -7377,9 +7390,8 @@ function renderCentering(card) {
         : '.') +
       ' That is a ceiling, not a prediction — it is the best this card can do on this one ' +
       'attribute, and the three below can only take it lower.'
-    : 'Centering alone puts this outside the published tolerance for a <b>PSA 7</b>, which is the ' +
-      'lowest line PSA publishes a front figure for. That is a ceiling on this attribute, not a ' +
-      'prediction of the grade.';
+    : 'Centering alone puts this outside every front tolerance PSA publishes; the loosest is 90/10. ' +
+      'That is a ceiling on this attribute, not a prediction of the grade.';
 
   const spans = CENTERING_BANDS.filter((b) =>
     measured.worst - measured.worstInterval < b.ratio &&
@@ -7397,7 +7409,8 @@ function renderCentering(card) {
 
   for (const text of [
     'This is FRONT centering only. Graders measure the back as well, and their back tolerance ' +
-    'is a separate gate — a card can pass the front and fail on the back.',
+    'is a separate gate — a card can pass the front and fail on the back. PSA calls its figures ' +
+    'approximate, so a card just past a line is not ruled out.',
     'A card that is badly off-centre is not damaged, and a significant miscut is often worth ' +
     'MORE rather than less — collectors seek them out. Nothing here lowers the prices above.',
   ]) {
@@ -7569,8 +7582,9 @@ function centeringChart(m) {
   const H = PAD_T + 2 * ROW + PAD_B;
   const x0 = LABEL_W, x1 = W - 60;
 
-  // Plot 50 to 75, since below 50 is the mirror of above it.
-  const lo = 50, hi = 75;
+  // From 50, since below 50 is the mirror of above it, to 75 — or 95 for a
+  // card further off than that, which would otherwise be drawn at the end.
+  const lo = 50, hi = m.worst > 73 ? 95 : 75;
   const sx = (v) => x0 + ((Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * (x1 - x0);
 
   const svg = document.createElementNS(ns, 'svg');
@@ -7591,7 +7605,7 @@ function centeringChart(m) {
     return el;
   };
 
-  for (const band of CENTERING_BANDS) {
+  for (const band of CENTERING_BANDS.filter((b) => b.ratio < hi)) {
     const x = sx(band.ratio);
     add('line', { x1: x, y1: PAD_T - 8, x2: x, y2: H - PAD_B + 4, stroke: '#262a3a', 'stroke-width': 1, 'stroke-dasharray': '3 3' });
     add('text', { x, y: PAD_T - 13, 'text-anchor': 'middle', fill: '#6b7189', 'font-size': 9.5, 'font-family': 'ui-sans-serif, system-ui, sans-serif' }, band.label);
@@ -9298,7 +9312,7 @@ function renderQuality(result) {
       k: 'Card width',
       v: String(Math.round(result.cardWidthPx)) + 'px',
       ok: result.cardWidthPx >= RESOLUTION_TIERS.compare,
-      note: RESOLUTION_TIERS.compare + '+ to compare with the official image',
+      note: RESOLUTION_TIERS.compare + '+ to compare the print closely',
     },
   ];
 
@@ -9338,8 +9352,8 @@ function renderQuality(result) {
   const tips = q.warnings.slice();
   if (result.cardWidthPx < RESOLUTION_TIERS.compare) {
     tips.push(
-      'The card covered about ' + Math.round(result.cardWidthPx) + ' pixels across, short of the ' +
-      RESOLUTION_TIERS.compare + ' the comparison with the official image works best at. Bring the ' +
+      'The card covered about ' + Math.round(result.cardWidthPx) + ' pixels across. That is enough to ' +
+      'name it, but small changes to the print show from ' + RESOLUTION_TIERS.compare + '. Bring the ' +
       'card closer, until it fills most of the frame — but no closer than a hand\'s width.'
     );
   }
@@ -12227,27 +12241,16 @@ async function openViewfinder() {
   CAM.zoomTries = 0;
   CAM.zoomSettled = false;
 
-  // Report what the platform actually granted. A live track is usually far
-  // below the still camera, so the figure a filled guide actually yields is
-  // worth stating up front rather than letting every scan come back with the
-  // resolution-gated checks abstaining unexplained.
+  // Say what to do, and what this camera gives: a live track is usually far
+  // below the still camera, and a card that reads soft is worth knowing about.
   const settings = CAM.track && CAM.track.getSettings ? CAM.track.getSettings() : {};
-  // Derive the figure from the same guide the user will fill, not from the
-  // frame's short edge — the guide is height-limited on a tall frame, so the
-  // two differ by a third and quoting the wrong one misleads about which
-  // checks are reachable.
+  // The figure is for the guide the user will fill, not for the frame's short
+  // edge: the guide is height-limited on a tall frame, and the two differ by a third.
   const probe = computeGuide(settings.width || 1, settings.height || 1);
   const cardPx = Math.round(probe.w);
-  $('cam-note').textContent =
-    'Live feed ' + (settings.width || '?') + '×' + (settings.height || '?') + '. Filling the frame ' +
-    'puts about ' + cardPx + ' pixels across the card' +
-    (cardPx >= RESOLUTION_TIERS.compare
-      ? ', enough for every check that reads the whole card.'
-      : ', enough to identify it' + (CAM.zoomRange ? '; the camera zooms in on its own once it can see the card.' : '.')) +
-    // Said plainly, because the old note promised that zooming or the photo
-    // button would reach the print check, and neither can: every photo is
-    // worked on at 4032 pixels along its long edge.
-    ' The print-pattern check needs a close-up of part of a card, which no whole-card photo reaches.';
+  $('cam-note').textContent = 'Lay the card flat, out of glare. The picture is taken by itself once the card fills the frame and is still.' +
+    (CAM.zoomRange ? ' The camera zooms in on its own.' : '') +
+    (settings.width ? ' This camera gives about ' + cardPx + ' pixels across the card.' : '');
 
   CAM.running = true;
   CAM.firing = false;
@@ -12496,7 +12499,7 @@ function updateAlignNote() {
     (w >= RESOLUTION_TIERS.compare
       ? ', enough for every check that reads the whole card.'
       : w >= RESOLUTION_TIERS.identify
-        ? ', which is enough to identify and price it; closer in, it can be compared with the official image too.'
+        ? ', which is enough to name and price it; closer in, small changes to its print show better.'
         : ' — too few to work with. Take the photo closer in.'));
   if (off > 0.12) {
     parts.push('The frame is well off a card\'s proportions right now; check the corners are on the card and not on something behind it.');

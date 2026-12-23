@@ -66,12 +66,13 @@ try {
   const ceil = await page.evaluate(() => ({
     perfect: centeringCeiling(50), ten: centeringCeiling(55), justOver: centeringCeiling(55.4),
     nine: centeringCeiling(60), eight: centeringCeiling(65), seven: centeringCeiling(70),
-    beyond: centeringCeiling(78), bands: CENTERING_BANDS.map((b) => b.label + ':' + b.ratio).join(' '),
+    six: centeringCeiling(78), five: centeringCeiling(84), three: centeringCeiling(90), beyond: centeringCeiling(93), bands: CENTERING_BANDS.map((b) => b.label + ':' + b.ratio).join(' '),
   }));
   s.check('a dead-centre card is capped at the top published band', ceil.perfect === 'PSA 10' && ceil.ten === 'PSA 10', ceil.bands);
   s.check('each tolerance line steps the ceiling down',
-    ceil.justOver === 'PSA 9' && ceil.nine === 'PSA 9' && ceil.eight === 'PSA 8' && ceil.seven === 'PSA 7',
-    [ceil.justOver, ceil.nine, ceil.eight, ceil.seven].join(' '));
+    ceil.justOver === 'PSA 9' && ceil.nine === 'PSA 9' && ceil.eight === 'PSA 8' && ceil.seven === 'PSA 7' &&
+    ceil.six === 'PSA 6' && ceil.five === 'PSA 5' && ceil.three === 'PSA 3',
+    [ceil.justOver, ceil.nine, ceil.eight, ceil.seven, ceil.six, ceil.five, ceil.three].join(' '));
   s.check('beyond the lowest published line there is no ceiling rather than an invented one', ceil.beyond === null, String(ceil.beyond));
 
   /* ---------- controls: undamaged cards must read clean ---------------------- */
