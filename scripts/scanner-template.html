@@ -3812,34 +3812,116 @@ function layCheck(photo, layer) {
   for (let y = 8; y + LAY_TILE <= LAY_H - 8; y += LAY_TILE) {
     for (let x = 8; x + LAY_TILE <= LAY_W - 8; x += LAY_TILE) {
       if (!layReadable(photo, x, y) || !layCovered(layer, x, y)) continue;
-      const v = layAgreement(photo, layer, x, y);
-      if (v !== null) tiles.push({ x, y, v, down: (y + LAY_TILE / 2) / LAY_H });
+      let v = layAgreement(photo, layer, x, y);
+      if (v === null) continue;
+      // A poor tile gets a wider look: an old scan or a bent card can sit a few
+      // pixels off in one corner, and a number that IS there is found there. One
+      // that is not is not found by looking further.
+      if (v < 0.7 && fitTile(photo.levels[0], layer.luma, LAY_W, LAY_H, x, y, LAY_TILE, 5, 25)) v = Math.max(v, TILE.v);
+      const mine = tileLight(photo.levels[0], x, y), theirs = tileLight(layer.luma, x, y);
+      tiles.push({ x, y, v, down: (y + LAY_TILE / 2) / LAY_H, light: mine.mean, own: theirs.mean,
+        contrast: mine.spread / Math.max(1, theirs.spread) });
     }
   }
+  // What a lamp has washed out is not a disagreement. Long before it whites the
+  // printing out it flattens and brightens it, so a poor tile is left out when
+  // it holds under a third of the contrast this photo usually keeps, or is
+  // clearly brighter than the rest of the photo says it should be.
+  const kept = tiles.map((t) => t.contrast).sort((a, b) => a - b)[tiles.length >> 1] || 1;
+  const usual = lightLine(tiles.filter((t) => t.v >= 0.85));
+  const read = tiles.filter((t) => t.v >= 0.7 ||
+    (t.contrast >= kept / 3 && !(usual && t.light - (usual.gain * t.own + usual.lift) > LAMP_LIFT)));
   for (const [part, from, to] of LAY_REGIONS) {
-    const v = tiles.filter((t) => t.down >= from && t.down < to).map((t) => t.v).sort((a, b) => a - b), n = v.length;
+    const v = read.filter((t) => t.down >= from && t.down < to).map((t) => t.v).sort((a, b) => a - b), n = v.length;
     out[part] = { n, median: n ? v[n >> 1] : null, low: n ? v[Math.floor(n * 0.1)] : null,
       three: n >= 3 ? (v[0] + v[1] + v[2]) / 3 : null };
   }
-  out.tiles = tiles;
+  out.tiles = read;
   return out;
 }
 
+/** One tile's brightness: its mean, and how much it varies. */
+function tileLight(luma, x0, y0) {
+  let sum = 0, sum2 = 0;
+  for (let y = y0; y < y0 + LAY_TILE; y++) {
+    for (let x = x0, i = y * LAY_W + x0; x < x0 + LAY_TILE; x++, i++) { sum += luma[i]; sum2 += luma[i] * luma[i]; }
+  }
+  const n = LAY_TILE * LAY_TILE;
+  return { mean: sum / n, spread: Math.sqrt(Math.max(0, sum2 / n - (sum / n) * (sum / n))) };
+}
+
+/** How the photo's exposure turns the picture's brightness into its own, from the tiles that match; null when there are too few. */
+function lightLine(tiles) {
+  const n = tiles.length;
+  if (n < 20) return null;
+  let sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (const t of tiles) { sx += t.own; sy += t.light; sxx += t.own * t.own; sxy += t.own * t.light; }
+  const d = n * sxx - sx * sx;
+  if (!(d > 1)) return null;
+  const gain = (n * sxy - sx * sy) / d;
+  return { gain, lift: (sy - gain * sx) / n };
+}
+/** Brighter than its exposure explains by this much, on a scale of 255, and there is a lamp on it. */
+const LAMP_LIFT = 18;
+
 /** What a picture has to agree on to be believed (see layCheck for the measurements). */
 const LOOK = {
-  /** The usual tile of the artwork: this is that picture. */
-  art: 0.75,
+  /**
+   * The artwork: its usual tile, its poor ones, and how many could be read at
+   * all. A right picture's usual tile read 0.92 or better on every one of 700
+   * photos; the best a wrong one managed was 0.79, on the little a lamp had
+   * left to see.
+   */
+  art: 0.85, artLow: 0.35, artTiles: 60,
   /** The poor tiles of the name and the text: these are those words. */
   words: 0.6,
   /** The three worst tiles of the strip: this is that number. */
   number: 0.55,
   /** Between two printings: how far ahead, and on how much. Of 477 readings, none past both was wrong. */
   margin: 0.03, weight: 0.02,
+  /** The poor tiles of the text, below which the wording is not this printing's at all. */
+  wording: 0.5,
   /** When the name is already sure: which of its printings are worth fetching. The true one was within 0.05 of the best in 99.7%. */
   within: 0.06, printings: 5,
+  /** How alike two cards' own artwork must be, in the build's fingerprints, to be the same picture reprinted — and how many such to fetch. */
+  twin: 0.8, twins: 8,
   /** When it is not: how many cards, the way up that matched better and then the other. */
   cards: 8, turned: 4,
 };
+
+/**
+ * Every other card in the build with this card's name and this card's artwork.
+ *
+ * Read from the build's own fingerprints, card against card, so it does not
+ * depend on the photo at all. The shortlist did: under a lamp it held the
+ * Fossil Omanyte and not the Legendary Collection one the photo was of, and
+ * with nothing to tell it from, the Fossil one was settled on.
+ */
+function twinsOf(card) {
+  const n = FP_BYTES.art, name = nameId(card), mine = family(card), at = fieldSlot(card) * n;
+  const centred = (from) => {
+    let mean = 0;
+    for (let i = 0; i < n; i++) mean += FIELD.art[from + i];
+    mean /= n;
+    const v = new Float32Array(n);
+    let q = 0;
+    for (let i = 0; i < n; i++) { v[i] = FIELD.art[from + i] - mean; q += v[i] * v[i]; }
+    q = Math.sqrt(q) || 1;
+    for (let i = 0; i < n; i++) v[i] /= q;
+    return v;
+  };
+  const a = centred(at), found = new Map();
+  for (const c of CARDS) {
+    if (nameId(c) !== name || family(c) === mine) continue;
+    const b = centred(fieldSlot(c) * n);
+    let r = 0;
+    for (let i = 0; i < n; i++) r += a[i] * b[i];
+    if (r < LOOK.twin) continue;
+    const f = family(c), had = found.get(f);
+    if (!had || (particularVersion(had.card) && !particularVersion(c))) found.set(f, { card: c, alike: had ? Math.max(r, had.alike) : r });
+  }
+  return [...found.values()].sort((p, q) => q.alike - p.alike).map((x) => x.card);
+}
 
 /**
  * Settle the match against the official pictures themselves.
@@ -3871,14 +3953,34 @@ async function lookCloser(id, limit) {
     if (!pictures.some(Boolean)) continue;
 
     const photo = layPhoto(reading.rect), laid = [], unseen = [];
-    for (let i = 0; i < entries.length; i++) {
-      if (!pictures[i]) { unseen.push(entries[i]); continue; }
-      const layer = layOver(photo, pictures[i]);
-      const check = layer && layCheck(photo, layer);
-      if (check && check.art.median !== null && check.art.median >= LOOK.art) laid.push({ entry: entries[i], layer, check });
-      await yieldToPaint();
-    }
+    const lay = async (group, images) => {
+      for (let i = 0; i < group.length; i++) {
+        if (!images[i]) { unseen.push(group[i]); continue; }
+        const layer = layOver(photo, images[i]);
+        const check = layer && layCheck(photo, layer);
+        if (check && check.art.n >= LOOK.artTiles && check.art.median >= LOOK.art && check.art.low >= LOOK.artLow) {
+          laid.push({ entry: group[i], layer, check });
+        }
+        await yieldToPaint();
+      }
+    };
+    await lay(entries, pictures);
     if (!laid.length) continue;
+
+    // That is the picture. Now every other printing of it, whether or not the
+    // fingerprint thought of them.
+    const front = laid.reduce((a, b) => (b.check.art.median > a.check.art.median ? b : a));
+    const seen = new Set(entries.map((e) => family(e.card)));
+    const more = twinsOf(front.entry.card).filter((c) => !seen.has(family(c)))
+      .map((card) => reading.list.find((e) => family(e.card) === family(card)) ||
+        { card, score: front.entry.score, full: front.entry.full, art: front.entry.art, sig: front.entry.sig, probability: 0, nameProbability: 0, versions: [card] })
+      .slice(0, LOOK.twins);
+    if (more.length) {
+      const images = await Promise.all(more.map((e) => officialPicture(e.card)));
+      asked += more.length;
+      fetched += images.filter(Boolean).length;
+      await lay(more, images);
+    }
 
     // The best of them, by asking which of two the photo is of until one is left.
     let best = laid[0];
@@ -3898,13 +4000,14 @@ async function lookCloser(id, limit) {
   const { reading, best, ties, unseen } = found, c = best.check;
   // The same picture under other words is another language's printing.
   const words = !(c.text.low !== null && c.text.low < LOOK.words && c.name.low !== null && c.name.low < LOOK.words + 0.1);
-  const number = !(c.strip.three !== null && c.strip.three < LOOK.number);
+  const number = !(c.strip.three !== null && c.strip.three < LOOK.number) &&
+    !(c.text.low !== null && c.text.low < LOOK.wording);
 
   // The list again, in the order the pictures put it.
   const same = [best, ...ties].map((x) => x.entry);
   const shares = same.map((e) => Math.max(1e-6, e.probability || 0)), all = shares.reduce((a, b) => a + b, 0);
   // A printing whose picture could not be fetched has not been ruled out.
-  const open = unseen.reduce((sum, e) => sum + (nameKey(e.card) === nameKey(best.entry.card) ? e.probability || 0 : 0), 0);
+  const open = unseen.reduce((sum, e) => sum + (nameKey(e.card) === nameKey(best.entry.card) ? Math.max(0.12, e.probability || 0) : 0), 0);
   // Nor has one this build does not carry, when the number is not this one's.
   const held = Math.max(0, 0.995 - open) * (number && words ? 1 : 0.5);
   const order = [...same, ...reading.list.filter((e) => !same.includes(e))];
@@ -6236,28 +6339,102 @@ function signatureFrom(grid, n) {
   return out;
 }
 
-function cropImageData(img, fx, fy, fw, fh) {
-  const x0 = Math.round(fx * img.width);
-  const y0 = Math.round(fy * img.height);
-  const w = Math.max(1, Math.round(fw * img.width));
-  const h = Math.max(1, Math.round(fh * img.height));
-  const out = new ImageData(w, h);
-  for (let y = 0; y < h; y++) {
-    const srcStart = ((y0 + y) * img.width + x0) * 4;
-    out.data.set(img.data.subarray(srcStart, srcStart + w * 4), y * w * 4);
+/**
+ * The mean colour of every cell of several grids laid over one image, in a
+ * single pass over its pixels.
+ *
+ * A fingerprint is twelve grids — two hashes, the colour, and three grids at
+ * each of three insets — over a flattened card of three million pixels, and
+ * each used to walk the pixels for itself. Twice per scan, once for each way
+ * up, that was most of what identifying a card cost. The cells and the sums are
+ * the same; only the walking is shared.
+ *
+ * Each grid is { x, y, w, h, cols, rows }: a rectangle of the image and how it
+ * is divided. Returns one Float32Array of RGB triples per grid.
+ */
+function cellMeans(img, grids) {
+  const { data, width: W } = img;
+  const edges = (from, size, n) => {
+    const at = new Int32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      at[i * 2] = from + Math.floor((i * size) / n);
+      at[i * 2 + 1] = from + Math.max(Math.floor((i * size) / n) + 1, Math.floor(((i + 1) * size) / n));
+    }
+    return at;
+  };
+  const plans = grids.map((g) => ({ cols: edges(g.x, g.w, g.cols), rows: edges(g.y, g.h, g.rows),
+    n: g.cols, sums: new Float64Array(g.cols * g.rows * 3), g }));
+  // Running totals along one row: a cell's share of the row is one subtraction.
+  const R = new Float64Array(W + 1), G = new Float64Array(W + 1), B = new Float64Array(W + 1);
+  for (let y = 0; y < img.height; y++) {
+    const wanted = [];
+    for (const p of plans) {
+      for (let r = 0; r < p.g.rows; r++) if (y >= p.rows[r * 2] && y < p.rows[r * 2 + 1]) wanted.push([p, r]);
+    }
+    if (!wanted.length) continue;
+    let sr = 0, sg = 0, sb = 0;
+    for (let x = 0, i = y * W * 4; x < W; x++, i += 4) {
+      sr += data[i]; sg += data[i + 1]; sb += data[i + 2];
+      R[x + 1] = sr; G[x + 1] = sg; B[x + 1] = sb;
+    }
+    for (const [p, r] of wanted) {
+      for (let c = 0, o = r * p.n * 3; c < p.n; c++, o += 3) {
+        const a = p.cols[c * 2], b = p.cols[c * 2 + 1];
+        p.sums[o] += R[b] - R[a]; p.sums[o + 1] += G[b] - G[a]; p.sums[o + 2] += B[b] - B[a];
+      }
+    }
   }
+  return plans.map((p) => {
+    const out = new Float32Array(p.sums.length);
+    for (let r = 0, o = 0; r < p.g.rows; r++) {
+      for (let c = 0; c < p.n; c++, o += 3) {
+        const n = (p.cols[c * 2 + 1] - p.cols[c * 2]) * (p.rows[r * 2 + 1] - p.rows[r * 2]);
+        out[o] = p.sums[o] / n; out[o + 1] = p.sums[o + 1] / n; out[o + 2] = p.sums[o + 2] / n;
+      }
+    }
+    return out;
+  });
+}
+
+/** The three grids read at one inset: the card, its art window, and the card again, coarser. */
+function insetGrids(rect, inset) {
+  const W = rect.width, H = rect.height, a = REGIONS.artWindow;
+  const x = Math.round(W * inset), y = Math.round(H * inset), w = W - 2 * x, h = H - 2 * y;
+  return [
+    { x, y, w, h, cols: DESC_FULL.w, rows: DESC_FULL.h },
+    { x: x + Math.round(a.x * w), y: y + Math.round(a.y * h),
+      w: Math.max(1, Math.round(a.width * w)), h: Math.max(1, Math.round(a.height * h)), cols: DESC_ART.w, rows: DESC_ART.h },
+    { x, y, w, h, cols: DESC_COARSE.w, rows: DESC_COARSE.h },
+  ];
+}
+
+/** Brightness out of RGB triples. */
+function greyOf(rgb) {
+  const out = new Float32Array(rgb.length / 3);
+  for (let i = 0, j = 0; i < out.length; i++, j += 3) out[i] = 0.299 * rgb[j] + 0.587 * rgb[j + 1] + 0.114 * rgb[j + 2];
   return out;
 }
 
 function describeRectified(rect) {
-  const art = REGIONS.artWindow;
-  const artImg = cropImageData(rect, art.x, art.y, art.width, art.height);
+  const W = rect.width, H = rect.height, a = REGIONS.artWindow;
+  const means = cellMeans(rect, [
+    { x: 0, y: 0, w: W, h: H, cols: 9, rows: 8 },
+    { x: Math.round(a.x * W), y: Math.round(a.y * H),
+      w: Math.max(1, Math.round(a.width * W)), h: Math.max(1, Math.round(a.height * H)), cols: 9, rows: 8 },
+    { x: 0, y: 0, w: W, h: H, cols: 4, rows: 6 },
+    ...DESC_INSETS.flatMap((inset) => insetGrids(rect, inset)),
+  ]);
   return {
-    hashFull: dHashFrom(boxResize(rect, 9, 8)),
-    hashArt: dHashFrom(boxResize(artImg, 9, 8)),
-    sig: signatureFrom(boxResize(rect, 4, 6), 24),
-    ranks: DESC_INSETS.map((inset) => rankDescriptors(rect, inset)),
+    hashFull: dHashFrom(means[0]),
+    hashArt: dHashFrom(means[1]),
+    sig: signatureFrom(means[2], 24),
+    ranks: DESC_INSETS.map((_, i) => rankGrids(...means.slice(3 + i * 3, 6 + i * 3).map(greyOf))),
   };
+}
+
+/** The rank grids alone, at one inset — for asking whether two photos are of the same card. */
+function rankDescriptors(rect, inset) {
+  return rankGrids(...cellMeans(rect, insetGrids(rect, inset)).map(greyOf));
 }
 
 /** How many bits are set in each byte. */
@@ -6486,30 +6663,6 @@ function maskedCorrelation(q, r, mask) {
   return den > 0 ? num / den : null;
 }
 
-/** Greyscale box-downsample of an ImageData region to a fixed grid. */
-function greyGrid(img, gx, gy, gw, gh, outW, outH) {
-  const { data, width } = img;
-  const out = new Float32Array(outW * outH);
-  for (let oy = 0; oy < outH; oy++) {
-    const y0 = gy + Math.floor((oy * gh) / outH);
-    const y1 = gy + Math.max(Math.floor(((oy + 1) * gh) / outH), Math.floor((oy * gh) / outH) + 1);
-    for (let ox = 0; ox < outW; ox++) {
-      const x0 = gx + Math.floor((ox * gw) / outW);
-      const x1 = gx + Math.max(Math.floor(((ox + 1) * gw) / outW), Math.floor((ox * gw) / outW) + 1);
-      let sum = 0, n = 0;
-      for (let y = y0; y < y1; y++) {
-        for (let x = x0; x < x1; x++) {
-          const i = (y * width + x) * 4;
-          sum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-          n++;
-        }
-      }
-      out[oy * outW + ox] = n ? sum / n : 0;
-    }
-  }
-  return out;
-}
-
 /** Cells at or above this luminance carry the lamp rather than the card. */
 const BLOWN_CELL = 236;
 
@@ -6533,23 +6686,13 @@ function withMask(grey) {
   return { ranks, mask, kept };
 }
 
-/** The query's descriptors at one inset. */
-function rankDescriptors(rect, inset) {
-  const W = rect.width, H = rect.height;
-  const ix = Math.round(W * inset), iy = Math.round(H * inset);
-  const cw = W - 2 * ix, ch = H - 2 * iy;
-
-  const a = REGIONS.artWindow;
-  const full = withMask(greyGrid(rect, ix, iy, cw, ch, DESC_FULL.w, DESC_FULL.h));
+/** The photo's descriptors at one inset, from its three grids of cell brightness. */
+function rankGrids(fullGrid, artGrid, coarseGrid) {
+  const full = withMask(fullGrid);
   return {
     full,
-    art: withMask(greyGrid(
-      rect,
-      ix + Math.round(a.x * cw), iy + Math.round(a.y * ch),
-      Math.max(1, Math.round(a.width * cw)), Math.max(1, Math.round(a.height * ch)),
-      DESC_ART.w, DESC_ART.h,
-    )),
-    coarse: withMask(greyGrid(rect, ix, iy, cw, ch, DESC_COARSE.w, DESC_COARSE.h)),
+    art: withMask(artGrid),
+    coarse: withMask(coarseGrid),
     // Sliced once per inset rather than once per card: the query is the same
     // for every comparison, and slicing inside the loop would repeat this work
     // thousands of times for no answer it does not already have.
@@ -6993,7 +7136,7 @@ function uprightByLayout(rect) {
         const i = (y * W + x) * 4;
         row[n++] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
       }
-      const sorted = Array.prototype.slice.call(row, 0, n).sort((p, q) => p - q);
+      const sorted = row.slice(0, n).sort();   // typed, so by value and fast
       const light = sorted[Math.floor(n * 0.85)];
       let dark = 0;
       for (let k = 0; k < n; k++) if (row[k] < light - 55) dark++;
@@ -7058,10 +7201,11 @@ function identify(rect, limit) {
   const margin = topScore(inverted) - topScore(upright);
   const better = margin > 0 ? inverted : upright;
 
-  const layout = uprightByLayout(rect);
-  const turn = Math.abs(margin) >= CONFIDENT_MATCH_MARGIN
-    ? margin > 0
-    : layout !== null ? !layout : false;
+  // Asked only when the match cannot say: it reads two thirds of the card row
+  // by row, and used to be most of the time identification took.
+  const settled = Math.abs(margin) >= CONFIDENT_MATCH_MARGIN;
+  const layout = settled ? null : uprightByLayout(rect);
+  const turn = settled ? margin > 0 : layout !== null ? !layout : false;
 
   const candidates = better.slice(0, limit);
   return {
