@@ -17,6 +17,8 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, w
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CARDS_DIR, GENERATED_DIR } from './lib.mjs';
+import { relative } from 'node:path';
+import { cachePathFor, download, FIXTURES } from './lib.mjs';
 
 /** Mirrors FIXTURE_IDS in scripts/fetch-fixtures.ts. */
 export const FIXTURE_CARDS = ['base1-2', 'base1-4', 'base1-58', 'xy7-54', 'sm12-241', 'swsh45-18', 'swsh4-188', 'sv3pt5-6'];
@@ -435,6 +437,94 @@ export async function relit(id, light, opts = {}) {
                 : null;
     if (!lit) throw new Error('unknown light ' + light);
     await lit.jpeg({ quality: 90 }).toFile(out);
+  });
+}
+
+/* ------------------------------------------------------------------------ */
+/* Other pictures, light on a card, and the troubles of a photo               */
+/* ------------------------------------------------------------------------ */
+
+/** Any reference picture as a file: from the shared cache, fetched into it the first time it is asked for. */
+export async function cachedPicture(url) {
+  const file = cachePathFor(url);
+  return existsSync(file) ? file : download(url, file);
+}
+
+/**
+ * pokemontcg.io's own scan of a card, to photograph.
+ *
+ * The page compares a photo with TCGdex's picture of the card, so a photo made
+ * from this one is another publisher's scan of the same printing and never the
+ * very picture it is compared with, which would agree with itself whatever the
+ * code did.
+ */
+export function scanOf(id) {
+  if (FIXTURE_CARDS.includes(id)) return Promise.resolve(cardImage(id));
+  const cut = id.lastIndexOf('-');
+  return cachedPicture('https://images.pokemontcg.io/' + id.slice(0, cut) + '/' + id.slice(cut + 1) + '_hires.png');
+}
+
+/**
+ * A card with light on it: `draw(W, H)` gives the SVG, at the picture's own
+ * size, of the light to add. It is added the way light is ('screen': it can
+ * brighten the print and never darken it) and only where the card is, so the
+ * rounded corners stay clear. Photograph it with photo(id, { source }).
+ */
+export async function lit(name, source, draw) {
+  const { width: W, height: H } = await sharp(source).metadata();
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">${draw(W, H)}</svg>`;
+  return cached(keyOf('lit-' + name, { source: relative(FIXTURES, source), svg, v: 1 }) + '.png', async (out) => {
+    await sharp(source).ensureAlpha()
+      .composite([{ input: Buffer.from(svg), blend: 'screen' }, { input: source, blend: 'dest-in' }])
+      .png().toFile(out);
+  });
+}
+
+/**
+ * What a hand-held photo does to a flattened card, in seven kinds: the frame a
+ * little tight and tilted (the frame is never on the card's edge), an exposure
+ * and a colour cast, JPEG, a little blur, and a lamp in four different places.
+ * Applied in the page by installDegrade.
+ */
+export const DEGRADATIONS = [
+  { name: 'mild',       inset: 0.010, rot: 0.8,  gamma: 1.15, cast: [1.03, 1.0, 0.94], jpeg: 0.82, glare: null, blur: 0 },
+  { name: 'warm',       inset: 0.022, rot: -1.6, gamma: 0.82, cast: [1.10, 0.99, 0.88], jpeg: 0.74, glare: null, blur: 0.6 },
+  { name: 'glare-art',  inset: 0.015, rot: 1.2,  gamma: 1.05, cast: [0.98, 1.0, 1.05], jpeg: 0.80, glare: [0.68, 0.30, 0.42], blur: 0 },
+  { name: 'glare-txt',  inset: 0.015, rot: -1.0, gamma: 1.05, cast: [1.02, 1.0, 0.97], jpeg: 0.80, glare: [0.42, 0.74, 0.42], blur: 0 },
+  { name: 'glare-low',  inset: 0.020, rot: 0.6,  gamma: 0.95, cast: [1.0, 1.0, 1.0],   jpeg: 0.78, glare: [0.55, 0.93, 0.36], blur: 0 },
+  { name: 'glare-wide', inset: 0.012, rot: -0.4, gamma: 1.10, cast: [1.01, 1.0, 0.99], jpeg: 0.80, glare: [0.50, 0.50, 0.72], blur: 0 },
+  { name: 'rough',      inset: 0.034, rot: -2.4, gamma: 1.30, cast: [0.94, 0.98, 1.08], jpeg: 0.66, glare: null, blur: 1.1 },
+];
+
+/**
+ * Put `__degrade(image, trouble, width)` in the page: one of the DEGRADATIONS
+ * done to a clean card picture, as the ImageData the page's own flattening would
+ * hand on — 1500 across, unless a check has no use for that many pixels.
+ */
+export function installDegrade(page) {
+  return page.evaluate(() => {
+    window.__degrade = async (im, v, W = 1500) => {
+      const H = Math.round(W / CARD_ASPECT);
+      const c = document.createElement('canvas'); c.width = W; c.height = H;
+      const x = c.getContext('2d', { willReadFrequently: true });
+      const inset = v.inset * W;
+      x.save(); x.translate(W / 2, H / 2); x.rotate((v.rot * Math.PI) / 180); x.translate(-W / 2, -H / 2);
+      x.drawImage(im, -inset, -inset * (H / W), W + 2 * inset, H + 2 * inset * (H / W)); x.restore();
+      if (v.glare) {
+        const [gx, gy, gr] = v.glare;
+        const g = x.createRadialGradient(W * gx, H * gy, 0, W * gx, H * gy, W * gr);
+        g.addColorStop(0, 'rgba(255,255,255,0.95)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+        x.fillStyle = g; x.fillRect(0, 0, W, H);
+      }
+      // Exposure and cast through a table, one per channel: nine million calls to pow otherwise.
+      const lut = v.cast.map((k) => Float64Array.from({ length: 256 }, (_, i) => Math.min(255, 255 * Math.pow(i / 255, v.gamma) * k)));
+      const d = x.getImageData(0, 0, W, H), p = d.data;
+      for (let i = 0; i < p.length; i += 4) { p[i] = lut[0][p[i]]; p[i + 1] = lut[1][p[i + 1]]; p[i + 2] = lut[2][p[i + 2]]; }
+      x.putImageData(d, 0, 0);
+      if (v.jpeg) x.drawImage(await __verify.image(c.toDataURL('image/jpeg', v.jpeg)), 0, 0);
+      if (v.blur) { x.filter = 'blur(' + v.blur * W / 1500 + 'px)'; x.drawImage(c, 0, 0); x.filter = 'none'; }
+      return x.getImageData(0, 0, W, H);
+    };
   });
 }
 
