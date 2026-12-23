@@ -9206,6 +9206,7 @@ async function analyzeSource(source, onStep, opts) {
   // The picture that lies on the photo knows where the card's corners are
   // better than the outline did. Where that was out, the card is cut out again.
   const snapped = look && look.confirmed ? snapFrame(cardCorners, look, id.halfTurned) : null;
+  let reframed = false;
   if (snapped) {
     const again = rectifyCard(source, snapped, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), id2 = identify(again, 5), look2 = await lookCloser(id2, 5);
     if (look2 && look2.confirmed && family(look2.card) === family(look.card)) {
@@ -9214,6 +9215,7 @@ async function analyzeSource(source, onStep, opts) {
       id = id2;
       look = look2;
       signals[0] = geometrySignal({ measuredAspect: 0, detectionConfidence: 0, method: 'picture', subject });
+      reframed = true;
     }
   }
   // Nobody's front: perhaps it is a back. Anyone thinking of fakes may well
@@ -9349,6 +9351,8 @@ async function analyzeSource(source, onStep, opts) {
     // top, so the inspector needs both, and neither survives the rectification.
     sourceImage: source,
     sourceCorners: cardCorners.map((c) => ({ x: c.x, y: c.y })),
+    // Whether the official picture put that outline right (snapFrame).
+    reframed,
     report: buildReport(signals, contextLimitations),
   };
 }
@@ -13046,6 +13050,8 @@ async function analyseAligned() {
           measured: better.measured, framedBy: better.framedBy });
       }
     }
+    // "Adjust the frame" opens on the frame as it was put right.
+    if (result.reframed && !result.slab && !result.sleeved) ALIGN.corners = result.sourceCorners.map((c) => ({ x: c.x, y: c.y }));
     renderSingle(result);
     $('sec-progress').hidden = true;
     // The aligner hid the capture section, and "Scan another card" lives in
