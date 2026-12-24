@@ -1,5 +1,5 @@
 {
-  "authenticity": 141,
+  "authenticity": 144,
   "camera-fixes": 11,
   "catalogue": 25,
   "framing": 39,
@@ -8,10 +8,11 @@
   "matching": 33,
   "orientation": 19,
   "pairing": 19,
-  "pictures": 51,
-  "pricing": 87,
+  "pictures": 57,
+  "pricing": 89,
   "report-flow": 46,
   "report-ui": 60,
+  "retakes": 16,
   "smoke": 9,
   "summary": 75,
   "viewfinder": 49

@@ -4555,6 +4555,8 @@ const LOOK = {
    * printing against the English picture 98% kept less than 0.8 of the text.
    */
   textKept: 0.8, nameKept: 0.88,
+  /** How much more of its attack text one printing must have on the card than another, to be taken for it whatever the artwork says; and how much of it is worth a second look at all. */
+  textApart: 0.2, textNear: 0.6,
   /**
    * The number: its three worst tiles, and how much of the official print is
    * there under them. Of 1,300 readings none of the right printing was below
@@ -4648,7 +4650,10 @@ function pickLaid(photo, laid, bar) {
   // nothing either, for a plain card's reverse foil shines like the holo's.
   const enough = (p, q) => (!PLAIN_TWINS.test(family(p)) || p.setId !== q.setId || p.number === q.number ? margin : /^ecard/.test(family(p)) || parseInt(p.number, 10) > parseInt(q.number, 10) ? Infinity : Math.max(margin, LOOK.foil));
   let best = laid[0];
-  const apart = (p, q) => tellApart(photo, p.layer, q.layer, variesOf(p.entry.card, q.entry.card));
+  // The artwork is the reprint's too, and under a foil a better picture of it can fit the photo better than the card's own. Where the words of one are on
+  // the card and the other's are not, by a good way, that decides.
+  const reads = (p, q) => layWords(p.check) && !layWords(q.check) && p.check.text.kept - q.check.text.kept >= LOOK.textApart;
+  const apart = (p, q) => { const r = tellApart(photo, p.layer, q.layer, variesOf(p.entry.card, q.entry.card)); return reads(p, q) && r.margin < 0 ? { ...r, margin: margin, byWords: true } : reads(q, p) && r.margin > 0 ? { ...r, margin: -margin, byWords: true } : r; };
   for (const other of laid.slice(1)) if (apart(best, other).margin < 0) best = other;
   // Asked in turn, three can beat each other in a circle, and the last one asked wins: a Base Set Mewtwo lost to its own Shadowless print by a hair, that to
   // the Base Set 2 card by a mile, and that one to the first again. Then it is the one whose worst comparison is the least bad.
@@ -4661,7 +4666,7 @@ function pickLaid(photo, laid, bar) {
     if (other === best) continue;
     const r = apart(best, other);
     other.lost = r;
-    other.clear = r.margin >= (r.byStrip ? margin : enough(best.entry.card, other.entry.card)) && r.weight >= weight;
+    other.clear = reads(best, other) || (r.margin >= (r.byStrip ? margin : enough(best.entry.card, other.entry.card)) && r.weight >= weight);
     // Two prints of one card are not two cards: only which print it is stays
     // open. Nor are two numbers sold as one product, as in the Trainer Kits.
     const same = family(other.entry.card) === family(best.entry.card) || (sold && productOf(other.entry.card) === sold);
@@ -4745,6 +4750,17 @@ async function lookCloser(id, limit) {
     const kin = new Set(namesakes(front.entry.card).map(family)), name = nameKey(front.entry.card);
     laid.push(...nearly.filter(({ entry, check }) => layWords(check) && check.art.kept >= LOOK.foilKept && (kin.has(family(entry.card)) ||
       (nameKey(entry.card) === name && !!check.strip.digits && check.strip.digits.v >= LOOK.foilNumber))));
+
+    // No picture's words are on the card. The photo's grain is taken from whichever picture leaves least behind (layOver), and under a foil that can be the
+    // reprint's: a Legendary Collection Machamp then failed on its own words by a hair, and was another language's. So each is held to the photo by itself.
+    if (!laid.some((x) => layWords(x.check))) {
+      for (const x of laid) {
+        if (!(x.check.text.kept >= LOOK.textNear)) continue;
+        const alone = layPhoto(reading.rect), layer = layOver(alone, x.layer.picture), check = layer && layCheck(alone, layer);
+        if (check && layAccepted(check) && layWords(check)) Object.assign(x, { layer, check });
+        await yieldToPaint();
+      }
+    }
 
     let settled = pickLaid(photo, laid);
     // Not settled, or something on the card is not what the picture shows: the
@@ -10489,7 +10505,9 @@ async function analyzeSource(source, onStep, opts) {
   let reframed = false;
   if (snapped) {
     const again = rectifyCard(source, snapped, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), id2 = identify(again, 5), look2 = await lookCloser(id2, 5);
-    if (look2 && look2.confirmed && family(look2.card) === family(look.card)) {
+    // Unless less can be made out by it: a number that was read, and no longer is, had settled which of two printings it was.
+    const lost = (good) => good(look) && !good(look2);
+    if (look2 && look2.confirmed && family(look2.card) === family(look.card) && !(lost((l) => !l.ties.length) || lost((l) => l.words) || lost((l) => l.number) || lost((l) => layAccepted(l.check)))) {
       cardCorners = snapped;
       rectified = again;
       id = id2;
@@ -11017,7 +11035,7 @@ function renderIdentity(result, chosen) {
     what = top ? 'None of the cards this page knows is clearly yours. The nearest are listed below: tap the one you are holding, or take the ' +
       'photo again, flat and out of direct light.' : 'Nothing in this photo could be matched to a card.';
   } else if (!auto) {
-    what = 'You picked this one.' + (referenceOf(result).status === 'ok' && !referenceOf(result).flag ? ' Your photo matches its official picture.' : '');
+    what = (result.toldBefore === card ? 'Which printing it is, the last photo of it showed.' : 'You picked this one.') + (referenceOf(result).status === 'ok' && !referenceOf(result).flag ? ' Your photo matches its official picture.' : '');
   } else if (sure && top.confirmed) {
     what = matchSaid(referenceOf(result));
   } else if (sure) {
@@ -11707,10 +11725,11 @@ function leftOpen(result) {
  * found about the card itself still holds: its back, the tests by hand, what is
  * on its surface and the shape chosen for it.
  *
- * The two photos are held against each other. The name says too little: two cards
- * of one Pokémon share it, and a card nobody could name has none, so the next in
- * the stack was graded by its back. Only a photo that left something open is
- * taken again, though: after one that did not, the same picture is another copy.
+ * The name says too little: two cards of one Pokémon share it, and a card nobody
+ * could name has none, so the next in the stack was graded by its back. Either the
+ * official picture of that card lies on this photo too, or the two photos are held
+ * against each other. Only a photo that left something open is taken again, though:
+ * after one that did not, the same picture is another copy.
  */
 function isRetake(result, last) {
   const was = last.result, now = namedCard(result, null);
@@ -11719,7 +11738,7 @@ function isRetake(result, last) {
   if (last.priced && now && nameKey(last.priced) !== nameKey(now)) return false;
   // The same picture reprinted in another set is as like as two photos of one card.
   if (settledMatch(was) && settledMatch(result) && family(was.candidates[0].card) !== family(now)) return false;
-  return lookAlike(was, result);
+  return (!!last.priced && result.candidates.some((c) => c.confirmed && family(c.card) === family(last.priced))) || lookAlike(was, result);
 }
 
 /**
@@ -11809,6 +11828,8 @@ function renderSingle(result, left) {
   // What was chosen in the report before holds for this one: the same report, the same card of a pile, or the same front photographed again.
   const at = kept && kept.card ? result.candidates.findIndex((c) => c.card === kept.card) : -1, same = (card) => (kept && kept.priced === card ? kept : null);
   if (kept && kept.card && (left || PILE.at || (!settled && at >= 0))) {
+    // Not the reader's pick, perhaps, but what the last photo of it settled.
+    if (!left && !PILE.at && kept.auto) result.toldBefore = kept.card;
     selectCard(kept.card, $('candidates').children[at] || null, { auto: left ? left.auto : !!settled && at === 0, kept });
   } else if (settled) selectCard(top.card, $('candidates').firstElementChild, { auto: true, kept: same(top.card) });
   // Named, but not which printing: the closest one's price is shown, and said to be that.

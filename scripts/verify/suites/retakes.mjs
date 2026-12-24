@@ -84,6 +84,13 @@ try {
   const copy = await look(zard), copyBack = await look(mint);
   s.check('after a photo that left nothing open the same picture is another copy, with nothing of the first one\'s', !copy.back && !copy.est && await tapped() === '' && copyBack.name === 'Charizard' && copyBack.est.level > 8, copy.sum + ' | then ' + psa(copyBack));
   await fresh();
+  // Its two printings differ by the number alone. A soft photo that shows it, and then a sharp one with a lamp on it.
+  await look(await photo('swsh45-18', { bg: 'dark', fill: 0.62, blur: 2.6 }));
+  await look(worn);
+  const sureOnce = await page.evaluate(() => settledMatch(LAST_RESULT) + ' ' + !!LAST_RESULT.quality.tooBlurry), hidden = await look(await photo('swsh45-18', { source: await lit('swsh45-18-foot', cardImage('swsh45-18'), lamp('number')), bg: 'dark', fill: 0.62 }));
+  const which = await page.evaluate(() => ({ settled: settledMatch(LAST_RESULT), chosen: (chosenCard(LAST_RESULT) || {}).id, what: document.getElementById('sum-what').textContent, next: document.getElementById('sum-next').textContent }));
+  s.check('and which printing it is, where only the first of the two photos shows that', sureOnce === 'true true' && !which.settled && which.chosen === 'swsh45-18' && hidden.est && /the last photo of it showed/.test(which.what) && !/tap/i.test(which.what + which.next), sureOnce + ' | ' + which.chosen + ' ' + which.what);
+  await fresh();
   await look(await made('base1-58', { blur: 3 }));
   await look(worn);
   const other3 = await look(await photo('sv3pt5-25', { source: await scanOf('sv3pt5-25'), bg: 'dark', fill: 0.6 }));
