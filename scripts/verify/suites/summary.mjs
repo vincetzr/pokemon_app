@@ -225,7 +225,9 @@ async function tap(page, row, { wait = true } = {}) {
 }
 async function landed(page) {
   await priced(page);
-  await page.waitForFunction(() => LAST_RESULT.report !== __before.report || CHOSEN.card.id === __before.about, null, { timeout: 30000 });
+  // A new report is up at once, saying that the comparison is still being made: what is waited for is what came of it.
+  await page.waitForFunction(() => (LAST_RESULT.report !== __before.report || CHOSEN.card.id === __before.about) &&
+    !LAST_RESULT.report.signals.some((x) => x.id === 'reference' && x.pending), null, { timeout: 30000 });
 }
 const listed = (page, words) => page.locator('#candidates .cand').filter({ hasText: words }).first();
 async function searched(page, query, words) {

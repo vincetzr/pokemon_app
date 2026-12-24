@@ -355,7 +355,7 @@ try {
 
   p = await pick('machamp 8/102', 'Base Set');
   s.check('a card with only a Cardmarket figure is priced in euros, as that, with its day',
-    p.state === 'trend' && /^€\d/.test(p.now) && p.top === p.now && /Cardmarket/.test(p.note) && DATED.test(p.note), p.now + ' | ' + p.note.slice(0, 70));
+    p.state === 'trend' && /^(≈ )?€\d/.test(p.now) && p.top === p.now && /Cardmarket/.test(p.note) && DATED.test(p.note), p.now + ' | ' + p.note.slice(0, 70));
   p = await pick('abra expansion pack no rarity', 'Abra');
   s.check('a card nobody was offering near mint still has a price', reads(p.now, usual(readings('tcg-576996', 'Normal'))), p.state + ' ' + p.now);
 
@@ -433,6 +433,7 @@ try {
   s.check('a price no sale has moved for months is said to have stood still, and since when',
     reads(p.now, market('lc-3', 'holofoil')) && p.note.includes('since ' + since),
     'the same since ' + since + ' | ' + p.note.replace(/^.*?sales\. /, '').slice(0, 90));
+  s.check('and marked as rough where it is large, with the reason beside it', /^≈ /.test(p.now) && p.top === p.now && p.worth.includes('it has not moved since ' + since), p.worth.slice(0, 120));
   archive = () => null;
   await nextVisit();
   p = await charizard();
@@ -683,6 +684,30 @@ try {
     stuck.asked && came && reads(p.now, market('hgss1-1', 'holofoil')), 'after ' + limit / 1000 + 's: ' + p.state + ' ' + (p.now || p.empty));
   stuck.letGo();
   archive = () => null;
+
+  /* ---------- the last sale months ago, and versions with names ---------------- */
+  s.section('a price that is months old, and versions by the names people give them');
+  // Whichever card of the archive is in that state today, so that a fresh archive does not break the check.
+  const age = (q) => (Date.now() - Date.parse(q.date)) / 86400000;
+  const [stale, itsPrinting] = [...priceArchive()].map(([id, a]) => [id, Object.keys(a.printings)]).find(([id, keys]) => keys.length === 1 && readings(id, keys[0]).length > 5 &&
+    age(last(readings(id, keys[0]))) > 75 && last(readings(id, keys[0])).amount > 20) || [];
+  const byId = async (id) => { await page.evaluate((x) => selectCard(CARDS.find((c) => c.id === x), null), id); await priced(); return panel(); };
+  await nextVisit();
+  p = await byId(stale);
+  const day = said(last(readings(stale, itsPrinting[0])).date);
+  s.check('a price whose last sale is months ago is rough, and says so first', reads(p.now, last(readings(stale, itsPrinting[0])).amount) && /^≈ /.test(p.now) &&
+    p.worth.includes('the last one is from ' + day) && /No newer figure/.test(p.note) && !/in 30 days/.test(p.worth), stale + ' ' + p.now + ' | ' + p.worth.slice(0, 90));
+
+  const champion = [...priceArchive()].filter(([, a]) => a.printings['Kevin nguyen stamp'] && a.printings.Normal)
+    .sort(([, a], [, b]) => Object.keys(a.printings).length - Object.keys(b.printings).length)[0][0];
+  p = await byId(champion);
+  const deck = p.printings.findIndex((x) => x.name === 'World Championship deck, Kevin Nguyen');
+  s.check('a copy from a World Championship deck is called that, and is not the one shown first', deck > 0 && !p.printings.some((x) => /nguyen stamp/i.test(x.name)), champion + ': ' + p.printings.map((x) => x.name).join(', '));
+  await page.locator('#price-printings .chip').nth(deck).evaluate((b) => b.click());
+  p = await panel();
+  const sold = await page.evaluate(() => decodeURIComponent([...document.querySelectorAll('#price-foot a')].map((a) => a.href).find((h) => /ebay/.test(h)) || ''));
+  s.check('chosen, it has its own price, and the link to sold copies asks for that version', reads(p.now, usual(readings(champion, 'Kevin nguyen stamp'))) && /world championship kevin nguyen/.test(sold),
+    p.now + ' | ' + sold.slice(-90));
 
   /* ---------- across every panel read here ------------------------------------ */
   s.section('across every panel above');
