@@ -22,7 +22,7 @@
  */
 import { createRequire } from 'node:module';
 import { launch, openApp, scan, serve, setAside, suite, textOf, visionReply, waitForApp } from '../lib.mjs';
-import { altered, cardBack, cardImage, counterfeit, dirty, feed, foil, lamp, lit, photo, relit, scanOf } from '../fixtures.mjs';
+import { altered, cardBack, cardImage, counterfeit, dirty, feed, foil, lamp, lit, otherHolo, paler, photo, relit, scanOf } from '../fixtures.mjs';
 
 const sharp = createRequire(import.meta.url)('sharp');
 const s = suite('authenticity');
@@ -175,6 +175,16 @@ try {
     const far = await scanned(page, under('sv3pt5-6', 'number', lamp, {}));
     s.check('an English card with its number in a lamp is not taken for the Japanese one', far.top === 'sv3pt5-6' && !/another language/.test(far.name) && far.ref.status === 'ok',
       far.name + ' | ' + brief(far));
+
+    // Of 950 genuine cards that had been graded, one in five was told that its
+    // artwork is wrong because its foil has its stars elsewhere, and one in
+    // twenty that its colours are, because the published picture is too strong.
+    const holos = await each([1, 2, 3], async (seed) => scanned(page, photo('base1-4', { ...NEAR, source: await otherHolo('base1-4', seed) })));
+    s.check('an old holo whose stars are not where the picture has them is not a different print', holos.every((x) => x.top === 'base1-4' && x.ref.parts.art === 'match' && !x.ref.flag && !x.ref.boxes.length &&
+      /nothing looks wrong/i.test(x.pill)), holos.map(brief).join('; '));
+    const weak = await scanned(page, photo('sm12-241', { ...NEAR, source: await paler('sm12-241', 0.5) }));
+    s.check('a card with weaker colours than its picture is not told that they are wrong, nor that they match', !weak.ref.flag && !weak.ref.colourOff && weak.ref.colour === 'hidden' &&
+      /cannot be judged/i.test(weak.rows.Colours.say) && !/colours match/i.test(weak.real), brief(weak) + ', ' + weak.ref.strength + ' as strong');
 
     const plain = await scanned(page, photo('base1-4', NEAR));
     s.check('a plain photo of one matches in every part and in its colours', Object.keys(plain.ref.parts).length === 4 &&
@@ -419,6 +429,14 @@ try {
       /look closer/i.test(dark.real) && /cover/i.test(dark.note), dark.real);
     const label = await turnOver(page, await back({ covered: '#c9b79a' }));
     s.check('with a pale label over part of it, that is said, and it is not called a match', label.back !== 'match' || /cover|hid/i.test(label.note), label.back + ' | ' + label.note);
+    // Wear is white in small places everywhere; what covers a back is one area.
+    // And the pale half of the ball is fainter than the grain of old card stock.
+    const played = await each([[1, 'dark'], [2, 'desk'], [3, 'cloth'], [4, 'pale']], async ([worn, bg]) => turnOver(page, await back({ worn }, { bg })));
+    s.check('a genuine back after years of play, faded, scuffed and creased, matches', played.every((x) => x.back === 'match' && row(x).state === 'good' && !/look closer/i.test(x.pill)),
+      played.map((x) => x.back + ' ' + x.note.slice(0, 50)).join('; '));
+    const stuck = await each(['#c9b79a', '#efefec', '#101010'], async (covered) => turnOver(page, await back({ worn: 2, covered, size: [0.4, 0.25] })));
+    s.check('and with a sticker over a tenth of it, pale, white or black, it does not, and that is said', stuck.every((x) => x.back === 'differs' && /covers part of the back/i.test(x.note) && /look closer/i.test(x.pill)),
+      stuck.map((x) => x.back + ' ' + x.note.slice(0, 50)).join('; '));
     const brown = await turnOver(page, await back({ hue: 180 }));
     s.check('a brown back is not the official one', brown.back === 'differs' && /colours/i.test(brown.note), brown.back + ' | ' + brown.note);
     const purple = await turnOver(page, await back({ hue: -60 }));

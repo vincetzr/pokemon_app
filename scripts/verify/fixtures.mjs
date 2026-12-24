@@ -564,19 +564,79 @@ export async function altered(id, part, from) {
  * official pictures of it, with the corners a card has:
  *
  *   hue      its colours turned by so many degrees (the wrong blue)
- *   covered  a block of this plain colour over part of it, as a label or a finger
+ *   covered  a block of this plain colour over part of it, as a label or a finger;
+ *            `size` is its width and height, as shares of the card
+ *   worn     a genuine back after years of play, drawn from this seed: its blue
+ *            faded, the edges nicked white, fine scratches and a crease through
+ *            it, and the grain of old card stock over the whole of it
  *
  * A check that wants a second opinion of it rather than the picture agreeing
  * with itself has the page fetch only the other one.
  */
-export async function cardBack({ hue = 0, covered: over = null } = {}) {
-  return cached(keyOf('back', { hue, over, v: 1 }) + '.png', async (out) => {
+export async function cardBack({ hue = 0, covered: over = null, size = [0.32, 0.16], worn = 0 } = {}) {
+  return cached(keyOf('back', { hue, over, ...(worn || size[0] !== 0.32 ? { size, worn } : {}), v: 1 }) + '.png', async (out) => {
     const src = join(DOCS, 'pictures', 'back-1.webp'), { width: W, height: H } = await sharp(src).metadata();
     const svg = (inner) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">${inner}</svg>`);
-    const layers = over ? [{ input: svg(`<rect x="${0.2 * W}" y="${0.62 * H}" width="${0.32 * W}" height="${0.16 * H}" fill="${over}"/>`) }] : [];
+    const layers = over ? [{ input: svg(`<rect x="${0.2 * W}" y="${0.62 * H}" width="${size[0] * W}" height="${size[1] * H}" fill="${over}"/>`) }] : [];
     layers.push({ input: svg(`<rect width="${W}" height="${H}" rx="${0.0465 * W}" fill="#fff"/>`), blend: 'dest-in' });
-    const card = hue ? sharp(await sharp(src).modulate({ hue }).png().toBuffer()) : sharp(src);
-    await card.ensureAlpha().composite(layers).png().toFile(out);
+    let card = src;
+    if (hue) card = await sharp(src).modulate({ hue }).png().toBuffer();
+    if (worn) card = await played(card, W, H, worn, svg);
+    await sharp(card).ensureAlpha().composite(layers).png().toFile(out);
+  });
+}
+
+/** The wear of cardBack({ worn }): scuffed white in small places everywhere, and in none over an area. */
+async function played(card, W, H, seed, svg) {
+  const r = rng(seed * 6151), mm = W / 63, n = (v) => v.toFixed(1), marks = [];
+  for (let i = 0; i < 90; i++) {
+    const x = r() * W, y = r() * H, t = r() * 6.28, l = (2 + 14 * r()) * mm;
+    marks.push(`<line x1="${n(x)}" y1="${n(y)}" x2="${n(x + Math.cos(t) * l)}" y2="${n(y + Math.sin(t) * l)}" stroke="#eceae4" stroke-width="${n((0.06 + 0.16 * r()) * mm)}" opacity="${(0.3 + 0.5 * r()).toFixed(2)}"/>`);
+  }
+  for (let i = 0; i < 70; i++) {
+    const along = r(), deep = (0.2 + 0.7 * r()) * mm, long = (0.4 + 2.2 * r()) * mm, side = i % 4;
+    const [cx, cy, rx, ry] = side < 2 ? [along * W, side * H, long, deep] : [(side - 2) * W, along * H, deep, long];
+    marks.push(`<ellipse cx="${n(cx)}" cy="${n(cy)}" rx="${n(rx)}" ry="${n(ry)}" fill="#efede8"/>`);
+  }
+  let x = 0, y = (0.3 + 0.4 * r()) * H, crease = `M0 ${n(y)}`;
+  while (x < W) { x += (2 + 4 * r()) * mm; y += (r() - 0.5) * 3 * mm; crease += ` L${n(x)} ${n(y)}`; }
+  marks.push(`<path d="${crease}" fill="none" stroke="#f0eee8" stroke-width="${n(0.5 * mm)}" opacity="0.8"/>`);
+  const faded = await sharp(card).modulate({ saturation: 0.8 }).linear(0.86, 24).composite([{ input: svg(marks.join('')) }]).removeAlpha().raw().toBuffer();
+  for (let i = 0; i < faded.length; i += 3) {
+    const g = (r() + r() + r() - 1.5) * 26;
+    for (let c = 0; c < 3; c++) faded[i + c] = Math.max(0, Math.min(255, faded[i + c] + g));
+  }
+  return sharp(faded, { raw: { width: W, height: H, channels: 3 } }).png().toBuffer();
+}
+
+/** A card with weaker colours than its published picture has, and nothing else about it changed: as many old cards are. */
+export async function paler(id, saturation) {
+  return cached(keyOf('paler-' + id, { saturation, v: 1 }) + '.png', (out) => sharp(cardImage(id)).ensureAlpha().modulate({ saturation }).png().toFile(out));
+}
+
+/**
+ * A genuine old holo as it lies beside its published picture: the stars of the
+ * foil behind the Pokémon are somewhere else, for no two cards have them in the
+ * same place. What was printed is all there, and as bright as it was. The stars
+ * are changed in these parts of the card.
+ */
+const FOIL_AT = [[0.1, 0.125, 0.2, 0.14], [0.7, 0.125, 0.2, 0.12], [0.1, 0.36, 0.16, 0.12]];
+export async function otherHolo(id, seed = 1) {
+  return cached(keyOf('holo-' + id, { seed, at: FOIL_AT, v: 1 }) + '.png', async (out) => {
+    const src = cardImage(id), { width: W, height: H } = await sharp(src).metadata(), mm = W / 63, r = rng(seed * 4099), layers = [];
+    for (const [x, y, w, h] of FOIL_AT) {
+      const box = { left: Math.round(x * W), top: Math.round(y * H), width: Math.round(w * W), height: Math.round(h * H) }, stars = [];
+      const { channels: seen } = await sharp(await sharp(src).removeAlpha().extract(box).png().toBuffer()).stats();
+      for (let i = 0; i < 26; i++) {
+        const R = (0.3 + 0.9 * r() * r()) * mm;
+        stars.push(`<circle cx="${(r() * box.width).toFixed(1)}" cy="${(r() * box.height).toFixed(1)}" r="${R.toFixed(1)}" fill="hsl(${Math.round(r() * 360)} 60% 75%)" opacity="${(0.4 + 0.5 * r()).toFixed(2)}"/>`);
+      }
+      const plain = await sharp(await sharp(src).removeAlpha().extract(box).median(Math.round(2.2 * mm) | 1).png().toBuffer())
+        .composite([{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${box.width}" height="${box.height}">${stars.join('')}</svg>`) }]).png().toBuffer();
+      const { channels: now } = await sharp(plain).stats(), lift = seen.reduce((sum, c, k) => sum + c.mean - now[k].mean, 0) / 3;
+      layers.push({ input: await sharp(plain).linear(1, lift).png().toBuffer(), left: box.left, top: box.top });
+    }
+    await sharp(src).ensureAlpha().composite(layers).png().toFile(out);
   });
 }
 

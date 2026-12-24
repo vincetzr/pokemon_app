@@ -4032,7 +4032,7 @@ const LAMP_LIFT = 18;
  */
 function printDifferences(photo, layer, check, stamped) {
   if (!check.gain) return [];
-  const poor = new Map(check.tiles.filter((t) => t.v < PRINT.poor && !(stamped && atStamp(t))).map((t) => [t.x + ',' + t.y, t]));
+  const poor = new Map(check.tiles.filter((t) => t.v < PRINT.poor && !onFrame(t) && !(stamped && atStamp(t))).map((t) => [t.x + ',' + t.y, t]));
   const patches = [], covers = layCover(photo, layer, check);
   while (poor.size) {
     const [first] = poor.keys(), queue = [poor.get(first)], patch = [];
@@ -4122,6 +4122,32 @@ function layCover(photo, layer, check) {
 const PRINT = { poor: 0.6, patch: 4, print: 12, kept: 0.35, rim: 0.3 };
 
 /**
+ * Is it only foil that this patch differs by?
+ *
+ * No two cards have their foil in the same place: the stars behind an old holo
+ * are not where the official picture's card has them. Of 950 fronts of cards
+ * PSA had graded, all of them genuine, 22% had their artwork called different
+ * for that, and none of it was wear. But the stars leave the artwork as bright
+ * as it was, and other print does not: tile by tile, three in four of those
+ * patches were within 13 of the brightness they should have and nine in ten
+ * within 19; where another card's artwork had been pasted in, half were 31 out
+ * or more. Asked this, 2% of the genuine ones are left, half of them of another
+ * version than the picture, and a pasted piece is still found on 9 cards in 10
+ * when it is two fifths of the card wide, on 2 in 3 when it is a quarter.
+ */
+function foilOnly(patch, layer) {
+  if (!layer.light || partAt(patch.down) !== 'art') return false;
+  return patch.tiles < FOIL.tiles || Math.sqrt(patch.at.reduce((sum, t) => sum + t.lit * t.lit, 0) / patch.tiles) < FOIL.light;
+}
+/** In the artwork a patch this small may be one large star; and so far from the brightness it should have, on a scale of 255, a patch may be and differ by its foil alone. */
+const FOIL = { tiles: 6, light: 22 };
+
+/** Is this tile on the frame of the card, at its sides or its top? Nothing is printed there but the frame, and on a foil card the frame glitters. */
+function onFrame(t) {
+  return t.x <= 8 || t.y <= 8 || t.x + 2 * LAY_TILE > LAY_W - 8;
+}
+
+/**
  * Is this tile where a 1st Edition stamp goes? The official picture of an old
  * card is as often as not of a 1st Edition: the stamp it has and the reader's
  * card has not is no difference in the print.
@@ -4161,10 +4187,10 @@ function smallDifferences(photo, layer, check, parts, stamped) {
     for (let yy = y; yy < y + H; yy += 3) for (let xx = x; xx < x + W; xx += 3) { gone += photo.blown[yy * LAY_W + xx]; of++; }
     return gone <= of * 0.1;
   };
-  for (let y = 8; y + H <= LAY_H - 8; y += SLIP.step[1]) {
+  for (let y = SLIP.rim[1]; y + H <= LAY_H - 8; y += SLIP.step[1]) {
     const down = (y + H / 2) / LAY_H;
     if (!parts.includes(partAt(down))) continue;
-    for (let x = 8; x + W <= LAY_W - 8; x += SLIP.step[0]) {
+    for (let x = SLIP.rim[0]; x + W <= LAY_W - SLIP.rim[2]; x += SLIP.step[0]) {
       const own = levelled(layer.luma, x, y, PRINT_B, W, H), light = LEVEL.mean;
       if (own < SLIP.print * SLIP.print * N || !readable(x, y)) continue;
       const mine = levelled(layer.photo, x, y, PRINT_A, W, H), lit = LEVEL.mean - (layer.light.gain * light + layer.light.lift);
@@ -4220,9 +4246,16 @@ function smallDifferences(photo, layer, check, parts, stamped) {
  * `reach` it is looked for; how much light and dark the official print has
  * there; how strong the photo's own is beside that, and how far its brightness
  * may be off, darker and lighter; how many such windows touch; and how well the
- * usual tile of that part has to agree, for a photo to be sharp enough to ask.
+ * usual tile of that part and its poor ones (the tenth percentile) have to
+ * agree, for a photo to be sharp enough to ask, and the words clear of foil:
+ * dark print on a reverse holo's dark foil is there and not to be seen.
+ *
+ * `rim` is what is left out at the left, the top and the right, for no words are
+ * there, only the frame and the bars of an e-card's dot code, whose fine lines
+ * agree with nothing a pixel off. The three together took this from 4% of 950
+ * genuine cards to 1%, and from one wrong word in three found to three in ten.
  */
-const SLIP = { w: 30, h: 16, step: [10, 5], reach: 3, poor: 0.55, kept: 0.5, print: 24, like: [0.3, 3], lit: [-60, 30], windows: 6, sharp: 0.9 };
+const SLIP = { w: 30, h: 16, step: [10, 5], rim: [58, 28, 40], reach: 3, poor: 0.55, kept: 0.5, print: 24, like: [0.3, 3], lit: [-60, 30], windows: 6, sharp: 0.9, low: 0.8 };
 
 /**
  * The card's colours against the official ones, with the light taken out.
@@ -4607,6 +4640,15 @@ const PARTS = {
  * frame round it is the same.
  */
 const PART_KEPT = { art: 0.6, name: 0.87, text: 0.86, strip: 0.8 };
+/**
+ * And print that is not there is missing SOMEWHERE: tiles with under `under` of
+ * theirs hold at least this `share` of the part's print. The foil of a reverse
+ * holo takes a little from every tile, and what it leaves is hidden, not
+ * different. Of 35 genuine cards whose name or text kept too little, 30 had less
+ * than this missing; of cards with another's name, or with their text squeezed
+ * or moved, one in twenty.
+ */
+const PART_GONE = { under: 0.2, share: 0.1 };
 /** Tiles a part needs read, and what share of those that carry print, to be spoken for; and how little of it is left when the picture was laid beside it, not on it. */
 const PART_READ = { tiles: 8, share: 0.45, slipped: 0.2 };
 /**
@@ -4620,8 +4662,16 @@ const PART_READ = { tiles: 8, share: 0.45, slipped: 0.2 };
  * to hide a washed-out print, which looks just the same: past `veil` the
  * colours can be found wrong but are not said to be right. The hazy photos of
  * genuine cards that were tried stay under 26.
+ *
+ * The published pictures of old cards are often far stronger than the cards. Of
+ * 884 genuine ones PSA had graded, 1 in 100 had 0.62 of the picture's strength
+ * or less and 1 in 100 was turned by 9.6 degrees or more; at 9 and 0.72, where
+ * these limits were, one in twenty was told that its colours were wrong. So
+ * between those (`sure`) and these nothing is said of the colours either way,
+ * but for a card whose blacks are pale too, past `veil`: a cheap print is both
+ * at once, and none of the genuine ones was.
  */
-const COLOUR_OFF = { turn: 9, weak: 0.72, strong: 1.45, uneven: 100, tiles: 200, vivid: 12, haze: 60, veil: 32 };
+const COLOUR_OFF = { turn: 12, weak: 0.58, strong: 1.45, uneven: 100, tiles: 200, vivid: 12, haze: 60, veil: 32, sure: { turn: 9, weak: 0.72 } };
 
 /** Up to this much of the card, 14 mm by 7, a difference is one place and not a part that is wrong. */
 const SMALL = { w: 0.22, h: 0.08 };
@@ -4632,13 +4682,13 @@ function comparePrint(photo, picture, laid, stamped) {
   if (!layer) return null;
   const check = laid ? laid.check : layCheck(photo, layer);
   if (!layAccepted(check)) return null;
-  const words = layWords(check), all = printDifferences(photo, layer, check, stamped);
+  const words = layWords(check), all = printDifferences(photo, layer, check, stamped).filter((d) => d.covered || !foilOnly(d, layer));
   // What lies on the card hides it; it does not change it. Its rim is left out.
   const covers = all.filter((d) => d.covered), under = new Set(covers.flatMap((d) => d.at));
   const differences = all.filter((d) => !d.covered && (words || partAt(d.down) === 'art'));
   // With nothing large the matter in the words, a wrong one is looked for.
   if (words) {
-    const sound = ['name', 'text'].filter((part) => check[part].median >= SLIP.sharp && !differences.some((d) => partAt(d.down) === part));
+    const sound = ['name', 'text'].filter((part) => check[part].median >= SLIP.sharp && check[part].low >= SLIP.low && !differences.some((d) => partAt(d.down) === part));
     differences.push(...smallDifferences(photo, layer, check, sound, stamped));
   }
   const parts = Object.keys(PARTS).map((part) => {
@@ -4651,12 +4701,19 @@ function comparePrint(photo, picture, laid, stamped) {
       for (const t of check.tiles) if (partAt(t.down) === part && !under.has(t)) { own += t.shared.own; there += t.v >= 0.85 ? t.shared.own : t.shared.both / check.gain; }
       if (own > 0) kept = there / own;
     }
-    const missing = kept !== null && c.n >= PART_READ.tiles && kept < PART_KEPT[part];
+    const short = kept !== null && c.n >= PART_READ.tiles && kept < PART_KEPT[part];
+    let gone = 0, printed = 0;
+    for (const t of check.tiles) {
+      if (!short || partAt(t.down) !== part) continue;
+      printed += t.shared.own;
+      if (t.shared.both < PART_GONE.under * check.gain * t.shared.own) gone += t.shared.own;
+    }
+    const missing = short && gone >= PART_GONE.share * printed;
     const small = !missing && here.length > 0 && here.length <= 2 && here.every((d) => d.w <= SMALL.w && d.h <= SMALL.h);
     return { part, seen, kept, where: here, covered, missing, small,
       state: !words && part !== 'art' ? 'other' : here.length || missing ? 'differs'
         // The strip is mostly bare card: it matches when its number does.
-        : readable && (part !== 'strip' || (c.digits && layNumber(check))) ? 'match' : 'hidden' };
+        : readable && !short && (part !== 'strip' || (c.digits && layNumber(check))) ? 'match' : 'hidden' };
   });
   // With the text covered there is nothing near the bottom line to lay it by, and
   // it can slip: a line of which nothing at all is there was not read.
@@ -4678,9 +4735,10 @@ function comparePrint(photo, picture, laid, stamped) {
   const fair = colour && colour.tiles >= COLOUR_OFF.tiles && colour.vivid >= COLOUR_OFF.vivid && Math.min(...lifts) <= COLOUR_OFF.haze;
   const colourOff = !fair ? null
     : Math.abs(colour.turn) > COLOUR_OFF.turn || (Math.abs(colour.turn) > COLOUR_OFF.turn / 2 && Math.max(...lifts) - Math.min(...lifts) > COLOUR_OFF.uneven) ? 'turned'
-      : colour.strength < COLOUR_OFF.weak ? 'weak' : colour.strength > COLOUR_OFF.strong ? 'strong' : null;
-  const colourState = colourOff ? 'differs' : !fair || Math.min(...lifts) > COLOUR_OFF.veil ? 'hidden' : 'match';
-  return { photo, layer, check, words, parts, colour, colourState, colourOff };
+      : colour.strength < (Math.min(...lifts) > COLOUR_OFF.veil ? COLOUR_OFF.sure : COLOUR_OFF).weak ? 'weak' : colour.strength > COLOUR_OFF.strong ? 'strong' : null;
+  const sure = fair && Math.abs(colour.turn) <= COLOUR_OFF.sure.turn && colour.strength >= COLOUR_OFF.sure.weak && Math.min(...lifts) <= COLOUR_OFF.veil;
+  const colourState = colourOff ? 'differs' : sure ? 'match' : 'hidden';
+  return { photo, layer, check, words, parts, colour, colourState, colourOff, fair };
 }
 
 /** Do two places on the card lie over each other? */
@@ -4790,8 +4848,8 @@ async function referenceSignal(readings, candidate, ctx) {
         if (q.state === 'differs' && !p.missing && !q.missing) p.where = p.where.filter((a) => q.where.some((b) => overlap(a, b)));
         if (q.state === 'match' || !p.where.length) Object.assign(p, { state: 'match', where: [], small: false });
       }
-      if (found.colourOff && again.colourState === 'match') {
-        Object.assign(found, { colourOff: null, colourState: 'match', colour: again.colour });
+      if (found.colourOff && again.fair && !again.colourOff) {
+        Object.assign(found, { colourOff: null, colourState: again.colourState, colour: again.colour });
       }
       if (!doubts()) break;
     }
@@ -10650,7 +10708,7 @@ function checkRows(result) {
     }
     if (ref.words !== false) {
       add('Colours', { match: 'good', differs: 'warn' }[ref.colour] || 'none',
-        ref.colour === 'match' ? 'Match, allowing for the light' : ref.colour === 'hidden' ? 'The light is too uneven to judge them'
+        ref.colour === 'match' ? 'Match, allowing for the light' : ref.colour === 'hidden' ? 'Cannot be judged in this light'
           : ref.colourOff === 'weak' ? 'Much paler than the official card' : ref.colourOff === 'strong' ? 'Much stronger than the official card' : 'Not the official card\'s');
     }
   } else if (!result.shownBack) {
@@ -10719,11 +10777,12 @@ const BACKS = ['pictures/back-1.webp', 'pictures/back-2.webp'];
 /** How much of the official back has to be there for it to be one, and how far the colours may be from the nearer of the two. */
 const BACK_KEPT = 0.8, BACK_COLOUR = { turn: 20, weak: 0.6, strong: 1.8 };
 /**
- * How many tiles that carry print may show none before something lies over it.
- * None did on a plain back, up to eight under a lamp; a block over a tenth of
- * it hides thirty or more.
+ * When something lies over the back: more than so many `tiles` with under this
+ * share of the print they should show (see printCovered). A label or a finger
+ * over a twentieth of it hides more than that 19 times in 20, one over a tenth
+ * seventeen tiles or more.
  */
-const BACK_COVERED = 20;
+const BACK_COVERED = { tiles: 7, kept: 0.2 };
 /** A photo that agrees best with the picture blurred this much has lost the tenths of a millimetre: a width in pixels of the 600-wide grid. */
 const BACK_SOFT = 2.1;
 /** Where the blue border ends on each of the two, in their own pixels: half-way across the step, on the lines where there is one. */
@@ -10755,13 +10814,30 @@ function rimOfBack(from, laid, turned) {
   try { return rimOf(from.source, from.corners, { map: laid.map, px, turned }, BORDERS.back); } catch { return { why: 'Its edges could not be read in this photo.' }; }
 }
 
-/** How many tiles that carry print on the picture show none on the photo, where the photo can be read. */
+/**
+ * How many tiles that carry print on the picture show none on the photo, where
+ * the photo can be read and would show it.
+ *
+ * Not every tile that could not be read is covered. The lower half of the ball
+ * and the swirl round it are pale on pale, fainter than the grain of most
+ * photos, and there are more than twenty such tiles: counted as covered, they
+ * had 37% of 1,142 genuine backs PSA had graded called covered, a mint one as
+ * readily as a worn one. So a tile counts when the official print there would
+ * stand clear of this photo's grain, and next to none of it is there, wherever
+ * within two pixels it is looked for. Asked that, none of the 1,142 has more
+ * than six, scuffed and creased ones included.
+ */
 function printCovered(photo, layer, check) {
-  const read = new Set(check.tiles.map((t) => t.y * LAY_W + t.x));
+  const read = new Set(check.tiles.map((t) => t.y * LAY_W + t.x)), grain = Math.max(25, (layer.noise === null ? photo.noise : layer.noise) || 0);
   let covered = 0;
   for (let y = 8; y + LAY_TILE <= LAY_H - 8; y += LAY_TILE) {
     for (let x = 8; x + LAY_TILE <= LAY_W - 8; x += LAY_TILE) {
-      if (!read.has(y * LAY_W + x) && layCovered(layer, x, y) && layReadable(photo, x, y) && tileLight(layer.luma, x, y).spread >= 8) covered++;
+      if (onFrame({ x, y }) || read.has(y * LAY_W + x) || !layCovered(layer, x, y) || !layReadable(photo, x, y) || tileLight(layer.luma, x, y).spread < 8) continue;
+      // The picture lies to within a pixel or two: it has to be missing wherever in that it is looked for.
+      if ([[0, 0], [-2, 0], [2, 0], [0, -2], [0, 2]].every(([dx, dy]) => {
+        const { both, own } = printShared(photo, layer, x, y, dx, dy);
+        return check.gain * check.gain * own >= grain * LAY_TILE * LAY_TILE && both < BACK_COVERED.kept * check.gain * own;
+      })) covered++;
     }
   }
   return covered;
@@ -10799,7 +10875,7 @@ async function compareBack(rect, from) {
       'photo again, flat and filling the frame.');
   }
   const rim = from ? rimOfBack(from, best.laid, best === ways[1]) : null;
-  if (best.covered > BACK_COVERED) {
+  if (best.covered > BACK_COVERED.tiles) {
     return { state: 'differs', rim, say: 'Something covers part of the back, or it is not printed there as the official one is. Take off whatever is on it and ' +
       'photograph the back again.' };
   }
