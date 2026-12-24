@@ -50,7 +50,9 @@ Some small things decide most of the price, and it looks for them:
   picture of the common one. 40 of 40 common, 24 of 24 Shadowless and 16 of 16 Base Set 2 cards came out right.
 - **Holo or not.** Jungle to Skyridge print the same picture twice, as a holo and as a plain card under another number. The number decides. Where it
   cannot be read, foil in plain sight does; no foil in sight does not, and the page asks. Of 80 real cards with such a twin 72 were settled, all rightly.
-- **Reverse holos of 2004 to 2007** have the set's logo on the artwork, which no published picture shows. Seen on 23 of 28, never claimed on 83 others.
+- **Reverse holo or plain, from 2023 on.** The reverse holo has the set's code, at the bottom left, dark on a white box; the plain card and every
+  published picture have it white on black. Seen on 12 of 12 real ones and never claimed on 197 others, and that printing's price then comes first.
+  Reverse holos of 2004 to 2007 have the set's logo on the artwork: seen on 23 of 28, never claimed on 83 others. For the years between, you say.
 - **A shop's or an event's stamp** on a card that was also sold with one is told as that, and that release's price is shown.
 
 ### What is it worth
@@ -61,10 +63,12 @@ Some small things decide most of the price, and it looks for them:
   Championship decks. The one the photo shows comes first, otherwise the common one.
 - **The right product.** Every card's TCGplayer number was checked against TCGplayer's own lists by set, number and name. All but 16 cards have one,
   and 23,049 have a price history.
+- **The chart** stands under the price at the top of the report: TCGplayer's market price from the [TCGCSV](https://tcgcsv.com) archive, monthly from
+  February 2024, weekly over the last year.
 - **Condition** is an estimate. Asking prices by condition were read for 5,031 cards in August 2026. Cards up to 2003 lose far more with wear than
   cards since 2015; there was no data in between, so 2004 to 2014 is taken half way. Where a card had enough listings of its own, they count too.
-  If the photo shows white along the edges, the page says which condition that suggests.
-- **The chart** is TCGplayer's market price from the [TCGCSV](https://tcgcsv.com) archive: monthly from February 2024, weekly over the last year.
+  If the photo shows white along the edges, or you tap a crease, a stain or writing in the questions about the surface, the page says which condition
+  is left and what that is worth.
 - **A price that looks wrong is not repeated.** One card in 250 has a figure today that is nothing like its last few weeks (one went from $299.95 to
   $0.53 overnight). Then the middle of its last five readings is shown, and the page says so.
 - **A rough price is marked "≈", with the reason beside it.** One printing in 23 has swung by a factor of 1.8 or more within three months; its range
@@ -108,7 +112,9 @@ Then altered ones: simulated photos of official and sellers' pictures of 101 car
 A card with another's artwork pasted in is taken for neither. So the page catches altered cards and poor copies. **It does not catch a copy printed
 from a good scan, and it never calls a card genuine from a photo.** Paper is what copies get wrong, and only the person holding the card can check
 it. The page asks for four tests that take a minute — a light behind the card, the edge, the feel, a card you trust beside it — and what they find
-outranks everything the photo says.
+outranks everything the photo says: a card that fails one is no longer priced or graded as the genuine one.
+
+A card in a toploader is found inside it, front or back, and the page says that it is in one; its edges and so its grade need it taken out.
 
 It can also compare the back of the card, before the front or after it, check a foil surface from a few seconds of video, and, with a key of your
 own, have an AI model read the fine print. That last one is off until you turn it on, and it is the only thing that sends the photo anywhere.
