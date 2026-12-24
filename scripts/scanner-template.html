@@ -3850,7 +3850,8 @@ function tellApart(photo, A, B, varies) {
   const s = of(strip);
   // A strip like neither — covered, or another card's — is only nearer to one by chance.
   const says = s && s.weight >= LAY_STRIP_SAYS.weight && Math.abs(s.margin) >= LAY_STRIP_SAYS.margin && Math.max(...s.own) >= LAY_STRIP_SAYS.like;
-  const run = says ? null : stripRun(fine);
+  // Not beside a picture 320 pixels wide: what differs so little there is the picture.
+  const run = says || A.coarse || B.coarse ? null : stripRun(fine);
   if (run) {
     const margin = run.sum / run.tiles.length, r = { margin, weight: LAY_STRIP_SAYS.weight, own: [run.a, run.b], clear: Math.sign(margin) * 4, voices: run.tiles.length };
     return { ...r, strip: r, all, byStrip: true, where: run.tiles.map((t) => ({ x: (t.x + LAY_TILE / 2) / LAY_W, y: (t.y + LAY_TILE / 2) / LAY_H, g: Math.abs(t.d), strip: true })) };
@@ -4180,9 +4181,9 @@ function foilOnly(patch, layer, matte) {
 /**
  * In the artwork a patch this small may be one large star; and so far from the
  * brightness it should have, on a scale of 255, a patch may be and differ by its
- * foil alone. Where the artwork may be foil, a larger patch may: of the 12 genuine
- * cards still doubted for theirs, 9 were doubted for 17 tiles or fewer, and the
- * two with more had an autograph across them.
+ * foil alone. Where the artwork may be foil, a larger patch may: of 12 graded
+ * cards still doubted for theirs, 11 were doubted for 17 tiles or fewer, and the
+ * twelfth had an autograph across it.
  */
 const FOIL = { tiles: 6, foiled: 18, light: 22 };
 /** Is the artwork of this card surely not foil? A common of an ordinary set. (No list says which rares are holos, and promos are anything.) */
@@ -4543,6 +4544,12 @@ function pickLaid(photo, laid, bar) {
   let best = laid[0];
   const apart = (p, q) => tellApart(photo, p.layer, q.layer, variesOf(p.entry.card, q.entry.card));
   for (const other of laid.slice(1)) if (apart(best, other).margin < 0) best = other;
+  // Asked in turn, three can beat each other in a circle, and the last one asked wins: a Base Set Mewtwo lost to its own Shadowless print by a hair, that to
+  // the Base Set 2 card by a mile, and that one to the first again. Then it is the one whose worst comparison is the least bad.
+  if (laid.length > 2 && laid.some((x) => x !== best && apart(best, x).margin < 0)) {
+    const worst = laid.map((x) => Math.min(...laid.map((y) => (y === x ? Infinity : apart(x, y).margin))));
+    best = laid[worst.indexOf(Math.max(...worst))];
+  }
   const ties = [], sold = productOf(best.entry.card);
   for (const other of laid) {
     if (other === best) continue;
@@ -4639,6 +4646,8 @@ async function lookCloser(id, limit) {
     if (settled.ties.length || !layWords(c) || !layNumber(c) || !layWording(c)) {
       const again = [];
       for (const x of [settled.best, ...settled.ties].slice(0, LOOK.printings)) {
+        // Of a Base Set card's common print there is one picture: what the others show is the Shadowless one.
+        if (x.print === printsOf(x.print)[0] && printsOf(x.print).length > 1) { again.push({ ...x, lost: undefined, clear: undefined }); continue; }
         for await (const picture of otherPictures(x.print, x.layer.picture)) {
           asked++; fetched++;
           const layer = layOver(photo, picture), check = layer && layCheck(photo, layer);
@@ -11327,6 +11336,7 @@ function showScan(result) {
   if (!isLastsBack(result)) { renderSingle(result); return; }
   const front = LAST_RESULT;
   takeBack(front, { ...result.back, from: 'after' });
+  keepInPile(front);
   front.shownAt = Date.now();
   // The photo at hand is the back's now. A frame still offered for the front is the front's.
   if (front.frame) Object.assign(ALIGN, front.frame);
