@@ -137,13 +137,13 @@ try {
   s.check('on the yellow of a front too, to within a fifth', fc.every((r) => Math.abs(r.got - r.want) <= Math.max(0.08, 0.2 * r.want)), list(fc));
   const deepest = Object.entries((worn.back || {}).edges || {}).map(([k, v]) => [k, v, back.truth.sides[k].deepestMm]);
   s.check('nicks along every edge of the back are seen, and called no deeper than they are', deepest.length === 4 && deepest.every(([, got, want]) => got >= 0.1 && got <= want + 0.03), deepest.map(([k, a, b]) => k + ' ' + a.toFixed(2) + ' of ' + b.toFixed(2)).join(', '));
-  s.check('each corner is shown, and called by what it shows', worn.captions.length === 8 && ['tl', 'tr', 'bl', 'br'].every((k, i) => worn.captions[4 + i] === (back.truth.white[k] >= 0.2 ? 'white' : back.truth.white[k] >= 0.06 ? 'a little white' : 'clean')), worn.captions.join(', '));
+  s.check('each corner is shown, and called by what it shows', worn.captions.length === 8 && ['tl', 'tr', 'bl', 'br'].every((k, i) => worn.captions[4 + i] === (back.truth.white[k] >= 0.2 ? 'white' : back.truth.white[k] >= 0.06 ? 'a little white' : 'no white')), worn.captions.join(', '));
 
   s.section('far off centre, and cut off by the photo');
   for (const off of [2.1, 2.5]) {
     const far = await made('base1-4', { off: [off, 0] }), r = await look(far);
     s.check('a print ' + off + ' mm to the right is measured, not given up on', near(r.front, far.share), said(r.front, far.share));
-    if (off === 2.5) s.check('and before its back is seen, that alone says how high it can get', /^At best a [1-6](\.5)? at PSA: its front is centred (8\d|9\d)\//.test(r.sum) && /allows, at best, PSA \d/.test(r.none), r.sum);
+    if (off === 2.5) s.check('and before its back is seen, that alone says how high it can get', /^Most likely no better than a [1-6](\.5)? at PSA: its front is centred (8\d|9\d)\//.test(r.sum) && /allows, at best, PSA \d/.test(r.none), r.sum);
   }
   await look(front, back);
   const cropped = await page.evaluate(() => {
@@ -175,7 +175,7 @@ try {
   s.section('undamaged cards read clean');
   const mint = await look(await made('base1-4'), await made('back'));
   s.check('front and back, on something dark', clean(mint.front, true) && clean(mint.back), whites(mint.front) + ' | ' + whites(mint.back));
-  s.check('and every corner is called clean', mint.captions.length === 8 && mint.captions.every((c) => c === 'clean') && mint.parts.Corners.state === 'good' && mint.parts.Edges.state === 'good', mint.captions.join(', '));
+  s.check('and no corner is said to show white', mint.captions.length === 8 && mint.captions.every((c) => c === 'no white') && mint.parts.Corners.state === 'good' && mint.parts.Edges.state === 'good', mint.captions.join(', '));
   for (const [label, scene] of [
     ['on a wooden desk, turned 5 degrees', { bg: 'desk', angle: 5 }], ['on grey cloth, saved at JPEG quality 55', { bg: 'cloth', quality: 55 }],
     ['on pale linen, turned 9 degrees', { bg: 'pale', angle: -9 }], ['two fifths of the frame high', { fill: 0.4 }], ['a little soft', { blur: 1.4 }],
@@ -212,7 +212,7 @@ try {
 
   s.section('a card only its centering holds back');
   const crooked = await made('base1-4', { off: [1.6, 0] }), first = await look(crooked), askew = await turned(await made('back'));
-  s.check('its front alone says how high it can get, at each company, and that the grade is read off its back', !first.est && /^At best a 7 at PSA: its front is centred 7[3-6]\/2[4-7]\. Its back decides/.test(first.sum) &&
+  s.check('its front alone says how high it can get, at each company, and that the grade is read off its back', !first.est && /^Most likely no better than a 7 at PSA: its front is centred 7[3-6]\/2[4-7]\. Its back decides/.test(first.sum) &&
     /allows, at best, PSA 7, Beckett [56](\.5)?, CGC \d(\.5)?, SGC \d(\.5)?, TAG 6 and Ace 7\./.test(first.none) && first.backAsked, first.sum + ' | ' + first.none);
   s.check('74/26 on the front: PSA\'s figures allow a 6, with its leeway a 7, and that is what it gets', Math.abs(askew.front.centre.across - crooked.share.across) <= 1.5 && askew.est.grades.psa === 7 && /Held back by its centering: 7[3-6]\/2[4-7] on the front/.test(askew.side),
     askew.front.centre.across.toFixed(1) + ' for ' + crooked.share.across.toFixed(1) + ', ' + askew.now + ', ' + askew.side);
@@ -242,10 +242,39 @@ try {
   await tap('scratches', 0);
   const dented = await tap('dents', 2);
   s.check('and a flaw found after all counts', dented.est.grades.psa === 6 && dented.parts.Surface.state !== 'good' && /a dent/.test(dented.parts.Surface.say), dented.now + ' | ' + dented.parts.Surface.say);
+  await tap('dents', 0);
+  // What was found counts for the price too: "PSA 3 at best" stood beside "$79.65, Near Mint".
+  const fine = await state(), bent = await tap('creases', 2), written = await tap('stains', 2);
+  s.check('nothing found on the surface leaves the price at Near Mint, and says so', /On its surface you found nothing that counts/.test(fine.wear) && /A lightly played copy is nearer/.test(fine.worth), fine.wear);
+  s.check('a crease takes it to Heavily Played, writing to Damaged, at the top and beside the choice of shape', /With the crease you found it is Heavily Played at best/.test(bent.wear) && /With the crease you found, \$[\d,.]+ is nearer/.test(bent.worth) &&
+    /With the stain or writing you found it is Damaged at best/.test(written.wear) && /With the stain or writing you found, \$/.test(written.worth), bent.worth.slice(0, 160) + ' | ' + written.wear);
+  await tap('creases', 0); await tap('stains', 0);
+  // An answer changes what stands above it, by a line or two. Safari does not make up for that.
+  const still = await page.evaluate(async () => {
+    const off = document.createElement('style'), moved = [];
+    off.textContent = '* { overflow-anchor: none !important; }';
+    document.head.append(off);
+    const button = (key) => document.querySelector('#grade-flaws [data-key="' + key + '"]');
+    button('dents-1').scrollIntoView({ block: 'center', behavior: 'instant' });
+    for (const key of ['dents-2', 'dents-0', 'creases-2', 'creases-0', 'scratches-1', 'scratches-0']) {
+      const was = button(key).getBoundingClientRect().top, tall = document.documentElement.scrollHeight;
+      button(key).click();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      moved.push([Math.abs(button(key).getBoundingClientRect().top - was), Math.abs(document.documentElement.scrollHeight - tall)]);
+    }
+    off.remove();
+    return moved;
+  });
+  s.check('and the button tapped stays where it is, whatever changes above it', still.every(([by]) => by < 1.5) && still.some(([, grew]) => grew > 10), still.map(([by, grew]) => by.toFixed(1) + ' of ' + Math.round(grew)).join(', ') + ' px');
+  // By the reader's own test it is a copy. The genuine card's price and a grade stood beside that.
+  const feel = async () => { await page.click('#hands [data-key="feel-bad"]'); return state(); };
+  const copy = await feel(), trusted = await feel();
+  s.check('a card that feels wrong is not priced or graded as the genuine one', /Red flags/.test(copy.real) && /what the genuine card sells for\. A copy is worth next to nothing/.test(copy.worth) && /^No company grades a copy/.test(copy.sum) && !copy.ask, copy.worth.slice(0, 120) + ' | ' + copy.sum);
+  s.check('until that is taken back', !/copy is worth/.test(trusted.worth) && /^PSA \d/.test(trusted.sum), trusted.sum.slice(0, 60));
 
   s.section('a front a little past PSA\'s limits, and one that cannot be read');
   const past = await look(await made('base1-4', { off: [0.85, 0] })), then = await turned(await made('back'));
-  s.check('63/37: at best a 9 before the back, and after a clean one no chance of a 10, but the reason, with Centering not ticked', /^At best a 9 at PSA: its front is centred 6[1-5]\/3[5-9]\./.test(past.sum) &&
+  s.check('63/37: at best a 9 before the back, and after a clean one no chance of a 10, but the reason, with Centering not ticked', /^Most likely no better than a 9 at PSA: its front is centred 6[1-5]\/3[5-9]\./.test(past.sum) &&
     /No wear shows, but its front is centred 6[1-5]\/3[5-9], and for a 10 PSA prints 55\/45\./.test(then.side) && !/Nothing shows|in 100|three in four/.test(then.side) && then.parts.Centering.state === 'warn', past.sum + ' | ' + then.now + ' ' + then.side);
   await look(await made('base1-4', { off: [1.6, 0], blur: 3 }));
   const half = await turned(await made('back'));
@@ -262,7 +291,7 @@ try {
   s.check('Beckett\'s four sub-grades are shown, the surface as a guess until it is looked at', ['Centering', 'Corners', 'Edges', 'Surface'].every((k) => terms.Beckett.company.includes(k)) && /a guess, until you look/.test(terms.Beckett.company) && /For \d+(\.5)? in centering: /.test(terms.Beckett.company), terms.Beckett.company.slice(0, 220));
   s.check('CGC\'s centering is said to be its figure for sports cards', /sports cards|no centering figure|prints no figure for this one/.test(terms.CGC.company), terms.CGC.company.slice(0, 260));
   s.check('each links to the company\'s own scale, and to copies sold in that grade', Object.entries(terms).every(([n, r]) => r.links.length === 2 && /^https:\/\/([a-z]+\.)?(psacard|beckett|cgcgrading|gosgc|taggrading|acegrading)\.com\//.test(r.links[0]) &&
-    /ebay\.com/.test(r.links[1]) && decodeURIComponent(r.links[1].replace(/\+/g, ' ')).includes(n + ' ' + r.est.grades[ids[n]])), terms.Beckett.links.join(' '));
+    /ebay\.com/.test(r.links[1]) && decodeURIComponent(r.links[1].replace(/\+/g, ' ')).includes(n.replace('Beckett', 'BGS') + ' ' + r.est.grades[ids[n]])), terms.Beckett.links.join(' '));
   const printed = await page.evaluate(() => {
     // Every grade of every company, written out: no figure with a tail of digits, and no grade it does not give.
     const R = LAST_RESULT, est = gradeOf(R), odd = [];
@@ -282,7 +311,7 @@ try {
   /* ---------- what cannot be read -------------------------------------------------- */
   s.section('where there is nothing to read, it says so and what to do');
   const alone = await look(await made('base1-4'));
-  s.check('a front alone gets no number, which would only be its age talking: what it does not rule out is said, and its back is asked for', !alone.est && !alone.now && /^Nothing on its front rules out a 10\. Its back decides/.test(alone.sum) && alone.backAsked && alone.ask === 'Scan its back', alone.sum);
+  s.check('a front alone gets no number, which would only be its age talking: what it does not rule out is said, and its back is asked for', !alone.est && !alone.now && /^Its centering leaves a 10 open\. Its back decides/.test(alone.sum) && alone.backAsked && alone.ask === 'Scan its back', alone.sum);
   const noBack = await turned(await made('base1-58'));
   s.check('a photo that is no back says so where it was asked for, and the back is still wanted', !noBack.est && /does not look like the back/.test(noBack.none) && /does not look like the back/.test(noBack.sum) && noBack.backAsked, noBack.sum);
   const torn = await look(await made('base1-4', { grade: 'hp', seed: 2 }), await made('back'));

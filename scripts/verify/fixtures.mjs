@@ -700,6 +700,47 @@ export async function wornFoil(id, twin, { hidden = false } = {}) {
   });
 }
 
+/**
+ * The bottom left corner of a card of 2023 or later as its reverse holo prints
+ * it, on pokemontcg.io's scan of the plain one: the code of the set dark on a
+ * light box where every published picture has it light on a dark one, and a
+ * white edge round the letters and figures beside it.
+ */
+export async function reverseHolo(id) {
+  const source = await scanOf(id);
+  return cached(keyOf('reverse-' + id, { source: relative(FIXTURES, source), v: 2 }) + '.png', async (out) => {
+    const { data, info: { width: W, height: H } } = await sharp(source).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const kx = W / 600, ky = H / 825, at = ([x0, y0, x1, y1]) => [Math.round(x0 * kx), Math.round(y0 * ky), Math.round(x1 * kx), Math.round(y1 * ky)];
+    const [bl, bt, br, bb] = at([56, 775, 95, 797]), [l, t, r, b] = at([26, 757, 186, 800]), light = (x, y) => { const i = (y * W + x) * 3; return 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]; };
+    const inBox = (x, y) => x >= bl && x < br && y >= bt && y < bb, set = (x, y, v) => { for (let c = 0; c < 3; c++) data[(y * W + x) * 3 + c] = v(data[(y * W + x) * 3 + c]); };
+    const ground = [];
+    for (let y = t; y < b; y++) for (let x = l; x < r; x++) if (!inBox(x, y)) ground.push(light(x, y));
+    const paper = ground.sort((p, q) => p - q)[ground.length >> 1], R = 2.4 * kx, far = Math.ceil(R), ink = new Set(), edge = [];
+    for (let y = t; y < b; y++) for (let x = l; x < r; x++) if (!inBox(x, y) && light(x, y) < paper - 45) ink.add(y * W + x);
+    for (let y = t; y < b; y++) for (let x = l; x < r; x++) {
+      if (inBox(x, y) || ink.has(y * W + x)) continue;
+      let near = false;
+      for (let dy = -far; dy <= far && !near; dy++) for (let dx = -far; dx <= far && !near; dx++) near = dx * dx + dy * dy <= R * R && ink.has((y + dy) * W + x + dx);
+      if (near) edge.push([x, y]);
+    }
+    for (const [x, y] of edge) set(x, y, () => 240);
+    for (let y = bt; y < bb; y++) for (let x = bl; x < br; x++) set(x, y, (v) => 255 - v);
+    await sharp(data, { raw: { width: W, height: H, channels: 3 } }).ensureAlpha().composite([{ input: source, blend: 'dest-in' }]).png().toFile(out);
+  });
+}
+
+/** A card in a toploader, 76 mm by 102, slid down in it: `source` is its picture, `name` tells the files apart. */
+export async function inToploader(name, source) {
+  return cached(keyOf('toploader-' + name, { source: relative(FIXTURES, source), v: 1 }) + '.png', async (out) => {
+    const mm = 13, W = 76 * mm, H = 102 * mm, w = 63 * mm, h = 88 * mm, svg = (inner, a = W, b = H) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${a}" height="${b}">${inner}</svg>`);
+    const card = await sharp(source).ensureAlpha().resize(w, h, { fit: 'fill' }).composite([{ input: svg(`<rect width="${w}" height="${h}" rx="${3 * mm}" fill="#fff"/>`, w, h), blend: 'dest-in' }]).png().toBuffer();
+    const line = (x) => `<rect x="${x}" y="2" width="5" height="${H - 4}" fill="rgba(255,255,255,.55)"/>`;
+    await sharp({ create: { width: W, height: H, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).composite([
+      { input: svg(`<rect width="${W}" height="${H}" rx="${2 * mm}" fill="rgba(228,232,236,.75)"/><rect x="3" y="3" width="${W - 6}" height="${H - 6}" rx="${2 * mm}" fill="none" stroke="rgba(255,255,255,.8)" stroke-width="5"/>` + line(3 * mm) + line(W - 3 * mm)) },
+      { input: card, left: Math.round(6.5 * mm), top: 12 * mm }, { input: svg(`<rect width="${W}" height="${H}" rx="${2 * mm}" fill="rgba(255,255,255,.07)"/>`) }]).png().toFile(out);
+  });
+}
+
 const FOILS = ['stars', 'lines', 'reverse'];
 
 /**

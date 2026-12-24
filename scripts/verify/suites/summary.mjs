@@ -314,16 +314,18 @@ try {
   const layout = () => page.evaluate(() => {
     const at = (id) => document.getElementById(id).getBoundingClientRect(), top = at('sec-summary').top;
     return { opens: [...document.getElementById('results').children].find((x) => x.getClientRects().length).id, top, tall: innerHeight,
-      from: ['sum-name', 'sum-worth', 'sum-real'].map((id) => Math.round(at(id).top - top)), ends: Math.round(at('sum-real').bottom - top) };
+      from: ['sum-name', 'sum-real', 'sum-worth'].map((id) => Math.round(at(id).top - top)), ends: Math.round(at('sum-worth').bottom - top), chart: Math.round(at('history-panel').top - top), drawn: Math.round(at('history-panel').bottom - top) };
   });
   const tablet = await layout();
   await page.setViewportSize({ width: 390, height: 844 });
   const phone = await layout();
   await page.setViewportSize({ width: 834, height: 1194 });
   const inOrder = (l) => l.opens === 'sec-summary' && l.from[0] < l.from[1] && l.from[1] < l.from[2] && l.ends <= l.tall;
-  s.check('the three open the report in that order, together on the first screen of a tablet and of a phone',
+  s.check('what it is, whether it is real and what it is worth open the report in that order, together on the first screen of a tablet and of a phone',
     inOrder(tablet) && Math.abs(tablet.top) < 2 && inOrder(phone),
     'on a phone they start at ' + phone.from.join(', ') + ' and end at ' + phone.ends + ' of ' + phone.tall + 'px');
+  s.check('and the price\'s chart is under the price: all of it on a tablet\'s first screen, begun on a phone\'s',
+    tablet.chart >= tablet.ends && tablet.drawn <= tablet.tall && phone.chart >= phone.ends && phone.chart < phone.tall, 'to ' + tablet.drawn + ' of ' + tablet.tall + 'px, from ' + phone.chart + ' of ' + phone.tall + 'px');
 
   /* ---------- what the reader settles below is what the top says --------------- */
   s.section('the answers follow what is settled under them');

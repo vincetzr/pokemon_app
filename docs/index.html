@@ -594,7 +594,8 @@
     text-align: right;
     white-space: nowrap;
   }
-  ol.bulk-list .val small { display: block; font-size: 10px; color: var(--ink-400); }
+  ol.bulk-list .val { max-width: 45%; }
+  ol.bulk-list .val small { display: block; font-size: 10px; color: var(--ink-400); white-space: normal; }
   ol.bulk-list li.unknown .nm { color: var(--ink-300); font-weight: 500; }
   ol.bulk-list li.unknown .val { color: var(--ink-400); }
 
@@ -768,10 +769,11 @@
 
   /* --- the price chart --------------------------------------------------- */
 
-  .price-chart { margin: 4px 0 0; }
+  .price-chart { margin: 12px 0 0; }
   .chart-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 8px; }
   .chart-read { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--ink-300); min-height: 24px; }
   .chart-read b { font-size: 17px; font-weight: 600; color: var(--ink-050); }
+  .chart-read small { font-size: 13px; }
   .price-chart svg { touch-action: pan-y; cursor: crosshair; }
   .price-chart .grid { stroke: var(--ink-800); stroke-width: 1; }
   .price-chart .tick { fill: var(--ink-300); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -1013,7 +1015,7 @@
 
   <div id="results" hidden>
 
-    <!-- Four answers — what it is, what it is worth, is it real, what grade — and
+    <!-- Four answers — what it is, is it real, what it is worth, what grade — and
          nothing else. Everything the page knows stands under one of them, the
          working is folded away at the end, and the candidate list moves up to
          right here whenever the card is not settled, because then it is the
@@ -1040,12 +1042,13 @@
           </div>
         </div>
         <div class="answer">
-          <div class="ask">What it’s worth</div>
-          <div id="sum-worth"></div>
-        </div>
-        <div class="answer">
           <div class="ask">Is it real?</div>
           <div id="sum-real"></div>
+        </div>
+        <div class="answer">
+          <div class="ask">What it’s worth</div>
+          <div id="sum-worth"></div>
+          <div id="history-panel" hidden></div>
         </div>
         <div class="answer" id="sum-grade-box" hidden>
           <div class="ask">What grade would it get?</div>
@@ -1082,7 +1085,6 @@
           <div class="chips even" id="price-conditions" role="group" aria-label="What shape is it in"></div>
           <p class="note" id="price-looks"></p>
           <p class="note" id="price-wear" hidden></p>
-          <div id="history-panel"></div>
           <ul class="facts" id="price-facts"></ul>
           <p class="note" id="price-note"></p>
           <p class="note" id="price-foot"></p>
@@ -1110,7 +1112,7 @@
           <button class="ghost" id="btn-back" type="button">Check the back too</button>
         </div>
         <p class="note" id="back-state" hidden style="margin:10px 0 0" aria-live="polite"></p>
-        <input type="file" id="file-back" accept="image/*" capture="environment">
+        <input type="file" id="file-back" accept="image/*">
 
         <div id="by-hand">
           <h3>Test it by hand</h3>
@@ -3616,8 +3618,8 @@ function layOver(photo, picture, colour) {
     if (!fit || (level === 0 && fit.held < LAY_MIN_TILES)) return null;
     map = fit;
   }
-  const seen = pictureThrough(px, map, colour), by = codeAt(px, map), reverse = codeReversed(photo.levels[0], seen.luma, by) ? by : null;
-  if (reverse) seen.luma = asReverseHolo(seen.luma, by);
+  const seen = pictureThrough(px, map, colour), reverse = codeReversed(photo.levels[0], seen.luma, px, map);
+  if (reverse) seen.luma = asReverseHolo(seen.luma, reverse);
   // `photo` is the photo as it is compared with this picture, `luma` the
   // picture as it is compared with the photo: one of the two made as soft as the
   // other.
@@ -3655,30 +3657,38 @@ function layOver(photo, picture, colour) {
  * way round, the picture is turned into what the reverse holo prints (`reverse`
  * on its layer).
  */
-const CODE = { x: 58, y: 789, w: 34, h: 16, dark: 130, print: 40, against: -0.4, box: [56, 787, 95, 809], round: [26, 768, 186, 812], ink: 45, edge: 2.4, white: 235 };
+const CODE = { x: 58, y: 789, w: 34, h: 16, dark: 145, print: 38, against: -0.75, box: [56, 787, 95, 809], round: [26, 768, 186, 812], ink: 45, edge: 2.4, white: 235 };
 
-/** How far from its usual place the picture has that corner on the photo's grid, for a frame can be out; null where a part of it is off the photo. */
-function codeAt(px, map) {
-  const x = CODE.x + CODE.w / 2, y = CODE.y + CODE.h / 2, at = gridOf(map, px, x / LAY_W, y / LAY_H), by = [Math.round(at[0] - x), Math.round(at[1] - y)];
-  return by[0] >= -22 && by[0] <= 60 && by[1] >= -40 && by[1] <= 10 ? by : null;
-}
-
-function codeReversed(photo, luma, by) {
-  if (!by) return false;
-  const n = CODE.w * CODE.h, x0 = CODE.x + by[0], y0 = CODE.y + by[1], own = levelled(luma, x0, y0, PRINT_B, CODE.w, CODE.h);
-  if (LEVEL.mean > CODE.dark || own < CODE.print * CODE.print * n) return false;
-  let least = 0, most = 0;
-  for (let dy = -2; dy <= 2; dy++) {
-    for (let dx = -3; dx <= 3; dx++) {
-      const mine = levelled(photo, x0 + dx, y0 + dy, PRINT_A, CODE.w, CODE.h);
+/**
+ * Where that box is on the photo's grid, as so many pixels from its usual
+ * place, if the photo has it the other way round, and null if not. It is looked
+ * for: not every publisher cuts its pictures alike, and pokemontcg.io's have it
+ * 11 pixels higher. On twelve reverse holos the best place agreed at -0.90 to
+ * -0.96; on 197 other cards of all years no place did at more than -0.42.
+ */
+function codeReversed(photo, luma, px, map) {
+  const n = CODE.w * CODE.h, x = CODE.x + CODE.w / 2, y = CODE.y + CODE.h / 2, at = gridOf(map, px, x / LAY_W, y / LAY_H), by = [Math.round(at[0] - x), Math.round(at[1] - y)];
+  let best = null;
+  const look = (dx, dy, step) => {
+    const x0 = CODE.x + dx, y0 = CODE.y + dy;
+    if (x0 < 36 || x0 > 130 || y0 < 700 || y0 + CODE.h + 7 > LAY_H) return;
+    const own = levelled(luma, x0, y0, PRINT_B, CODE.w, CODE.h), mean = LEVEL.mean;
+    if (own < CODE.print * CODE.print * n || mean > CODE.dark) return;
+    let least = 0;
+    for (let sy = -step; sy <= step; sy += step) for (let sx = -step; sx <= step; sx += step) {
+      const mine = levelled(photo, x0 + sx, y0 + sy, PRINT_A, CODE.w, CODE.h);
       let both = 0;
       for (let k = 0; k < n; k++) both += PRINT_A[k] * PRINT_B[k];
-      const r = both / Math.sqrt(mine * own || 1);
-      least = Math.min(least, r);
-      most = Math.max(most, r);
+      least = Math.min(least, both / Math.sqrt(mine * own || 1));
     }
-  }
-  return least <= CODE.against && -least > most;
+    // Of places that agree alike, the darkest: the one with the least beside the box in it.
+    if (!best || least < best.least - 0.03 || (least < best.least + 0.03 && mean < best.mean)) best = { least, mean, by: [dx, dy] };
+  };
+  for (let dy = -16; dy <= 6; dy += 2) for (let dx = -6; dx <= 6; dx += 2) look(by[0] + dx, by[1] + dy, 2);
+  if (!best || best.least > CODE.against + 0.15) return null;
+  const [bx, byy] = best.by;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) look(bx + dx, byy + dy, 1);
+  return best.least <= CODE.against ? best.by : null;
 }
 
 function asReverseHolo(luma, by) {
@@ -3692,7 +3702,7 @@ function asReverseHolo(luma, by) {
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) out[y * LAY_W + x] = low + high - luma[y * LAY_W + x];
   // The white edge, where the print is dark on something lighter.
   const paper = medianOf(ground), inked = (x, y) => !inBox(x, y) && luma[y * LAY_W + x] < paper - CODE.ink, far = Math.ceil(CODE.edge);
-  if (paper >= CODE.dark - 20) for (let y = t; y < b; y++) for (let x = l; x < r; x++) {
+  if (paper >= 110) for (let y = t; y < b; y++) for (let x = l; x < r; x++) {
     if (inBox(x, y) || inked(x, y)) continue;
     let near = false;
     for (let dy = -far; dy <= far && !near; dy++) for (let dx = -far; dx <= far && !near; dx++) near = dx * dx + dy * dy <= CODE.edge * CODE.edge && y + dy >= t && y + dy < b && x + dx >= l && x + dx < r && inked(x + dx, y + dy);
@@ -8363,6 +8373,7 @@ async function showGrade(result) {
 
 function redrawGrade(result) {
   renderGrade(result);
+  renderWear(result);
   renderSummary(result, chosenCard(result));
 }
 
@@ -8467,7 +8478,7 @@ function frontSaid(result, full) {
   if (!best) return '';
   const psa = best.all[0], centred = best.off === null ? '' : centreSaid(50 + best.off);
   if (psa.by === 'wear' && psa.grade < 10) return 'So much white shows ' + (nickOf(front) <= psa.grade ? 'at a corner of its front' : 'on its front') + ' that hardly any card like it got better than ' + aGrade(psa.grade) + ' at PSA.';
-  if (!full) return psa.grade < 10 ? 'At best ' + aGrade(psa.grade) + ' at PSA: its front is centred ' + centred + '.' : 'Nothing on its front rules out a 10.';
+  if (!full) return psa.grade < 10 ? 'Most likely no better than ' + aGrade(psa.grade) + ' at PSA: its front is centred ' + centred + '.' : centred ? 'Its centering leaves a 10 open.' : '';
   return centred ? 'Its front is centred ' + centred + ' at the worst place. By their own figures that allows, at best, ' + listed(best.all.map((g) => g.grader.name + ' ' + gradeSaid(g.grade))) + '.' + oddCentre(best.off) : '';
 }
 
@@ -8491,12 +8502,13 @@ function gradeHeld(result, est) {
   }
   const more = (est.blind ? ' But it lay on something as pale as worn edges are, so it may be less.' : '') + (est.x.era === 'unknown' ? ' How old the card is changes this: scan its front.'
     : psa.flaw ? ' You found ' + psa.flaw.said + ': with that, ' + aGrade(psa.flaw.cap) + ' is the best it can get.' : est.looked && !est.blind ? ' You found nothing on its surface, so the better end of that is likelier.' : '');
-  const unread = centreUnread(result);
+  const unread = centreUnread(result), clean = corners || edges ? 'Hardly any wear shows' : 'No wear shows';
   if (psa.grade >= 9 && psa.centre < 10) {
     const side = offSide(9, false), [, , most, other] = GRADERS[0].steps[0];
-    return 'No wear shows, but its ' + side + ' is centred ' + centreSaid(50 + est.x[side].off) + ', and for a 10 PSA prints ' + centreSaid(side === 'back' ? other : most) + '.' + more;
+    return clean + ', but its ' + side + ' is centred ' + centreSaid(50 + est.x[side].off) + ', and for a 10 PSA prints ' + centreSaid(side === 'back' ? other : most) +
+      (side === 'front' && est.x.front.off <= 10 ? ', though it lets up to 60/40 through.' : '.') + more;
   }
-  if (psa.grade >= 9) return (unread ? 'No wear shows. ' + unread : 'Nothing shows on the photo' + (front && !front.why ? 's' : '') + ' that would hold it back.') + more;
+  if (psa.grade >= 9) return (unread ? clean + '. ' + unread : 'Nothing shows on the photo' + (front && !front.why ? 's' : '') + ' that would hold it back.') + more;
   return 'Hardly any white shows.' + (more || (est.x.era === 'old' ? ' Cards this old seldom get more: their print and surface have flaws a photo does not show.' : ' What is left is what a photo cannot see.')) + (unread ? ' ' + unread : '');
 }
 
@@ -8599,7 +8611,7 @@ function renderGradeParts(result, est, front2, back2) {
       canvas.getContext('2d').putImageData(shot, 0, 0);
       canvas.setAttribute('role', 'img');
       const limit = GRADE_WHITE[r.side], white = c && c.white >= limit.corner;
-      cap.textContent = !c ? 'not read' : !white ? 'clean' : c.white < limit.plain ? 'a little white' : 'white';
+      cap.textContent = !c ? 'not read' : !white ? 'no white' : c.white < limit.plain ? 'a little white' : 'white';
       canvas.setAttribute('aria-label', name + ', ' + where + ' corner: ' + cap.textContent);
       fig.dataset.state = !c ? 'none' : white ? 'warn' : 'good';
       fig.append(canvas, cap);
@@ -8660,8 +8672,18 @@ function renderGradeSold(result) {
   if (!a) return;
   a.hidden = !o;
   if (!o) return;
-  a.href = soldUrl(o, a.dataset.as);
+  a.href = soldUrl(o, a.dataset.as.replace('Beckett', 'BGS'));
   a.textContent = a.dataset.as + ' copies sold on eBay';
+}
+
+/** Do what redraws the page above a button just tapped, and keep that button under the finger. Some browsers do that by themselves; Safari does not. */
+function inPlace(list, key, work) {
+  const root = document.documentElement, top = () => { const b = list.querySelector('[data-key="' + key + '"]'); return b && b.getClientRects().length ? b.getBoundingClientRect().top : null; }, was = top();
+  root.style.overflowAnchor = 'none';
+  work();
+  const now = top();
+  if (was !== null && now !== null && Math.abs(now - was) >= 1) window.scrollBy({ top: now - was, behavior: 'instant' });
+  requestAnimationFrame(() => { root.style.overflowAnchor = ''; });
 }
 
 /** What the reader is asked, with three answers to each. */
@@ -8687,7 +8709,7 @@ function renderFlaws(result) {
         const flaws = { ...(result.flaws || {}) };
         if (on) delete flaws[f.id]; else flaws[f.id] = i;
         result.flaws = flaws;
-        if (LAST_RESULT === result) redrawGrade(result);
+        if (LAST_RESULT === result) inPlace(list, b.dataset.key, () => redrawGrade(result));
       });
       row.appendChild(b);
     });
@@ -9225,6 +9247,22 @@ function wornShares(o) {
  * at the corners of a side than PSA's 4s show, in mm2.
  */
 const WORN_MORE = 1.8;
+/** The best condition left with something faint or small on the surface, and with something plain to see, by CONDITION_LOOKS. */
+const FLAW_SHAPE = { scratches: ['NM', 'LP'], dents: ['LP', 'MP'], creases: ['MP', 'HP'], stains: ['LP', 'DMG'] };
+/** The worst of what the reader found on the card, as { at, said }; null where Near Mint is still possible. */
+function shapeFound(result) {
+  let worst = null;
+  for (const f of FLAWS) {
+    const i = ((result && result.flaws) || {})[f.id], at = i ? FLAW_SHAPE[f.id][i - 1] : 'NM';
+    if (at !== 'NM' && (!worst || CONDITIONS.indexOf(at) > CONDITIONS.indexOf(worst.at))) worst = { at, said: 'the ' + f.said[i].replace(/^an? /, '') };
+  }
+  return worst;
+}
+/** That, where it leaves the card no better than the white on the photos does. */
+function shapeBy(result, wear) {
+  const found = shapeFound(result);
+  return found && (!wear || !wear.at || CONDITIONS.indexOf(found.at) >= CONDITIONS.indexOf(wear.at)) ? found : null;
+}
 function wearSeen(result) {
   const sides = [[result && result.rim && result.rim.front, 'front'], [result && result.back && result.back.rim, 'back']].filter(([r]) => r && !r.why && (r.corners.length || r.edges.length)), where = [];
   if (!sides.length) return null;
@@ -9239,7 +9277,9 @@ function wearSeen(result) {
     edges += e.length;
     most = Math.max(most, r.corners.reduce((n, q) => n + q.white, 0));
   }
-  return { worn: plain >= 2, little: any > 0 && plain < 2, at: plain < 2 ? null : most >= WORN_MORE ? 'MP' : 'LP', where: where.join(', and at '), places: !edges ? 'at its corners' : any > edges ? 'at its corners and edges' : 'along its edges' };
+  // Where the grade says that nothing holds it back, so does this: thirteen real 10s in 358 were "Lightly Played at best" beside "No wear shows".
+  const est = gradeOf(result), fine = !!est && Math.min(est.attributes.corners ?? 10, est.attributes.edges ?? 10) >= 8.75, worn = plain >= 2 && !fine;
+  return { worn, little: any > 0 && !worn, at: !worn ? null : most >= WORN_MORE ? 'MP' : 'LP', where: where.join(', and at '), places: !edges ? 'at its corners' : any > edges ? 'at its corners and edges' : 'along its edges' };
 }
 
 /** What this printing is worth in one condition. Near Mint is a price; the rest are estimates, and rounded like estimates. */
@@ -9345,18 +9385,21 @@ function priceBasis(o) {
 
 /** What the photos say of its shape, under the choice of it. By itself: the rim is read after the price is up, and nothing else may move for it. */
 function renderWear(result) {
-  const wear = !WORTH.card || priceCaveat(result) || (result && chosenCard(result) !== WORTH.card) ? null : wearSeen(result), say = $('price-wear');
-  say.textContent = !wear ? '' : wear.worn
-    ? 'Your photo shows white at ' + wear.where + '. If the card has it too, it is ' + CONDITION_LABELS[wear.at] + ' at best.'
-    : wear.little ? 'A little white shows at ' + wear.where + ', no more than Near Mint allows. Look for scratches and creases yourself: a photo hides them.'
-    : 'No white shows at its edges in your photo. Look for scratches and creases yourself: a photo hides them.';
-  say.className = 'note' + (wear && wear.worn ? ' warn' : '');
-  say.hidden = !wear;
+  const off = !WORTH.card || priceCaveat(result) || (result && chosenCard(result) !== WORTH.card), wear = off ? null : wearSeen(result), by = off ? null : shapeBy(result, wear), say = $('price-wear');
+  const looked = !!(result && result.flaws) && FLAWS.every((f) => result.flaws[f.id] <= (f.id === 'scratches' ? 1 : 0)), rest = looked ? ' On its surface you found nothing that counts.' : ' Look for scratches and creases yourself: a photo hides them.';
+  say.textContent = by ? 'With ' + by.said + ' you found it is ' + CONDITION_LABELS[by.at] + ' at best.' + (wear && wear.worn ? ' Your photo shows white at ' + wear.where + ', too.' : '')
+    : !wear ? '' : wear.worn
+      ? 'Your photo shows white at ' + wear.where + '. If the card has it too, it is ' + CONDITION_LABELS[wear.at] + ' at best.'
+      : wear.little ? 'A little white shows at ' + wear.where + ', no more than Near Mint allows.' + rest
+      : 'No white shows at its edges in your photo.' + rest;
+  say.className = 'note' + (by || (wear && wear.worn) ? ' warn' : '');
+  say.hidden = !say.textContent;
 }
 
 function renderWorth(result) {
   const sec = $('sec-price'), o = worthOffer(), card = WORTH.card;
   if (result) renderGradeSold(result);
+  if (!o) { $('history-panel').innerHTML = ''; $('history-panel').hidden = true; }
   sec.hidden = !card;
   if (!card) return;
   sec.dataset.state = WORTH.pending ? 'pending' : o ? o.basis : 'none';
@@ -9615,8 +9658,9 @@ function priceChart(o) {
     const b = document.createElement('b'), s = document.createElement('span');
     b.textContent = i === points.length - 1 ? worthSaid(o, 'NM') : money(lineAll[i], o.currency);
     s.textContent = asOf(points[i].date).label;
-    read.appendChild(b);
-    read.appendChild(s);
+    const shape = document.createElement('small');
+    shape.textContent = 'Near Mint';
+    read.append(b, shape, s);
   };
 
   let place = null, at = points.length - 1, marks = null;
@@ -10414,7 +10458,13 @@ async function analyzeSource(source, onStep, opts) {
   }
   // Nobody's front: perhaps it is a back. Anyone thinking of fakes may well
   // show that first, and "none of the cards is clearly yours" is no answer.
-  const turned = (look && look.confirmed) || namePick(id.candidates) ? null : await compareBack(rectified, { source, corners: cardCorners, outline: options.isCard ? null : detection.corners, subject, slab });
+  let turned = null;
+  if (!((look && look.confirmed) || namePick(id.candidates))) {
+    // Of an outline with a card's shape inside it, the outline first: on a back that shape is its border.
+    const read = (corners, rect) => compareBack(rect || rectifyCard(source, corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), { source, corners, outline: options.isCard ? null : detection.corners, subject, slab });
+    if (inner) turned = await read(detection.corners);
+    if (!turned || turned.state === 'unread') turned = await read(cardCorners, rectified);
+  }
   const shownBack = turned && turned.state !== 'unread' ? turned : null;
   if (shownBack && frameOff(cardCorners, shownBack.frame) >= BACK_REFRAME) {
     cardCorners = shownBack.frame;
@@ -10690,7 +10740,7 @@ function inspectNote() {
   if (!r) return '';
   if (INSPECT.view === 'photo') {
     return 'Your photo, with the outline the card was cut along. If the outline hugs the card, the crop is right. If it cuts across the ' +
-      'card or sits on the table, use “Adjust the frame” on the report.';
+      'card or sits on the table, ' + ($('sec-reframe').hidden ? 'take the photo again, on something plain of another colour.' : 'use “Adjust the frame” on the report.');
   }
   const ref = referenceOf(r), boxes = ref.outliers || [], can = !!ref.laid;
   return (!can ? 'Your card, flattened: what every check was made on.'
@@ -10935,8 +10985,9 @@ function renderIdentity(result, chosen) {
   } else if (sure) {
     what = 'Matched by its artwork. The official picture could not be fetched to check it against.';
   } else if (top.confirmed && look && look.ties && look.ties.length) {
-    what = 'The artwork and wording match the official card, but it was printed more than once and the photo does not show which: ' +
-      listed([card, ...look.ties].map((c) => c.setName + (c.number ? ' ' + c.number : ''))) + '. Tap yours below.';
+    const each = [...new Set([card, ...look.ties].map((c) => c.setName + (c.number ? ' ' + c.number : '')))];
+    what = 'The artwork and wording match the official card, but it was printed more than once and the photo does not show which' +
+      (each.length > 1 ? ': ' + listed(each) : '') + '. Tap yours below.';
   } else if (top.confirmed && look && look.number && look.words) {
     what = 'The artwork, the wording and the number look like this card\'s, but it was printed more than once, and the picture of another ' +
       'printing could not be fetched to rule that one out. Tap yours below.';
@@ -10974,7 +11025,7 @@ function referenceOf(result) {
 /** The three answers at the top of the report. */
 function renderSummary(result, chosen) {
   renderIdentity(result, chosen);
-  const card = namedCard(result, chosen);
+  const card = namedCard(result, chosen), line = verdictLine(result), copy = line.tone === 'bad';
 
   /* --- what it is worth --- */
   const box = $('sum-worth'), o = WORTH.card === card ? worthOffer() : null, caveat = priceCaveat(result);
@@ -10988,7 +11039,7 @@ function renderSummary(result, chosen) {
     worth = '<span class="say">' + (WORTH.pending || WORTH.card !== card ? 'Looking up today\'s price…'
       : WORTH.unread ? 'Prices could not be fetched just now.' : 'No price is recorded for this card, here or in today\'s listings.') + '</span>';
   } else {
-    const c = WORTH.condition, worn = caveat ? null : (wearSeen(result) || {}).at, month = movedOver(o, 30), pct = month === null ? 0 : Math.round(month * 100);
+    const c = WORTH.condition, wear = caveat ? null : wearSeen(result), by = caveat ? null : shapeBy(result, wear), worn = by ? by.at : (wear || {}).at, month = movedOver(o, 30), pct = month === null ? 0 : Math.round(month * 100);
     const several = WORTH.offers.length > 1;
     const stamp = result.look && family(result.look.card || card) === family(card) ? result.look.stamp : null;
     const first = stamp !== 'no' && !/^1st Edition/.test(o.printing || '') && WORTH.offers.find((x) => /^1st Edition/.test(x.printing || ''));
@@ -10996,30 +11047,32 @@ function renderSummary(result, chosen) {
       '<span class="say">' + escapeHtml(CONDITION_LABELS[c] + ((several || !/^(Normal|Holofoil|Unlimited)/.test(o.printing || 'Normal')) && o.said
         ? ', ' + (o.label && !/^Shadowless/.test(o.label) ? o.said : o.said.toLowerCase().replace(/^1st edition/, '1st Edition')) : '')) +
       (pct ? ' <span class="move ' + (pct > 0 ? 'up' : 'down') + '">' + (pct > 0 ? '▲ ' : '▼ ') + Math.abs(pct) + '% in 30 days</span>' : '') + '</span>' +
-      '<span class="say small">' + escapeHtml(
+      '<span class="say small">' + escapeHtml(copy ? 'That is what the genuine card sells for. A copy is worth next to nothing.' :
         (o.old ? 'A rough figure: the last one is from ' + asOf(o.old).label + '. '
           : o.swing ? 'A rough figure: it has been anywhere from ' + swingSaid(o) + '. '
             : o.still ? 'A rough figure: it has not moved since ' + asOf(o.still).label + ', so hardly any sell. ' : '') +
         (c !== 'NM' ? 'An estimate: near mint it is ' + worthSaid(o, 'NM') + '.'
           : !worn ? 'A lightly played copy is nearer ' + worthSaid(o, 'LP').slice(2) + '.'
-            : 'Your photo shows white ' + wearSeen(result).places + '. If the card has it too, ' + worthSaid(o, worn).slice(2) + ' is nearer.') +
+            : by ? 'With ' + by.said + ' you found, ' + worthSaid(o, worn).slice(2) + ' is nearer.'
+            : 'Your photo shows white ' + wear.places + '. If the card has it too, ' + worthSaid(o, worn).slice(2) + ' is nearer.') +
         (first ? ' With the 1st Edition stamp, about ' + worthSaid(first, 'NM').replace(/^≈ /, '') + '.' : '') +
         (caveat === 'foreign' ? ' That is the English card, for comparison: yours looks like another language\'s.' : '') +
         (caveat === 'slab' ? ' For the card out of its holder: a graded one sells as something else, often for far more.' : '') +
         (o.basis === 'live' || o.old ? '' : o.date ? ' As of ' + asOf(o.date).label + '.' : '')) + '</span>';
   }
   box.innerHTML = worth;
+  // The chart is the price's, and goes with it: a card that is only the closest match has neither.
+  $('history-panel').hidden = !o || !$('history-panel').childElementCount;
 
   /* --- is it real --- */
-  const line = verdictLine(result);
   $('sum-real').innerHTML = '<b class="tone-' + line.tone + '">' + escapeHtml(line.label) + '.</b> <span class="say">' + escapeHtml(line.short) + '</span>';
 
   /* --- what grade --- */
   const est = card || result.shownBack ? gradeOf(result) : null, wanted = backWanted(result), fault = backWhy(result);
   $('sum-grade-box').hidden = !(card || result.shownBack || result.back) || !!result.foreign;
-  $('btn-sum-back').hidden = !result.rim || !wanted;
+  $('btn-sum-back').hidden = !result.rim || !wanted || copy;
   $('btn-sum-back').textContent = backAsk(result);
-  $('sum-grade').innerHTML = est
+  $('sum-grade').innerHTML = copy ? '<span class="say">No company grades a copy: whether it is real comes first.</span>' : est
     ? '<b class="big">PSA ' + gradeSaid(est.all[0].grade) + '</b><span class="say">' + sureSaid(est.all[0]) + '</span>' +
       '<span class="say small">' + escapeHtml([tenSaid(est), gradeHeld(result, est), backFrom(result), fault && firstSentence(fault)].filter(Boolean).join(' ')) + '</span>'
     : '<span class="say">' + escapeHtml(!result.rim ? 'Reading its corners and edges…' : result.slab ? 'Graded already: the number is on its label.'
@@ -11036,6 +11089,7 @@ function renderSummary(result, chosen) {
         : flagged ? (referenceOf(result).flag === 'colour' ? 'Next: look at it in daylight, beside the official picture: tap “Compare with the official card” below.'
           : 'Next: tap “Compare with the official card” below and look at the outlined places.')
           : !settledMatch(result) && !chosen ? 'Next: tap the printing you are holding. The price depends on it.'
+            : copy ? 'Next: do not buy or sell it as genuine before someone who knows these cards has seen it.'
             : result.slab ? 'Next: look up the number on its label on the website of the company that graded it, and compare the pictures.'
             : dear && !handsDone(result) ? 'Next: at this price, do the tests by hand below before you buy or sell, and have it looked at by an expert if anything seems off.'
               : '';
@@ -11108,7 +11162,8 @@ function verdictLine(result) {
   if (ref.status === 'ok') {
     // Only what was read and matched is ruled out.
     const read = ['name', 'text', 'strip'].every((k) => (ref.parts || []).some((p) => p.part === k && p.state === 'match'));
-    const ruled = 'That rules out ' + listed(['another card', read && 'altered text', ref.colour === 'match' && 'wrong colours'].filter(Boolean)) + '.';
+    const ruled = 'That rules out ' + listed(['another card', ref.colour === 'match' && 'wrong colours'].filter(Boolean)) + '.' +
+      (read ? ' A single changed word or figure can slip through: look for one yourself, with “Compare with the official card”.' : '');
     const all = (ref.colour === 'match' ? 'The print and colours match' : 'The print matches') + ' the official card' + (ref.stamp ? ', but for what looks like a stamp' : '') + (back && back.state === 'match' ? ', front and back' : '');
     if (right.length === HANDS.length) {
       return say('Passes every test here', 'good', all + ', and it passed all four tests by hand.',
@@ -11206,6 +11261,7 @@ function renderReport(report) {
   $('by-hand').hidden = !!result.slab;
   $('by-label').hidden = !result.slab;
   $('btn-back').hidden = !!result.shownBack || !!result.slab || otherBack(result);
+  if (!$('btn-back').disabled) $('btn-back').textContent = result.back ? 'Check the back again' : 'Check the back too';
   $('btn-compare').hidden = !ref.laid;
   $('btn-compare').classList.toggle('primary', !!ref.flag);
   renderHands(result);
@@ -11334,13 +11390,17 @@ async function compareBack(rect, from) {
       'photo again, flat and filling the frame.');
   }
   // Where the card really ends, the picture says. A frame well out, the inner edge of the border for one, cuts off a part, which then counts as covered: it is cut out again.
+  // And again until it stays: from a frame cut along the border the corners outside it are only guessed at, 4% of the width out on one card, which was graded
+  // off the table beside it for that.
   const upside = best === ways[1], frame = from ? pictureInPhoto(from.corners, best.laid.map, picturePixels(best.laid.picture), upside) : null;
-  if (from && !from.again && frameOff(from.corners, frame) >= BACK_REFRAME && frameOff(from.corners, frame) <= SNAP.most) {
-    const again = await compareBack(rectifyCard(from.source, frame, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), { ...from, corners: frame, again: true });
+  const off = from ? frameOff(from.corners, frame) : 0, round = (from && from.round) || 0;
+  if (off >= (round ? SNAP.worth : BACK_REFRAME) && off <= SNAP.most && round < 3) {
+    const again = await compareBack(rectifyCard(from.source, frame, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), { ...from, corners: frame, round: round + 1 });
     if (again.state !== 'unread') return again;
   }
   const bare = !!from && from.subject === 'holder' && !!from.outline && ownOutline(from.outline, frame);
-  const rim = from ? rimOfBack(bare ? { ...from, subject: 'card' } : from, best.laid, upside) : null;
+  const rim = !from ? null : off >= BACK_REFRAME ? { why: 'Its edges could not be made out for certain in this photo. Lay it on something plain and dark, and take it again.' }
+    : rimOfBack(bare ? { ...from, subject: 'card' } : from, best.laid, upside);
   const read = { rim, frame, bare };
   if (best.covered > BACK_COVERED.tiles) {
     return { state: 'differs', ...read, say: 'Something covers part of the back, or it is not printed there as the official one is. Take off whatever is on it and ' +
@@ -11388,7 +11448,8 @@ let BACK_ASKED = null;
 
 /** Draw what a back just read changes: the check of its print, and the grade. */
 function showBack(result, back, at) {
-  $('back-state').hidden = false;
+  // Said in the list above the button already, unless it is of a photo that was not taken over.
+  $('back-state').hidden = !!result.back && result.back.say === back.say;
   $('back-state').textContent = back.say;
   renderReport(result.report);
   // On a phone the grade is off the screen, or pushed off it by what appears above it: it is what was asked for.
@@ -11422,8 +11483,10 @@ function renderHands(result) {
         // Tapping an answer again takes it back.
         result.hands = { ...(result.hands || {}), [h.id]: on ? undefined : answer };
         if (LAST_RESULT !== result) return;
-        renderReport(result.report);
-        renderSummary(result, chosenCard(result));
+        inPlace(list, b.dataset.key, () => {
+          renderReport(result.report);
+          renderSummary(result, chosenCard(result));
+        });
       });
       row.appendChild(b);
     }

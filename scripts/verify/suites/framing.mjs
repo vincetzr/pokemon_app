@@ -23,7 +23,7 @@
  *    the photo, says where the card's corners are (snapFrame).
  */
 import { CARDS_DIR, RESULTS_DIR, launch, openApp, scan, serve, setAside, suite } from '../lib.mjs';
-import { background, cutOut, photo } from '../fixtures.mjs';
+import { background, cardBack, cardImage, cutOut, inToploader, photo } from '../fixtures.mjs';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -84,6 +84,31 @@ try {
   }
   s.check('and is read through "Check the back too"', joined.every((state) => state === 'match'), joined.join(' | '));
   s.check('that no edge shows on either is said once, with what to do about it', /^Front and back alike: the photo ends at the card's edges/.test(edgeless) && edgeless.split('some of the table').length === 2, edgeless);
+
+  // A toploader's edges stand out better than the card's, so its outline was found and the card in it was not: nothing came of nine photos of eighteen.
+  s.section('a card in a toploader');
+  const cased = [];
+  for (const [name, source, bg] of [['Charizard', cardImage('base1-4'), 'dark'], ['Cinderace V', cardImage('swsh45-18'), 'desk'], ['The back of a card', await cardBack(), 'cloth'], ['The back of a card', await cardBack(), 'dark']]) {
+    await page.evaluate(() => { LAST_RESULT = null; BACK_BEFORE = null; });
+    const r = await scan(page, await photo('in a toploader', { source: await inToploader(name, source), fill: 0.7, bg, seed: 5 }));
+    await page.waitForFunction(() => LAST_RESULT.rim, null, { timeout: 60000 }).catch(() => {});
+    cased.push({ want: name, asked: r.asked, ...(await page.evaluate(() => ({ name: document.getElementById('sum-name').textContent, graded: !!gradeOf(LAST_RESULT), said: document.getElementById('grade-none').textContent }))) });
+  }
+  s.check('a front or a back in one is known for what it is, without a question', cased.every((r) => !r.asked && r.name === r.want), cased.map((r) => (r.asked ? 'asked, ' : '') + r.name).join(' | '));
+  s.check('and is not graded by the edges of the case: the page asks for it to be taken out', cased.every((r) => !r.graded && /in a sleeve or a case/.test(r.said)), cased.map((r) => (r.graded ? 'graded' : r.said.slice(0, 45))).join(' | '));
+
+  // The blue border round a back is a card's shape round a card's shape, which is what a case looks like too.
+  s.section('a frame cut along the border of a back');
+  const cutIn = await page.evaluate(async (url) => {
+    const source = imageDataFromImg(await loadImage(await (await fetch(url)).blob())), region = photoRegion(source), det = detectCard(source, region ? { roi: region.roi, expect: region.expect } : undefined);
+    const card = (await compareBack(rectifyCard(source, det.corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), { source, corners: det.corners })).frame;
+    const inner = [[0.05, 0.04], [0.95, 0.04], [0.95, 0.965], [0.05, 0.965]].map(([u, v]) => quadPoint(card, u, v));
+    const read = (subject, outline) => compareBack(rectifyCard(source, inner, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), { source, corners: inner, subject, outline });
+    const bare = await read('holder', card), cased = await read('holder', [[-0.1, -0.13], [1.1, -0.13], [1.1, 1.02], [-0.1, 1.02]].map(([u, v]) => quadPoint(card, u, v)));
+    return { out: frameOff(inner, card), left: frameOff(bare.frame, card), state: bare.state, bare: bare.bare, why: (bare.rim || {}).why || null, corners: bare.rim && bare.rim.corners ? bare.rim.corners.length : 0, cased: cased.bare, casedWhy: (cased.rim || {}).why || null };
+  }, server.fixtureUrl(await photo('back', { source: await cardBack({ worn: 1 }), fill: 0.7, bg: 'dark' })));
+  s.check('is put right by the official picture before anything is read off it', cutIn.out > 0.05 && cutIn.left < 0.008 && cutIn.state === 'match' && cutIn.corners >= 3, (100 * cutIn.out).toFixed(1) + '% out, then ' + (100 * cutIn.left).toFixed(2) + '%, ' + cutIn.state + ', ' + cutIn.corners + ' corners read');
+  s.check('and the outline round it is taken for a case only where it stands off the card', cutIn.bare === true && cutIn.why === null && cutIn.cased === false && /in a sleeve or a case/.test(cutIn.casedWhy), JSON.stringify([cutIn.bare, cutIn.why, cutIn.cased]));
 
   s.section('the pile reads an off-centre card the way the library button does');
   /** The pile's own pipeline on one photo, read directly. */

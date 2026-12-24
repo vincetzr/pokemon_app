@@ -43,7 +43,7 @@
  * Every reading is written to test-results/verify/pictures.json.
  */
 import { artefact, launch, openApp, scan, serve, setAside, suite } from '../lib.mjs';
-import { cachedPicture, cardImage, DEGRADATIONS, FIXTURE_CARDS, installDegrade, lit, photo, rng, scanOf, wornFoil } from '../fixtures.mjs';
+import { cachedPicture, cardImage, DEGRADATIONS, FIXTURE_CARDS, installDegrade, lit, photo, reverseHolo, rng, scanOf, wornFoil } from '../fixtures.mjs';
 
 const s = suite('pictures');
 
@@ -374,6 +374,21 @@ try {
   const spoiled = foils.filter((r) => r.number !== null && r.number < 0.65);
   s.check('though it spoils the number, tile by tile, on some of them: it is the print underneath that is asked after', spoiled.length >= 2,
     spoiled.map((r) => r.card + ' ' + r.v.split('+')[1] + ' ' + fx(r.number)).join(', '));
+
+  // From 2023 on a reverse holo has the set's code dark on a light box, the other way round from every published picture, and a white edge round its number. Ten
+  // genuine ones of twelve were told that their number does not match.
+  const prints = [];
+  for (const id of ['sv3pt5-39', 'sv3pt5-26']) for (const kind of ['plain', 'reverse']) {
+    const source = kind === 'plain' ? await scanOf(id) : await lit('reverse-' + id, await reverseHolo(id), foil('reverse'));
+    const r = await report(page, id + ' ' + kind, await photo(id, { source, fill: 0.8, bg: 'dark' }));
+    prints.push({ kind, ...r, ...(await page.evaluate(() => ({ turned: LAST_RESULT.look.reverse, flag: referenceOf(LAST_RESULT).flag || null, real: document.getElementById('sum-real').textContent, printing: worthOffer() && worthOffer().printing,
+      why: document.getElementById('price-why').textContent }))) });
+  }
+  const briefly = (r) => r.card + ': ' + (r.settled ? 'settled' : 'open') + ', ' + r.printing + ', ' + r.real.slice(0, 20);
+  s.check('a reverse holo of 2023, its corner printed the other way round: settled as the card it is, and nothing about it doubted', prints.filter((r) => r.kind === 'reverse').every((r) => r.settled && r.top === r.card.split(' ')[0] && r.turned && !r.flag && /Nothing looks wrong/.test(r.real)),
+    prints.filter((r) => r.kind === 'reverse').map(briefly).join(' | '));
+  s.check('that corner says which printing it is: the reverse holo\'s price comes first, with the reason, and the plain card\'s for the plain card', prints.every((r) => (r.printing === 'Reverse Holofoil') === (r.kind === 'reverse') && !!r.turned === (r.kind === 'reverse') &&
+    /dark on a white box/.test(r.why) === (r.kind === 'reverse')), prints.map(briefly).join(' | '));
 
   /* ---------- a second scan, and the number as it is written down ------------- */
   s.section('a second scan replaces the first');
