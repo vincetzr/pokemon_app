@@ -97,13 +97,15 @@ try {
     }
     // The cleanest old card measured still had marks; one drawn without any is not to be called surer than that one was.
     const tens = ages.map((card) => gradeCard(null, side('back', 0, 0), card).odds[9]);
+    const centred = [0, 5, 6, 10].map((off) => gradeCard(side('front', 0, 0, off), side('back', 0.02, 0), ages[2]).odds[9]);
     // What was not read of a back is taken to be like what was: the same corners, fewer of them, are the same card.
     const few = [4, 3, 2, 1].map((k) => gradeCard(null, side('back', 0.15, 0.1, 0, k), ages[0]).level), edges = gradeCard(null, side('back', 0.15, 0.1, 0, 0), ages[0]);
-    return { n, faults: faults.slice(0, 4), odd: odd.slice(0, 4), tens, few, edges: { fit: edges.name, level: edges.level }, front: gradeCard(side('front', 0, 0), null, ages[2]), nothing: gradeCard(null, null, null) };
+    return { n, faults: faults.slice(0, 4), odd: odd.slice(0, 4), tens, centred, few, edges: { fit: edges.name, level: edges.level }, front: gradeCard(side('front', 0, 0), null, ages[2]), nothing: gradeCard(null, null, null) };
   });
   s.check('more white, deeper white or a worse centred print is never a better grade, on either side, at any company', sums.faults.length === 0, sums.faults.join('; ') || sums.n + ' cards tried');
   s.check('the odds always add up, and every grade lies in its own range', sums.odd.length === 0, sums.odd.join('; '));
   s.check('not a mark on it: four in five for a 10 on a card of today, and no more than two in five on one of 1999, whose print and surface are older than they look', sums.tens[2] > 0.75 && sums.tens[2] < 0.9 && sums.tens[0] < 0.45 && sums.tens[1] < 0.45, sums.tens.map((p) => Math.round(100 * p) + '%').join(', '));
+  s.check('a front past 55/45 that PSA still lets through costs some of the chance of a 10', sums.centred[0] === sums.centred[1] && Math.abs(sums.centred[2] / sums.centred[1] - 0.8) < 1e-9 && sums.centred[3] === sums.centred[2], sums.centred.map((p) => Math.round(100 * p) + '%').join(', '));
   s.check('with one, two or three corners of a back read instead of four, the card is the same card', sums.few.every((v) => Math.abs(v - sums.few[0]) < 1e-9), sums.few.map((v) => v.toFixed(2)).join(', '));
   s.check('with none, its edges are gone by; and from a front alone there is no grade', sums.edges.fit === 'edgesBack' && Math.abs(sums.edges.level - sums.few[0]) < 1.5 && sums.front === null && sums.nothing === null, sums.edges.fit + ' ' + sums.edges.level.toFixed(2) + ' beside ' + sums.few[0].toFixed(2));
 

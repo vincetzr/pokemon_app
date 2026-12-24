@@ -109,7 +109,8 @@ All six companies score the same four things. The page measures three of them an
   each company's own words say how far that takes a card down, where it has any. Only TAG names dents, and the others are held to its limits.
 
 **The grade is read off the back**, whose border is dark blue on every English card. From a front alone there is no number, only how high its centering
-still lets the card go at each company. That is on purpose: on graded cards a front by itself was right no more often than a guess by the card's age.
+still lets the card go at each company. That is on purpose: on graded cards a front by itself came within a grade no more often than a guess by the
+card's age did, 79 times in 100 both.
 
 No company prints how much white makes an 8. So it was measured, on scans of real cards that PSA had graded: the odds of each grade were fitted to
 1,111 backs, and 520 others were kept aside to test the estimate on. A guess by the card's age alone stands beside it, because that does well too: most
@@ -117,17 +118,17 @@ of today's cards that are sent in get a 10.
 
 | cards kept aside | n | exactly PSA's grade | within one | within two | a guess by age, within one |
 |---|---|---|---|---|---|
-| as cards are sent in | 520 | 51% | 90% | 96% | 79% |
-| only those of 1999 to 2003 | 194 | 38% | 84% | 94% | 53% |
-| only those since 2013 | 251 | 56% | 92% | 97% | 87% |
+| as cards are sent in | 520 | 50% | 90% | 96% | 79% |
+| only those of 1999 to 2003 | 194 | 37% | 83% | 94% | 53% |
+| only those since 2013 | 251 | 55% | 93% | 97% | 87% |
 | with every grade as common as the next | 520 | 32% | 61% | 77% | 39% |
 
-- **When it is out by more than a grade it is nearly always too kind**: 97 times of 102. A crease, a dent or a dull surface takes a card down, and a
+- **When it is out by more than a grade it is nearly always too kind**: 92 times of 99. A crease, a dent or a dull surface takes a card down, and a
   scan does not show it. So it is weakest on the worst cards: a 10 or a 9 was called within one 98 times in 100, a 4 to 6 on 62, and what PSA gave
   a 3 or less was mostly called a 4 or 5.
 - **The range beside the grade**, three grades wide on average, held PSA's for 91 in 100 as cards are sent in, and for 72 with every grade as common.
-- **The chance of a 10 can be believed.** Cards it gave under 5 in 100, 8, 20, 32, 47, 63 and 75 in 100 got one 0, 6, 41, 38, 56, 71 and 77 times in
-  100. (Only 23 cards were told 20.) These are cards somebody had looked over and thought worth sending in; look yours over too.
+- **The chance of a 10 can be believed.** Cards it gave 1 in 100, 8, 20, 33, 48, 62 and 76 in 100 got one 0, 6, 41, 35, 62, 72 and 89 times in
+  100. (Only 29 cards were told 20, and 21 were told 76.) These are cards somebody had looked over and thought worth sending in; look yours over too.
 - **A lamp on part of the back does little harm.** From two of its corners it did as well as from four, 89 in 100 within one; from one, 88.
 
 Those are flat scans. The backs of 59 of these cards were also photographed again in simulation: tilted, lit unevenly, blurred and grained, on four kinds
@@ -143,7 +144,7 @@ What to know before you rely on it:
   range and says so.
 - **Centering agrees with PSA.** Of 206 fronts that got a 10, 95% measured 60/40 or better, which is PSA's 55/45 and the 5 points it allows a card that
   pleases the eye; all 222 backs were inside its 75/25. Of 201 fronts that got a 9, 91% were inside its 60/40. Between 55 and 60, though, today's cards
-  got a 10 only a little more than half as often as better centred ones.
+  got a 10 about two thirds as often as better centred ones, and the chance shown is lowered for it.
 
 The rules are in `GRADERS` and `FLAWS` in the template, read in October and December 2026: [PSA](https://www.psacard.com/gradingstandards),
 [CGC](https://www.cgcgrading.com/grading-scales/), [SGC](https://gosgc.com/card-grading/scale), [TAG](https://taggrading.com/en-ca/pages/rubric),

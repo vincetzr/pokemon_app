@@ -7655,7 +7655,7 @@ const FLAWS = [
  *
  * The grade is read off the back. Of 520 cards kept aside, weighted as they are
  * sent in, that was within a grade of PSA's on 90 in 100, and a guess by the
- * card's age alone on 79; for the oldest cards, on 84 and on 53. The front by
+ * card's age alone on 79; for the oldest cards, on 83 and on 53. The front by
  * itself was on 79, and so was the guess: it says nothing the age does not, and
  * no grade is given from a front. What a front does say is how high a card can
  * get: by its centering, and where its wear is far worse than the back's.
@@ -7715,6 +7715,12 @@ const GRADE_FRONT_MOST = 2.5;
  * scans), upwards where the front looks far worse than the back.
  */
 const GRADE_UNSURE = { pale: 1, torn: 2 };
+/**
+ * What is left of the chance of a 10 for a front past 55/45 that is let through
+ * all the same. Of today's cards there, the white alone promised 54 in 100 a 10
+ * and 47 got it; of those inside 55/45, 55 and 68.
+ */
+const GRADE_TEN_OFF = 0.8;
 /** Points a centering figure may be out by: three photos in four of a card whose borders are known land inside it. */
 const CENTRE_GIVE = 1.5;
 /** Points that still pass for dead centre: measuring can only ever find a card further off than it is, never less. */
@@ -7921,7 +7927,13 @@ function gradeCard(front, back, card, flaws) {
   if (!name) return null;
   // The back decides. A front that looks far worse pulls the card down, to so much better than the front alone would get.
   const fit = oddsFor(name, x.era), own = levelBy(name, x), pulled = other ? levelBy(other, x) + GRADE_FRONT_WORSE : own, torn = pulled < own;
-  const level = torn ? pulled : own, odds = gradeOdds(fit, torn ? gradeAt(fit, level) : gradePlace(fit, x));
+  let level = torn ? pulled : own;
+  const odds = gradeOdds(fit, torn ? gradeAt(fit, level) : gradePlace(fit, x));
+  if (x.front.off !== null && x.front.off > 5 + CENTRE_GIVE / 2) {
+    const lost = odds[9] * (1 - GRADE_TEN_OFF);
+    odds[9] -= lost; odds[8] += lost;
+    if (odds[9] < 0.5) level = Math.min(level, 9.49);
+  }
   let run = 0;
   // Two reasons to be less sure than the odds are: a table as pale as paper, and two sides that tell different stories.
   const total = odds.map((p) => (run += p)), blind = !!back.blind;
@@ -8038,7 +8050,7 @@ const spanSaid = (low, high) => (low === high ? gradeSaid(low) : gradeSaid(low) 
 /**
  * The chance of a 10, which is what most people send a card in for; nothing
  * where it is out of the question. On the cards kept aside it held up: of those
- * told 47 in 100 it was 56, of 63 it was 71, of 75 it was 77, and under 5 none.
+ * told 33 in 100 it was 35, of 48 it was 62, of 62 it was 72, and of 1, none.
  */
 function tenSaid(est) {
   const psa = est.all[0], n = Math.round(est.odds[9] * 20) * 5;
@@ -8240,7 +8252,7 @@ function renderGrader(result, est, at) {
   p(escapeHtml((asks ? (at.subs ? 'For ' + gradeSaid(limits[0]) + ' in centering: ' : 'Centering: ') + asks + '.' + (between ? ' It prints no figure for this one; that is between its neighbours\'.'
     : g.guide && grade < 10 && grade !== 3.5 ? ' That is its figure for sports cards: for trading cards it prints one only for its 10 and its 3.5.' : '') : 'It prints no centering figure for this grade.') +
     (yours.length ? ' Yours, at the worst place: ' + yours.join(', ') + '.' : '') +
-    (g.leeway && at.centre < at.grade ? ' PSA lets a good-looking card through with up to 5 more on the front' + (at.grade === 10 ? ', but of today\'s cards those got a 10 little more than half as often as better centred ones.' : '.') : '')));
+    (g.leeway && at.centre < at.grade ? ' PSA lets a good-looking card through with up to 5 more on the front' + (at.grade === 10 ? ', but of today\'s cards those got a 10 about two thirds as often as better centred ones.' : '.') : '')));
   if (g.apart && at.held === 'centre' && est.level - at.loose >= 1.5) p(escapeHtml(g.apart));
   const links = document.createElement('p');
   links.className = 'note';
