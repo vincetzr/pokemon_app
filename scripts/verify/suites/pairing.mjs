@@ -8,7 +8,8 @@
  * card graded by another card's back, or with what the reader had found by hand
  * forgotten, and nothing on the page looked amiss.
  *
- * (grading-sides.mjs has the plain cases, and what is said of the photos.)
+ * (grading-sides.mjs has the plain cases, and what is said of the photos;
+ * retakes.mjs a photo that is taken again.)
  */
 import { launch, openApp, scan, serve, setAside, suite } from '../lib.mjs';
 import { cachedPicture, cardBack, photo } from '../fixtures.mjs';
@@ -20,7 +21,7 @@ const browser = await launch();
 const app = await openApp(browser, server, { shards: true, device: 'iPad Pro 11' });
 const { page } = app, { settled, state, turned, look } = grades(page);
 const until = (fn, arg, timeout = 30000) => page.waitForFunction(fn, arg, { timeout }).then(() => true, () => false);
-const fresh = () => page.evaluate(() => { BACK_BEFORE = null; if (LAST_RESULT) LAST_RESULT.shownAt = 0; });
+const fresh = () => page.evaluate(() => startAfresh());
 const tapped = () => page.evaluate(() => [...document.querySelectorAll('#grade-flaws [aria-pressed=true], #hands [aria-pressed=true]')].filter((b) => b.getClientRects().length).map((b) => b.dataset.key).join());
 const psa = (r) => (r.est ? 'PSA ' + r.est.grades.psa : 'no grade');
 

@@ -94,6 +94,12 @@ export function background(kind, width, height, seed = 7) {
 /* Photos                                                                     */
 /* ------------------------------------------------------------------------ */
 
+/** A photograph of a table with nothing on it. */
+export async function bareTable(bg = 'dark') {
+  const p = { bg, width: 4032, height: 3024, seed: 7 };
+  return cached(keyOf('table-' + bg, { ...p, v: 1 }) + '.jpg', (out) => sharp(background(bg, p.width, p.height, p.seed), { raw: { width: p.width, height: p.height, channels: 3 } }).jpeg({ quality: 90 }).toFile(out));
+}
+
 /**
  * A photograph of a card lying on a surface.
  *

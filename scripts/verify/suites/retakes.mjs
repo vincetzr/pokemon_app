@@ -1,0 +1,153 @@
+/**
+ * A photo taken again, and what is still true after it.
+ *
+ * One of the same front keeps the back, the answers given and the shape chosen;
+ * one of the next card keeps nothing, however alike the two are by name. For a
+ * while the page went by the name alone, and by there being none: after a card
+ * nobody could name the next in the stack was graded by its back, and called a
+ * copy for what had been found on the other one by hand.
+ *
+ * And a photo that shows no card, or one too blurred to say, is nobody's: what
+ * comes after it belongs to the card before it. The same for a pile: what was
+ * found and chosen stays with its card, also when that was left half read.
+ */
+import { launch, openApp, scan, serve, setAside, suite } from '../lib.mjs';
+import { bareTable, cardImage, lamp, lit, photo, scanOf } from '../fixtures.mjs';
+import { grades, made } from '../grades.mjs';
+
+const s = suite('retakes');
+const server = await serve();
+const browser = await launch();
+const app = await openApp(browser, server, { shards: true, device: 'iPad Pro 11' });
+const { page } = app, { settled, state, turned, look } = grades(page);
+const until = (fn, arg, timeout = 30000) => page.waitForFunction(fn, arg, { timeout }).then(() => true, () => false);
+const fresh = () => page.evaluate(() => startAfresh());
+const tapped = () => page.evaluate(() => [...document.querySelectorAll('#grade-flaws [aria-pressed=true], #hands [aria-pressed=true]')].filter((b) => b.getClientRects().length).map((b) => b.dataset.key).join());
+const psa = (r) => (r.est ? 'PSA ' + r.est.grades.psa : 'no grade');
+
+try {
+  const zard = await made('base1-4'), pika = await made('base1-58'), worn = await made('back', { grade: 'hp', seed: 3 }), mint = await made('back'), soft = await made('back', { blur: 4.4 });
+  const cinder = await photo('swsh45-18', { bg: 'dark', fill: 0.62 }), unknown = await photo('sm12-241', { bg: 'dark', fill: 0.62 });
+
+  s.section('the card after one that nobody could name');
+  const gone = await setAside(page, ['sm12-241']);
+  await scan(page, unknown);
+  const joined = await look(worn);
+  await page.click('#hands [data-key="light-bad"]');
+  const accused = await state(), nextCard = await look(zard), itsOwn = await look(worn), afterIt = await look(pika);
+  s.check('it is not taken for the same card: neither its back nor what was found by hand is passed on', gone > 0 && joined.name === 'Not settled' && joined.from === 'after' && /Red flags/.test(accused.real) && nextCard.name === 'Charizard' && !nextCard.back && !nextCard.est && /Nothing looks wrong/.test(nextCard.real), nextCard.real + ' | ' + nextCard.sum);
+  s.check('and every card after it is graded by its own back', itsOwn.name === 'Charizard' && itsOwn.from === 'after' && itsOwn.est.level < 5 && !afterIt.back && !afterIt.est, psa(itsOwn) + ', then ' + psa(afterIt));
+  await fresh();
+  await look(mint);
+  await scan(page, unknown);
+  const unnamed = await until(() => /Settle which card it is, and its grade opens here/.test(document.getElementById('sum-grade').textContent), null, 15000), said6 = await page.evaluate(() => document.getElementById('sum-grade-box').textContent.replace(/\s+/g, ' '));
+  s.check('scanned after its back it says what is missing for a grade, and does not go on reading', unnamed && /Its back is the photo before this one\./.test(said6), said6);
+
+  s.section('a photo with no card in it, or too blurred to say');
+  await fresh();
+  const nothing = await bareTable('dark'), lost = await made('back', { blur: 26 });
+  await look(zard);
+  await page.click('#price-conditions .chip:has-text("Heavily Played")');
+  await scan(page, nothing);
+  const missed = await page.evaluate(() => document.getElementById('sum-name').textContent), found = await look(worn);
+  const asLeft = await page.evaluate(() => WORTH.condition + ' ' + chosenCard(LAST_RESULT).id), clean2 = await look(pika);
+  s.check('between a front and its back it is passed over: the back goes to that card, whose report comes back as it was left', missed === 'No card found' && found.name === 'Charizard' && found.from === 'after' && found.est.level < 5 && asLeft === 'HP base1-4', found.name + ' ' + psa(found) + ', ' + asLeft);
+  s.check('and not to the card after', !clean2.back && !clean2.est, clean2.sum);
+  await fresh();
+  await look(mint);
+  await scan(page, nothing);
+  const still = await look(zard);
+  s.check('between a back and its front as well', still.from === 'before' && !!still.est && still.est.level > 8, still.sum);
+  await fresh();
+  await look(zard);
+  await scan(page, lost.file);
+  const blur = await page.evaluate(() => document.getElementById('sum-name').textContent), whole = await look(worn), clean3 = await look(pika);
+  s.check('a back too blurred to be known for one is not a card of its own: the next photo of it goes to the card before', blur === 'Not settled' && whole.name === 'Charizard' && whole.est.level < 5 && !clean3.back, blur + ', then ' + whole.name + ' ' + psa(whole));
+
+  s.section('a front photographed again');
+  await fresh();
+  const again1 = [];
+  for (const file of [soft, await made('base1-4', { blur: 3 }), zard, worn, pika, mint, cinder]) again1.push(await look(file));
+  const [, , one7, , two7, , three7] = again1;
+  s.check('in a stack gone through back first the cards after it still get their own backs', one7.name === 'Charizard' && one7.back && !one7.est && two7.from === 'before' && two7.est.level < 5 && three7.from === 'before' && three7.est.level > 8, [one7, two7, three7].map((r) => r.name + ' ' + psa(r)).join(', '));
+  await fresh();
+  await look(await photo('base1-4', { source: await lit('base1-4-number', cardImage('base1-4'), lamp('number')), bg: 'dark', fill: 0.62 }));
+  await turned(worn);
+  await page.click('#grade-flaws [data-key="creases-1"]');
+  await page.click('#price-conditions .chip:has-text("Heavily Played")');
+  const clearer = await look(zard), kept8 = await page.evaluate(() => LAST_RESULT.back && LAST_RESULT.back.from + ' ' + WORTH.condition);
+  s.check('without the lamp that lay on its number, it keeps the back, the answers and the shape chosen for the price', kept8 === 'kept HP' && !!clearer.est && await tapped() === 'creases-1' && /Its back is the one you scanned earlier/.test(clearer.sum), kept8 + ', ' + psa(clearer));
+  await fresh();
+  await look(zard);
+  await turned(worn);
+  await page.click('#grade-flaws [data-key="creases-1"]');
+  const copy = await look(zard), copyBack = await look(mint);
+  s.check('after a photo that left nothing open the same picture is another copy, with nothing of the first one\'s', !copy.back && !copy.est && await tapped() === '' && copyBack.name === 'Charizard' && copyBack.est.level > 8, copy.sum + ' | then ' + psa(copyBack));
+  await fresh();
+  await look(await made('base1-58', { blur: 3 }));
+  await look(worn);
+  const other3 = await look(await photo('sv3pt5-25', { source: await scanOf('sv3pt5-25'), bg: 'dark', fill: 0.6 }));
+  s.check('nor is another Pikachu the last one again, however soft the photo of that was', other3.top === 'sv3pt5-25' && !other3.back && !other3.est, other3.top + ' ' + psa(other3));
+
+  s.section('a back that is not its own');
+  await fresh();
+  await look(zard);
+  const wrong4 = await look(worn), rejected = await turned(soft);
+  s.check('"Not its back? Scan it" takes it away, even if the photo of the right one is too soft to say anything', wrong4.ask === 'Not its back? Scan it' && wrong4.est.level < 5 && !rejected.est && !/not used here/.test(rejected.sum) && /too soft|does not look like the back/.test(rejected.sum), rejected.sum);
+
+  s.section('a card of the pile, left and opened again');
+  const open = async (name) => {
+    await page.evaluate(() => { window.__prev = LAST_RESULT; });
+    await page.locator('#bulk-list li').filter({ has: page.locator('.nm', { hasText: new RegExp('^' + name + '$') }) }).first().locator('button').click();
+    await until(() => LAST_RESULT !== window.__prev && !document.getElementById('results').hidden, null, 60000);
+    await settled();
+    return state();
+  };
+  // Two printings of one picture, the number under a lamp: which of them it is stays open.
+  const half = await photo('swsh45-18', { source: await lit('swsh45-18-foot', cardImage('swsh45-18'), lamp('number')), bg: 'dark', fill: 0.62 });
+  const rowOf = (name) => page.evaluate((name) => { const li = [...document.querySelectorAll('#bulk-list li')].find((x) => (x.querySelector('.nm') || {}).textContent === name); return li ? li.textContent.replace(/\s+/g, ' ') : ''; }, name);
+  await page.setInputFiles('#file-bulk', [zard.file, pika.file, half]);
+  await until(() => !document.getElementById('sec-progress').hidden, null, 5000);
+  await until(() => !document.getElementById('sec-bulk').hidden, null, 120000);
+  await open('Cinderace V');
+  await page.click('#price-conditions .chip:has-text("Heavily Played")');
+  await page.click('#btn-pile');
+  const left8 = await rowOf('Cinderace V');
+  await open('Cinderace V');
+  const back8 = await page.evaluate(() => WORTH.condition + ' ' + (chosenCard(LAST_RESULT) ? 'picked' : 'open'));
+  s.check('the shape chosen for a card whose printing is still open is kept in its row, and is there when it is opened again', /Heavily Played/.test(left8) && back8 === 'HP open', left8 + ' | ' + back8);
+  const twin = await page.evaluate(async () => {
+    // Whatever the comparison with the card tapped finds, found after the pile is back on the screen.
+    const was = referenceSignal, R = LAST_RESULT;
+    let go;
+    referenceSignal = async (...a) => { const r = await was(...a); await new Promise((ok) => { go = ok; }); return { ...r, status: 'ok', score: 50, flag: 'print', summary: 'The number line does not match the official card.' }; };
+    [...document.querySelectorAll('#candidates .cand')].find((b) => /Rebel Clash/.test(b.textContent)).click();
+    document.getElementById('btn-pile').click();
+    await new Promise((ok) => { const t = setInterval(() => { if (go) { clearInterval(t); ok(); } }, 50); });
+    const before = R.pileRow.doubt;
+    go();
+    await new Promise((ok) => setTimeout(ok, 300));
+    referenceSignal = was;
+    return { before, after: R.pileRow.doubt };
+  });
+  s.check('a doubt found after its card was left for the pile is in its row too', twin.after === 'Look closer' && /Look closer/.test(await rowOf('Cinderace V')), JSON.stringify(twin) + ' ' + await rowOf('Cinderace V'));
+  const rows9 = () => page.evaluate(() => PILE.rows.map((r) => r.name).join()), before9 = await rows9();
+  await page.evaluate(() => {
+    const tap = (name) => [...document.querySelectorAll('#bulk-list li')].find((x) => (x.querySelector('.nm') || {}).textContent === name).querySelector('button').click();
+    tap('Charizard');
+    document.getElementById('btn-pile').click();       // while its photo is still being read
+    tap('Pikachu');
+  });
+  await until(() => !document.getElementById('results').hidden, null, 60000);
+  const drawn9 = await page.evaluate(() => document.getElementById('sum-name').textContent);
+  await page.click('#btn-pile');
+  await page.waitForTimeout(6000);
+  const calm = await page.evaluate(() => document.getElementById('results').hidden && !document.getElementById('sec-bulk').hidden);
+  s.check('a card left while its photo is still being read gives no report later, and is not written over another\'s row', drawn9 === 'Pikachu' && calm && await rows9() === before9, drawn9 + ' | ' + await rows9());
+
+  s.check('no page errors', app.errors.length === 0, app.errors[0]);
+} finally {
+  await browser.close();
+  await server.close();
+}
+s.finish();

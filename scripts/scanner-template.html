@@ -3935,12 +3935,12 @@ function tellApart(photo, A, B, varies) {
   const s = of(strip);
   // A thin lead there does not stand against the whole card: on a reverse holo the foil runs
   // through the number, and "40" of 165 was read as the holo's "6" while its artwork said 40.
-  const against = s && all && all.margin * s.margin < 0 && Math.abs(s.margin) < LAY_STRIP_SAYS.firm && Math.abs(all.margin) >= LAY_STRIP_SAYS.other && all.weight >= LAY_STRIP_SAYS.much;
+  const outvoted = (margin) => !!all && all.margin * margin < 0 && Math.abs(margin) < LAY_STRIP_SAYS.firm && Math.abs(all.margin) >= LAY_STRIP_SAYS.other && all.weight >= LAY_STRIP_SAYS.much;
   // A strip like neither — covered, or another card's — is only nearer to one by chance.
-  const says = s && !against && s.weight >= LAY_STRIP_SAYS.weight && Math.abs(s.margin) >= LAY_STRIP_SAYS.margin && Math.max(...s.own) >= LAY_STRIP_SAYS.like;
+  const says = s && !outvoted(s.margin) && s.weight >= LAY_STRIP_SAYS.weight && Math.abs(s.margin) >= LAY_STRIP_SAYS.margin && Math.max(...s.own) >= LAY_STRIP_SAYS.like;
   // Not beside a picture 320 pixels wide: what differs so little there is the picture.
-  const run = says || against || A.coarse || B.coarse ? null : stripRun(fine);
-  if (run) {
+  const run = says || A.coarse || B.coarse ? null : stripRun(fine);
+  if (run && !outvoted(run.sum / run.tiles.length)) {
     const margin = run.sum / run.tiles.length, r = { margin, weight: LAY_STRIP_SAYS.weight, own: [run.a, run.b], clear: Math.sign(margin) * 4, voices: run.tiles.length };
     return { ...r, strip: r, all, byStrip: true, where: run.tiles.map((t) => ({ x: (t.x + LAY_TILE / 2) / LAY_W, y: (t.y + LAY_TILE / 2) / LAY_H, g: Math.abs(t.d), strip: true })) };
   }
@@ -9190,8 +9190,8 @@ function firstOffer(offers, card, look) {
   const mine = look && look.confirmed && look.words && look.card && family(look.card) === family(card) ? look : null;
   const isFirst = (o) => /^1st Edition/.test(o.printing || '');
   if (mine && mine.stamp === 'yes') {
-    // Both prints of the starter deck's Machamp have the stamp, and the picture frame says which it is. Elsewhere it is on the one.
-    const own = offers.findIndex((o) => isFirst(o) && o.card === mine.print), i = own >= 0 ? own : offers.findIndex(isFirst);
+    // Both prints of the starter deck's Machamp have the stamp, and the picture frame says which it is. Elsewhere only the Shadowless one has.
+    const less = !!mine.print && particularVersion(mine.print), own = offers.findIndex((o) => isFirst(o) && /^Shadowless/.test(o.label) === less), i = own >= 0 ? own : offers.findIndex(isFirst);
     if (i >= 0) return i;
   }
   // The set's logo, or its code dark on a light box, is on its reverse holos only; another stamp makes a release of its own, where there is but one it can be.
@@ -9358,7 +9358,7 @@ function movedOver(o, days) {
 /* --- the panel ----------------------------------------------------------- */
 
 /** What the value panel is showing. One card at a time, so one of these. */
-const WORTH = { card: null, offers: [], europe: null, live: false, pending: false, unread: false, at: 0, condition: 'NM', all: false, why: '' };
+const WORTH = { card: null, offers: [], europe: null, live: false, pending: false, unread: false, at: 0, tapped: false, condition: 'NM', all: false, why: '' };
 let WORTH_TOKEN = 0;
 
 /** The printing on the panel, or null. */
@@ -9383,7 +9383,7 @@ function priceCaveat(result) {
 async function showWorth(card, result, kept) {
   // The shape the reader chose is the card's in the photo: another printing picked for it, or its frame adjusted, does not change that.
   const token = ++WORTH_TOKEN, mine = () => token === WORTH_TOKEN && LAST_RESULT === result, photo = (result && result.sourceImage) || null;
-  Object.assign(WORTH, { card, offers: [], europe: null, live: false, pending: true, unread: false, at: 0,
+  Object.assign(WORTH, { card, offers: [], europe: null, live: false, pending: true, unread: false, at: 0, tapped: !!kept && kept.printing !== undefined,
     condition: kept ? kept.condition : photo && WORTH.photo === photo ? WORTH.condition : 'NM', all: false, photo });
   renderWorth(result);
   const versions = versionsOf(card);
@@ -9392,7 +9392,7 @@ async function showWorth(card, result, kept) {
   const filing = Promise.all(versions.map(archivedPrices)).then((a) => { archived = a; filed = true; });
   const draw = () => {
     if (!mine()) return;
-    const had = worthOffer() || kept;
+    const had = worthOffer() || (kept && kept.printing !== undefined ? kept : null);
     WORTH.offers = buildOffers(card, versions, archived, live);
     WORTH.europe = live && live.europe;
     WORTH.live = !!live;
@@ -9486,7 +9486,7 @@ function renderWorth(result) {
   const SHOWN = 5, many = WORTH.offers.length > SHOWN + 1 && !WORTH.all;
   WORTH.offers.forEach((x, i) => {
     if (many && i >= SHOWN && i !== WORTH.at) return;
-    chips.appendChild(chip(x.said || 'This printing', worthSaid(x, 'NM'), i === WORTH.at, () => { WORTH.at = i; redrawWorth(result); }));
+    chips.appendChild(chip(x.said || 'This printing', worthSaid(x, 'NM'), i === WORTH.at, () => { Object.assign(WORTH, { at: i, tapped: true }); redrawWorth(result); }));
   });
   if (many) chips.appendChild(chip((WORTH.offers.length - SHOWN) + ' more', '', false, () => { WORTH.all = true; redrawWorth(result); }));
   $('price-which').hidden = WORTH.offers.length < 2;
@@ -11640,12 +11640,14 @@ function startAfresh() {
   if (LAST_RESULT) LAST_RESULT.shownAt = 0;
 }
 
-/** A report, and what the reader has chosen in it: the card, its printing and its shape. */
+/** A report, and what the reader has chosen in it: the card, its printing (undefined, if that was left to the photo) and its shape. */
 function leftAt(result) {
-  const chosen = chosenCard(result), card = namedCard(result, chosen), offer = card && WORTH.card === card ? worthOffer() : null;
-  return { result, card: chosen, auto: CHOSEN.auto, priced: card, printing: offer ? offer.printing : null, label: offer ? offer.label : null,
+  const chosen = chosenCard(result), card = namedCard(result, chosen), offer = card && WORTH.card === card && WORTH.tapped ? worthOffer() : null;
+  return { result, card: chosen, auto: CHOSEN.auto, priced: card, printing: offer ? offer.printing : undefined, label: offer ? offer.label : undefined,
     condition: result.sourceImage && WORTH.photo === result.sourceImage ? WORTH.condition : 'NM' };
 }
+/** Has the reader answered anything here? What is tapped twice over is taken back, and leaves an empty list. */
+const anyAnswer = (list) => !!list && Object.keys(list).length > 0;
 /** The report on the page and those before it, newest first. */
 const reportsSoFar = () => (LAST_RESULT ? [leftAt(LAST_RESULT), ...EARLIER] : []);
 
@@ -11696,7 +11698,7 @@ function showScan(result) {
 function leftOpen(result) {
   const ref = referenceOf(result), rim = result.rim && result.rim.front;
   return !!(result.quality && result.quality.tooBlurry) || !settledMatch(result) || ref.status !== 'ok' || !!ref.flag ||
-    (ref.parts || []).some((p) => p.state !== 'match') || !!(rim && (rim.why || rim.corners.length < 4));
+    (ref.parts || []).some((p) => p.state !== 'match') || !!(rim && rim.why);
 }
 
 /**
@@ -11712,7 +11714,7 @@ function leftOpen(result) {
  */
 function isRetake(result, last) {
   const was = last.result, now = namedCard(result, null);
-  if (PILE.at || result.shownBack || result.empty || was.shownBack || was.empty || !(was.back || was.hands || was.flaws || last.condition !== 'NM') ||
+  if (PILE.at || result.shownBack || result.empty || was.shownBack || was.empty || !(was.back || anyAnswer(was.hands) || anyAnswer(was.flaws) || last.condition !== 'NM' || last.printing !== undefined) ||
     Date.now() - was.shownAt >= FRONT_KEPT_MS || !gradeable(result) || !leftOpen(was)) return false;
   if (last.priced && now && nameKey(last.priced) !== nameKey(now)) return false;
   // The same picture reprinted in another set is as like as two photos of one card.

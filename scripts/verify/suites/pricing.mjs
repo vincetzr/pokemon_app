@@ -287,7 +287,7 @@ try {
   // The same question put to every card there is with a stamped printing.
   const stampable = [...ARCHIVE].filter(([, c]) => Object.keys(c.printings).some((n) => /^1st Edition/.test(n))).map(([id]) => id);
   const opened = await page.evaluate(async (ids) => {
-    const wrong = [];
+    const wrong = [], always = [];
     let seen = 0;
     for (const id of ids) {
       const record = CARDS.find((c) => c.id === id);
@@ -295,13 +295,22 @@ try {
       const versions = versionsOf(record), card = versions[0];
       const offers = buildOffers(card, versions, await Promise.all(versions.map(archivedPrices)), null);
       if (offers.length < 2) continue;
+      if (offers.every((o) => /^1st Edition/.test(o.printing))) { always.push(id); continue; }
       seen++;
       if (/^1st Edition/.test(offers[firstOffer(offers, card)].printing)) wrong.push(id + ' ' + card.name);
     }
-    return { seen, wrong };
+    return { seen, wrong, always };
   }, stampable);
   s.check('no card in the build opens on its 1st Edition price', opened.seen > 700 && opened.wrong.length === 0,
     opened.seen + ' cards with both' + (opened.wrong.length ? ', wrong on ' + opened.wrong.slice(0, 5).join(', ') : ''));
+  // Machamp came in the starter deck and nowhere else, every copy with the stamp. It had no price of its own but 113 euros, in July; it sells for 24 dollars.
+  p = await pick('machamp 8/102', 'Base Set');
+  const starter = usual(readings('base1-8', '1st Edition Holofoil')), sooner = usual(readings('tcg-107004', '1st Edition Holofoil'));
+  s.check('the starter deck\'s Machamp, which only ever had the stamp, has its own price and opens on the common print', opened.always.sort().join() === 'base1-8,tcg-107004' &&
+    on(p.printings) === '1st Edition' && names(p.printings).includes('Shadowless') && p.printings.length === 2 && reads(p.now, starter) && p.link.endsWith('/42425'), p.now + ' | ' + names(p.printings) + ' | ' + opened.always.join());
+  p = await choose('price-printings', 'Shadowless');
+  s.check('and its Shadowless print is priced apart, and looked for by name among the copies sold', reads(p.now, sooner) && sooner > 2 * starter && p.link.endsWith('/107004') &&
+    /shadowless 1st edition/i.test(await page.evaluate(() => decodeURIComponent([...document.querySelectorAll('#price-foot a')].find((a) => /ebay/.test(a.href)).href))), p.now + ' ' + p.what);
 
   p = await pick('charizard shadowless', 'Shadowless');
   s.check('a version the reader picked is the one shown first: Shadowless, and not its 1st Edition',
@@ -363,9 +372,12 @@ try {
   s.check('and as the service did answer, the page does not say that it could not be reached',
     p.facts.some((f) => /€/.test(f.value)) && !UNREACHED.test(p.note), p.note.slice(0, 130));
 
-  p = await pick('machamp 8/102', 'Base Set');
+  // No card in the build is left with nothing else, so this one is made up.
+  await page.evaluate(() => CARDS.push({ ...CARDS.find((c) => c.id === 'base1-44'), id: 'none-1', name: 'Nobodys Bulbasaur', number: '1', headline: { amount: 112.85, currency: 'EUR', source: 'cardmarket', asOf: '2026-07-01' }, conditions: null }));
+  p = await pick('nobodys bulbasaur', 'Nobodys');
   s.check('a card with only a Cardmarket figure is priced in euros, as that, with its day',
     p.state === 'trend' && /^(≈ )?€\d/.test(p.now) && p.top === p.now && /Cardmarket/.test(p.note) && DATED.test(p.note), p.now + ' | ' + p.note.slice(0, 70));
+  await page.evaluate(() => { CARDS.splice(CARDS.findIndex((c) => c.id === 'none-1'), 1); });
   p = await pick('abra expansion pack no rarity', 'Abra');
   s.check('a card nobody was offering near mint still has a price', reads(p.now, usual(readings('tcg-576996', 'Normal'))), p.state + ' ' + p.now);
 

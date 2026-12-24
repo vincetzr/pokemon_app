@@ -365,6 +365,8 @@ try {
 
   /* ---------- the printing and the shape, as the photo shows them ---------------- */
   s.section('what the photo shows of its printing and its shape');
+  // Another copy, not the one above photographed again: that would keep the printing tapped for it (pairing.mjs).
+  await page.evaluate(() => startAfresh());
   const stamped = await look(page, 'the stamped Charizard', await photo('base1-4'));
   const chosen = (r, group) => (r.price[group].find((c) => c.on) || { name: '', price: '' });
   s.check('a card with the 1st Edition stamp opens on that printing, and the panel says that it is the stamp',
