@@ -8,8 +8,8 @@ how it is built and how well it does are in the [main README](../README.md).
 | | size | loaded |
 |---|---|---|
 | `index.html` | 8.4 MB, 5.1 MB compressed | first |
-| `corpus/`, `catalogue/` | 17 MB, 12 MB compressed: 20,998 more cards | in the background, once the page runs |
-| `history/` | 17 MB in 192 files | one file per card looked up |
+| `corpus/`, `catalogue/` | 16 MB, 12 MB compressed: 20,998 more cards | in the background, once the page runs |
+| `history/` | 18 MB in 193 files | one file per card looked up |
 | `pictures/` | two pictures of the back of a card | when a photo of a back is checked |
 
 Without the folders beside it the page still works on its own 2,148 cards.

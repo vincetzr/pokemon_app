@@ -24,15 +24,17 @@ light, noise, bends, tilt, sleeves and foil. No set of real photos with known an
 1. The card is found in the photo, flattened, and matched on the device against 23,146 cards: 21,494 English ones, which is nearly every one
    printed, and 1,652 Japanese ones from ten sets.
 2. The official pictures of the best candidates are fetched, and the photo is laid over each one to within half a pixel. That settles which of
-   several printings of the same artwork it is, by the number, the set symbol and the wording.
+   several printings of the same artwork it is, by the number, the set symbol and the wording. It also puts the frame right where the edges
+   were found a little out.
 
 | | right card and printing | settled without asking | settled wrongly |
 |---|---|---|---|
-| 101 cards in 14 kinds of trouble, 202 photos | 202 | 202 | 0 |
-| one or two cards from each of 200 sets, from sellers' pictures, 400 photos | 380 | 375 | 0 |
+| 101 cards in 18 kinds of trouble, 606 photos | 606 | 603 | 0 |
+| one card from each of 201 sets, from sellers' pictures | 195 | 193 | 0 |
+| lying off to one side, small, or tilted, 56 photos | 56 | 56 | 0 |
 
-Most of the 20 misses are Trainer Kit cards that share one picture, where the page asks instead of guessing. Without a network it matches by
-artwork alone, and settles only cards whose artwork was never reprinted.
+Five of the six misses are Trainer Kit cards that share one picture with others of the kit; there the page asks instead of guessing. Without a
+network it matches by artwork alone, and settles only cards whose artwork was never reprinted. Where no card can be made out it says so.
 
 Two things on old cards decide most of the price, and it reads both:
 
@@ -44,38 +46,51 @@ Two things on old cards decide most of the price, and it reads both:
 
 - **Today's price** is TCGplayer's market price, by way of the free [TCGdex](https://tcgdex.dev) database. It is worked out from completed sales
   and sits on the Near Mint asking price. Cardmarket's euro trend is shown beside it.
-- **Every printing** is offered with its own price: Unlimited, Shadowless, 1st Edition, reverse holo, Poké Ball patterns. The one the photo shows
-  comes first, otherwise the common one.
+- **Every printing** is offered with its own price: Unlimited, Shadowless, 1st Edition, reverse holo, Poké Ball patterns, stamped promos, World
+  Championship decks. The one the photo shows comes first, otherwise the common one.
+- **The right product.** Every card's TCGplayer number was checked against TCGplayer's own lists by set, number and name. All but 16 cards have one,
+  and 23,049 have a price history.
 - **Condition** is an estimate. Asking prices by condition were read for 5,031 cards in August 2026. Cards up to 2003 lose far more with wear than
   cards since 2015; there was no data in between, so 2004 to 2014 is taken half way. Where a card had enough listings of its own, they count too.
+  If the photo shows white along the edges, the page says which condition that suggests.
 - **The chart** is TCGplayer's market price from the [TCGCSV](https://tcgcsv.com) archive: monthly from February 2024, weekly over the last year.
 - **A price that looks wrong is not repeated.** One card in 250 has a figure today that is nothing like its last few weeks (one went from $299.95 to
-  $0.53 overnight). Then the middle of its last five readings is shown, and the page says so. It also says when a price has not moved in two months.
+  $0.53 overnight). Then the middle of its last five readings is shown, and the page says so.
+- **A rough price is marked "≈", with the reason beside it.** One printing in 23 has swung by a factor of 1.8 or more within three months; its range
+  is given. Of those worth $5 or more, one in 12 has not moved in two months. A link opens the copies that actually sold, on eBay.
+- **A pile of photos** is ranked by worth. Tapping a card opens its full report, and what is chosen there is kept in the pile.
 
 No graded prices: no free source publishes them. A card in a grading holder is recognised and the page says its price is for the card alone.
 
 ### Is it real
 
 The photo is compared with the official picture part by part: artwork, name, attack text, number line, and colours with the light taken out.
-What does not match is outlined, and the enlarged view switches between the card and the official picture at the same zoom.
+What does not match is outlined, down to a single word or figure, and the enlarged view switches between the card and the official picture at the
+same zoom. Before anything is doubted, another publisher's picture of the card is asked.
 
 | simulated | flagged |
 |---|---|
-| genuine cards, 14 kinds of trouble (101 photos) | 0 |
-| genuine cards under foil patterns and glare (202 photos) | 2, for colour, both under strong rainbow glare |
-| attack text moved by 0.7 mm | 100% |
-| another card's number line | 91% |
-| attack text squeezed by 4% | 88% |
-| colours turned by 50° / 25° | 79% / 68% |
-| colours half as strong | 36% |
+| genuine cards in 18 kinds of trouble and seven lights (152 photos) | 0 |
+| genuine cards under five foil patterns (252 photos) | 0 |
+| genuine cards with dust, hairs, scratches, glints or creases (303 photos) | 0 |
+| genuine cards with a rainbow of light over all of them (51 photos) | 4 |
+| genuine cards with a finger over the edge (50 photos) | 3 |
+| another Pokémon's name | 98% |
+| attack text moved by 0.7 mm, or squeezed by 4% | 94% |
+| another card's number line | 92% |
+| another card's HP | 76% |
+| one word of the text replaced / three or four letters | 71% / 70% |
+| colours turned by 50° / 25° | 90% / 66% |
+| colours half as strong | 40% |
 | **text one pixel bolder, or a copy a fifth as sharp** | **not detected** |
 
-So it catches altered cards and poor copies. **It does not catch a copy printed from a good scan, and it never calls a card genuine from a photo.**
-Paper is what copies get wrong, and only the person holding the card can check it. The page asks for four tests that take a minute — a light behind
-the card, the edge, the feel, a card you trust beside it — and what they find outranks everything the photo says.
+A card with another's artwork pasted in is taken for neither. So the page catches altered cards and poor copies. **It does not catch a copy printed
+from a good scan, and it never calls a card genuine from a photo.** Paper is what copies get wrong, and only the person holding the card can check
+it. The page asks for four tests that take a minute — a light behind the card, the edge, the feel, a card you trust beside it — and what they find
+outranks everything the photo says.
 
-It can also compare the back of the card, check a foil surface from a few seconds of video, and, with a key of your own, have an AI model read the
-fine print. That last one is off until you turn it on, and it is the only thing that sends the photo anywhere.
+It can also compare the back of the card, before the front or after it, check a foil surface from a few seconds of video, and, with a key of your
+own, have an AI model read the fine print. That last one is off until you turn it on, and it is the only thing that sends the photo anywhere.
 
 ### Centering and wear
 
@@ -110,14 +125,15 @@ missing unnoticed.
 |---|---|---|
 | in `docs/index.html` | 2,148 cards with thumbnails, fingerprints and August's asking prices | `npm run build:scanner` from a full bake; `scripts/retouch-corpus.mjs` afterwards |
 | `docs/corpus/` | 2,883 more, from Scarlet & Violet and seven Japanese sets | `scripts/build-shards.mjs` |
-| `docs/catalogue/` | the rest of the English catalogue, 18,115 cards, 5.5 MB | `node scripts/bake-catalogue.mjs --db <clone of tcgdex/cards-database>` |
-| `docs/history/` | price history of 22,266 cards to 22 December 2026 | `npm run backfill:history` (needs `python3 -m pip install py7zr`) |
+| `docs/catalogue/` | the rest of the English catalogue, 18,115 cards, 5.9 MB | `node scripts/bake-catalogue.mjs --db <clone of tcgdex/cards-database>`, then `node scripts/match-products.mjs` |
+| `docs/history/` | price history of 23,049 cards to 22 December 2026 | `npm run backfill:history` (needs `python3 -m pip install py7zr`) |
 | `docs/pictures/` | two official pictures of the back of a card | by hand |
 
 Each has a version in the template (`SHARDS_VERSION`, `CATALOGUE_VERSION`, `HISTORY_VERSION`). Browsers keep their copy until it changes.
 
-New sets: pull the database clone, run `bake-catalogue`, then the backfill, bump `CATALOGUE_VERSION` and rebuild. The backfill can be run weekly; it
-downloads only the days it does not have.
+New sets: pull the database clone, run `bake-catalogue`, then `match-products` (it puts each card beside the TCGplayer product it is sold as, and
+lists what it could not place), then the backfill, bump `CATALOGUE_VERSION` and rebuild. The backfill can be run weekly; it downloads only the days it
+does not have.
 
 ---
 
@@ -130,6 +146,7 @@ downloads only the days it does not have.
 - **Japanese cards** are covered in part: 1,652 of them, from ten sets. A card in any other language is recognised by its artwork, called "in another
   language", and not priced.
 - **Double cards** such as LEGEND halves are photographed sideways by their publishers and are not matched.
+- **A card cut off by the edge of the photo** by more than a few percent is not recognised. The page asks for the whole card.
 - **Holding a card too close.** Past about nine tenths of the frame nothing of the table is left to tell the card from, and the viewfinder asks for
   more room.
 - **Price history** starts in February 2024 for English cards and January 2025 for Japanese ones. No free source goes back further.
