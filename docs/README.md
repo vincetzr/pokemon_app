@@ -22,8 +22,9 @@ A browser only gives a camera to a page served over **HTTPS**, and only if the p
 opened by its own address, and shows a note with that address when it finds itself in a preview pane.
 
 - **From this repository, as it is:** `https://raw.githack.com/<owner>/<repo>/<branch>/docs/index.html`. A copy just pushed can take a few minutes
-  to appear.
-- **GitHub Pages:** Settings → Pages → *Deploy from a branch*, then the branch and `/docs`.
+  to appear. Since late 2026 this host puts a notice with an advertisement in front of a page on the first visit: tap "Open the page".
+- **GitHub Pages:** Settings → Pages → *Deploy from a branch*, then the branch and `/docs`. No notice, an address of its own, and there the page can
+  remember a key for the AI inspection from one visit to the next.
 - **Any other static host.** Serve the folder as it is. Set `SCANNER_URL` to the address when running `npm run build:scanner`, so that the note above
   names the right one.
 

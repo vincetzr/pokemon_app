@@ -9,8 +9,9 @@ Point a phone or tablet at a Pokémon card and it answers three questions:
 It is one web page, `docs/index.html`. There is no server and nothing to install. The photo stays on the device.
 
 **Use it:** open the page over HTTPS in a browser that may use the camera. The copy served from this repository is at
-`https://raw.githack.com/vincetzr/pokemon_app/claude/pokemon-card-auth-pricing-rpx6ib/docs/index.html`. Add it to the Home Screen to give the
-viewfinder the whole screen. [docs/README.md](docs/README.md) covers hosting it elsewhere.
+`https://raw.githack.com/vincetzr/pokemon_app/claude/pokemon-card-auth-pricing-rpx6ib/docs/index.html`. That host shows a notice of its own first:
+tap "Open the page". Add it to the Home Screen to give the viewfinder the whole screen. [docs/README.md](docs/README.md) covers hosting it
+elsewhere, which does away with the notice.
 
 ---
 
