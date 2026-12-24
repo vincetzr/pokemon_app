@@ -58,6 +58,7 @@ try {
   s.check('the card after that starts afresh', !later.est && !later.back && later.ask === 'Scan its back', later.sum);
 
   s.section('a stack gone through back first');
+  await page.evaluate(() => { LAST_RESULT.shownAt = 0; });          // begun some time after the card above, which has no back yet
   const order = [];
   for (const file of [worn, zard, mint, pika]) order.push(await look(file));
   s.check('each front gets the back scanned before it, and each back starts the next card', order.map((r) => (/back of a card/i.test(r.name) ? 'back' : r.name + ' ' + r.from)).join(', ') === 'back, Charizard before, back, Pikachu before' &&

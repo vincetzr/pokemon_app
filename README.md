@@ -124,7 +124,7 @@ of today's cards that are sent in get a 10.
 
 - **When it is out by more than a grade it is nearly always too kind**: 97 times of 102. A crease, a dent or a dull surface takes a card down, and a
   scan does not show it. So it is weakest on the worst cards: a 10 or a 9 was called within one 98 times in 100, a 4 to 6 on 62, and what PSA gave
-  a 3 or less was called a 4 or 5.
+  a 3 or less was mostly called a 4 or 5.
 - **The range beside the grade**, three grades wide on average, held PSA's for 91 in 100 as cards are sent in, and for 72 with every grade as common.
 - **The chance of a 10 can be believed.** Cards it gave under 5 in 100, 8, 20, 32, 47, 63 and 75 in 100 got one 0, 6, 41, 38, 56, 71 and 77 times in
   100. (Only 23 cards were told 20.) These are cards somebody had looked over and thought worth sending in; look yours over too.

@@ -377,7 +377,7 @@ try {
   const shape = async (label, grade, seed) => look(page, label, await photo('xy7-54', { fill: 0.62, width: 2400, height: 3200, source: (await wornCard('xy7-54', { grade, seed })).path }));
   const mint = await shape('the Gardevoir, unworn', null, 1), played = await shape('the Gardevoir, played', 'mp', 2);
   s.check('white along the edges of a played card is pointed out beside the choice of shape, and a played price at the top',
-    /white/i.test(played.price.wear) && /if the card has it/i.test(played.price.wear) && /white along its edges/i.test(played.worth) &&
+    /white/i.test(played.price.wear) && /if the card has it/i.test(played.price.wear) && /white at its corners and edges/i.test(played.worth) &&
       played.worth.includes(played.price.conditions.find((c) => c.name === 'Moderately Played').price.replace('≈ ', '')), played.price.wear + ' | ' + played.worth);
   s.check('but the card is not marked down for it: near mint stays chosen until the reader says otherwise', chosen(played, 'conditions').name === 'Near Mint' && played.big === mint.big, played.big);
   s.check('an unworn one is not said to be near mint for that, only to show no white', /no white/i.test(mint.price.wear) && /scratches/i.test(mint.price.wear) && !/white/i.test(mint.worth), mint.price.wear);
