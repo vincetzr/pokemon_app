@@ -61,11 +61,13 @@
  *                               market price only — seven times as many cards,
  *                               for about the same bytes
  *
- *   node scripts/backfill-tcgcsv-history.mjs [--work DIR]
+ *   node scripts/backfill-tcgcsv-history.mjs [--work DIR] [--until YYYY-MM-DD]
  *
  * Each day is kept under --work once read, a few hundred kilobytes, so running
  * it again after the catalogue changes downloads nothing, and running it next
- * week downloads one day.
+ * week downloads one day. --until is the last day wanted (yesterday, if left
+ * out): with the day of the run before, that run is made again, for the cards
+ * added since. Raise HISTORY_EDITION in the template after that.
  */
 import { execFile } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, readdirSync } from 'node:fs';
@@ -254,7 +256,7 @@ async function dayRows(date) {
 
 /* --- main --------------------------------------------------------------- */
 
-const today = new Date();
+const until = arg('until', ''), today = until ? new Date(Date.parse(until + 'T00:00:00Z') + 86400000) : new Date();
 today.setUTCHours(0, 0, 0, 0);
 const dates = targetDates(today);
 const corpus = readCorpus();
