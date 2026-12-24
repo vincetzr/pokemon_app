@@ -22,7 +22,7 @@
  */
 import { createRequire } from 'node:module';
 import { launch, openApp, scan, serve, setAside, suite, textOf, visionReply, waitForApp } from '../lib.mjs';
-import { altered, cardBack, cardImage, counterfeit, dirty, feed, foil, lamp, lit, otherHolo, paler, photo, relit, scanOf } from '../fixtures.mjs';
+import { altered, cardBack, cardImage, counterfeit, darkBand, dirty, feed, foil, lamp, lit, otherHolo, overprinted, paler, photo, relit, scanOf, setLogo, shopStamp } from '../fixtures.mjs';
 
 const sharp = createRequire(import.meta.url)('sharp');
 const s = suite('authenticity');
@@ -441,6 +441,40 @@ try {
     s.check('a brown back is not the official one', brown.back === 'differs' && /colours/i.test(brown.note), brown.back + ' | ' + brown.note);
     const purple = await turnOver(page, await back({ hue: -60 }));
     s.check('nor is a teal one, and its colours are what is said to be wrong', purple.back === 'differs' && /design of the back is right but its colours are not/i.test(purple.note), purple.back + ' | ' + purple.note);
+    s.check('no page errors', app.errors.length === 0, app.errors[0]);
+    await app.close();
+  });
+
+  /* ---------------------------------------------------------------- */
+  section('printed on the card and not on its picture', async (s) => {
+    // Of 402 genuine graded cards, 35 were told to look closer. These four reasons were behind half of them.
+    const app = await openApp(browser, server, { shards: true });
+    const { page } = app, near = async (source) => scanned(page, photo('x', { ...NEAR, source: await source }));
+    const price = async () => {
+      await page.waitForFunction(() => { const p = document.getElementById('sec-price'); return !p.hidden && p.dataset.state !== 'pending'; }, null, { timeout: 30000 });
+      return { on: await textOf(page, '#price-printings .chip[aria-pressed=true] span'), why: await textOf(page, '#price-why'), all: await page.evaluate(() => [...document.querySelectorAll('#price-printings .chip span')].map((x) => x.textContent)) };
+    };
+    const rare = await scanOf('ex14-4'), plain = await near(rare), plainly = await price();
+    s.check('a later EX card as it is pictured is the holo, and where the reverse holo has its logo is said', plain.top === 'ex14-4' && vouched(plain) && /^Holo/.test(plainly.on) && plainly.all.includes('Reverse holo') &&
+      /lower right corner of its artwork/.test(plainly.why), plainly.on + ' | ' + plainly.why);
+    const logo = await near(overprinted('logo', rare, setLogo)), logoed = await price();
+    s.check('with the set\'s logo on its artwork it is the reverse holo, priced as one, and nothing is doubted', logo.top === 'ex14-4' && vouched(logo) && !logo.ref.flag && logo.ref.parts.art === 'match' && logoed.on === 'Reverse holo' && /logo is on the artwork/.test(logoed.why),
+      brief(logo) + ' | ' + logoed.on + ' | ' + logoed.why);
+    const promo = await scanOf('svp-159'), shop = await near(overprinted('shop', promo, shopStamp)), shopped = await price();
+    s.check('a promo that was also sold with a shop\'s stamp, stamped: it is said to look like that stamp, and priced as that release', shop.top === 'svp-159' && vouched(shop) && !shop.ref.flag && /Pok\u00e9mon Center/.test(shop.ref.summary) && /but for what looks like a stamp/i.test(shop.real) &&
+      /Pok\u00e9mon Center/.test(shopped.on) && /Pok\u00e9mon Center/.test(shopped.why), brief(shop) + ' | ' + shopped.on + ' | ' + shopped.why);
+    s.check('the place is outlined, for the reader to see that it is that and nothing else', shop.ref.boxes.length === 1 && shop.ref.boxes[0].x > 0.55 && shop.ref.boxes[0].y > 0.72 && shop.ref.boxes[0].y < 0.86, JSON.stringify(shop.ref.boxes.map((b) => [b.x, b.y, b.w, b.h].map((v) => +v.toFixed(2)))));
+    const other = await near(overprinted('shop', cardImage('sm12-241'), shopStamp));
+    s.check('the same words on a card that was never sold with them are not explained away', other.top === 'sm12-241' && other.ref.flag === 'print' && !vouched(other), brief(other));
+    const band = await each(['sv3pt5-39', 'dp1-3', 'base1-58'], async (id) => near(overprinted('band', await scanOf(id), darkBand, 'darken')));
+    s.check('words in a band of foil gone dark are hidden, not different', band.every((x) => !x.ref.flag && vouched(x)) && band[0].ref.parts.strip === 'hidden', band.map(brief).join('; '));
+    const line = await near(altered('xy7-54', 'strip', 'swsh4-188')), unsettled = await page.evaluate(async () => {
+      // The page settles a printing by its number. Not settled between two, a number that is not the first one's says nothing against the card.
+      const R = LAST_RESULT, id = identify(R.rectifiedRaw, 5), look = await lookCloser(id, 5), of = async (ties) => { const g = await referenceSignal({ image: id.image, alternate: id.alternate }, id.candidates[0], { look: { ...look, ties } }); return { flag: g.flag || null, strip: g.parts.find((p) => p.part === 'strip').state, say: g.summary }; };
+      return { alone: await of([]), tied: await of([CARDS[0]]) };
+    });
+    s.check('another card\'s number is doubted when the printing is settled, and not while it is not: then it is the printing that is asked for', line.ref.parts.strip === 'differs' && unsettled.alone.flag === 'print' && unsettled.alone.strip === 'differs' && unsettled.tied.flag === null &&
+      unsettled.tied.strip === 'hidden' && /tap the one you are holding/.test(unsettled.tied.say), JSON.stringify([unsettled.alone.strip, unsettled.tied.strip]) + ' ' + unsettled.tied.say.slice(-120));
     s.check('no page errors', app.errors.length === 0, app.errors[0]);
     await app.close();
   });

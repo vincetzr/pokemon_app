@@ -534,6 +534,35 @@ export async function lit(name, source, draw) {
   });
 }
 
+/**
+ * A card with something on it that its published picture does not have: `draw(W,
+ * H)` gives the SVG. A stamp is printed over the card ('atop'); a band of foil
+ * turned dark takes the light away from everything in it ('darken').
+ */
+export async function overprinted(name, source, draw, blend = 'atop') {
+  const { width: W, height: H } = await sharp(source).metadata();
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">${draw(W, H)}</svg>`;
+  return cached(keyOf('over-' + name, { source: relative(FIXTURES, source), svg, blend, v: 1 }) + '.png', async (out) => {
+    await sharp(source).ensureAlpha().composite([{ input: Buffer.from(svg), blend }, { input: source, blend: 'dest-in' }]).png().toFile(out);
+  });
+}
+/** A set's logo where the reverse holos of the later EX sets have it: the lower right corner of the artwork. */
+export const setLogo = (W, H) => [['CRYSTAL', 0.415], ['GUARDIANS', 0.455]].map(([word, y]) =>
+  `<text x="${0.79 * W}" y="${y * H}" font-family="Arial, sans-serif" font-weight="900" font-size="${0.05 * W}" textLength="${0.25 * W}" lengthAdjust="spacingAndGlyphs" text-anchor="middle" fill="#46b9c8" stroke="#0d3038" stroke-width="${0.008 * W}" paint-order="stroke">${word}</text>`).join('');
+/** The shop's name as it is stamped on promos sold there: a ball and two words, across the right of the text. */
+export const shopStamp = (W, H) => `<circle cx="${0.665 * W}" cy="${0.817 * H}" r="${0.022 * W}" fill="#e33" stroke="#111" stroke-width="${0.006 * W}"/>` +
+  `<text x="${0.7 * W}" y="${0.826 * H}" font-family="Arial, sans-serif" font-weight="700" font-size="${0.034 * W}" textLength="${0.25 * W}" lengthAdjust="spacingAndGlyphs" fill="#111" stroke="#fff" stroke-width="${0.007 * W}" paint-order="stroke">Pok\u00e9mon Center</text>`;
+/** A band of foil gone dark from top to bottom, fading in and out at its sides, with the fine lines foil has. */
+export const darkBand = (W, H) => {
+  const r = rng(77), out = [];
+  for (let i = 0; i < 900; i++) {
+    const g = Math.round(30 + 60 * r()), x = (0.56 + 0.13 * r()) * W, y = r() * H;
+    out.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${(W * (0.004 + 0.02 * r())).toFixed(1)}" height="${(W * 0.004).toFixed(1)}" fill="rgb(${g},${g},${g})"/>`);
+  }
+  return `<defs><linearGradient id="b"><stop offset="0" stop-color="#403c3a" stop-opacity="0"/><stop offset="0.4" stop-color="#403c3a"/><stop offset="0.6" stop-color="#403c3a"/><stop offset="1" stop-color="#403c3a" stop-opacity="0"/></linearGradient></defs>` +
+    `<rect x="${0.36 * W}" y="0" width="${0.54 * W}" height="${H}" fill="url(#b)"/>` + out.join('');
+};
+
 /** Where each part of a card is, as shares of its width and height, well inside the frame that is the same on every card of its era. */
 const ALTERED = {
   name: { x: 0.2, y: 0.045, w: 0.72, h: 0.05 },

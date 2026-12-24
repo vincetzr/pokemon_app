@@ -4030,9 +4030,9 @@ const LAMP_LIFT = 18;
  * in the middle of the card cannot be told from other print, which is why this
  * only ever says where to look.
  */
-function printDifferences(photo, layer, check, stamped) {
+function printDifferences(photo, layer, check, marks) {
   if (!check.gain) return [];
-  const poor = new Map(check.tiles.filter((t) => t.v < PRINT.poor && !onFrame(t) && !(stamped && atStamp(t))).map((t) => [t.x + ',' + t.y, t]));
+  const poor = new Map(check.tiles.filter((t) => t.v < PRINT.poor && !onFrame(t) && !dimmed(t) && !(marks && marks(t))).map((t) => [t.x + ',' + t.y, t]));
   const patches = [], covers = layCover(photo, layer, check);
   while (poor.size) {
     const [first] = poor.keys(), queue = [poor.get(first)], patch = [];
@@ -4142,6 +4142,16 @@ function foilOnly(patch, layer) {
 /** In the artwork a patch this small may be one large star; and so far from the brightness it should have, on a scale of 255, a patch may be and differ by its foil alone. */
 const FOIL = { tiles: 6, light: 22 };
 
+/**
+ * Is this tile in a reflection? A foil card turns dark in bands, and the words
+ * in one go with it: they are hidden, not different. Of the words and the number
+ * line only: on 1,587 genuine cards one in three places doubted there was over 45
+ * darker, on a scale of 255, than the rest of the card says it should be, and of
+ * 184 cards with a word, a number or the text itself altered none was. Another
+ * card's name brings a background of its own, so the name line is left alone.
+ */
+const dimmed = (t) => t.lit < -45 && ['text', 'strip'].includes(partAt(t.down));
+
 /** Is this tile on the frame of the card, at its sides or its top? Nothing is printed there but the frame, and on a foil card the frame glitters. */
 function onFrame(t) {
   return t.x <= 8 || t.y <= 8 || t.x + 2 * LAY_TILE > LAY_W - 8;
@@ -4154,6 +4164,43 @@ function onFrame(t) {
  */
 function atStamp(t) {
   return STAMP_AT.some(([x, y]) => Math.abs(t.x + LAY_TILE / 2 - x) < 40 && Math.abs(t.y + LAY_TILE / 2 - y) < 34);
+}
+
+/** The sets whose reverse holos have the set's logo on the artwork: EX Team Rocket Returns to EX Power Keepers. No picture published of them shows it. */
+const LOGO_SETS = /^ex(?:[789]|1[0-6])-/;
+/** Is this tile in the lower right corner of the artwork, where that logo goes? */
+function atLogo(t) {
+  const x = (t.x + LAY_TILE / 2) / LAY_W, y = (t.y + LAY_TILE / 2) / LAY_H;
+  return x > 0.62 && x < 0.96 && y > 0.33 && y < 0.49;
+}
+
+/**
+ * Where cards of a set may carry what their official pictures do not: the 1st
+ * Edition stamp, the set's logo, and the dot code along the bottom of the cards
+ * made for the e-Reader, which some publishers' pictures lack and which is fine
+ * lines and foil on the others. A test for a tile, or null for most sets.
+ */
+function marksOf(id) {
+  if (STAMPED_SETS.test(id)) return atStamp;
+  if (LOGO_SETS.test(id)) return atLogo;
+  const code = /^ecard[123]-/.test(id) ? 0.95 : /^ex[1-4]-/.test(id) ? 0.92 : 0;
+  return code ? (t) => (t.y + LAY_TILE / 2) / LAY_H > code : null;
+}
+
+/**
+ * Is the set's logo there? Then the card is the reverse holo, which often sells
+ * for several times the other. On 111 cards of these sets that had been graded,
+ * it was seen on 23 of the 28 reverse holos and on none of the rest; where it is
+ * not seen nothing is said, for on some artwork it hardly shows.
+ */
+function logoSeen(check) {
+  const core = (t) => { const x = (t.x + LAY_TILE / 2) / LAY_W, y = (t.y + LAY_TILE / 2) / LAY_H; return x > 0.66 && x < 0.93 && y > 0.375 && y < 0.475; };
+  const poor = (list) => list.filter((t) => t.v < PRINT.poor).length / Math.max(1, list.length), art = check.tiles.filter((t) => partAt(t.down) === 'art');
+  const here = art.filter(core), rest = art.filter((t) => !core(t));
+  let mine = 0, own = 0;
+  for (const t of here) { mine += t.shared.mine; own += t.shared.own; }
+  // The rest of the artwork is as it should be, or what is here is printed far more strongly than the artwork was.
+  return here.length >= 8 && !!check.gain && poor(here) >= 0.37 && (poor(rest) <= 0.1 || mine >= 1.35 * check.gain * check.gain * own);
 }
 
 /**
@@ -4177,7 +4224,7 @@ function atStamp(t) {
  * Only in these `parts`, and only in the words: in the artwork a foil draws
  * things of its own.
  */
-function smallDifferences(photo, layer, check, parts, stamped) {
+function smallDifferences(photo, layer, check, parts, marks) {
   if (!check.gain || !layer.light || !parts.length) return [];
   const { w: W, h: H, reach } = SLIP, N = W * H, covers = layCover(photo, layer, check), odd = new Set(), found = [];
   const grain = (layer.noise === null ? photo.noise : layer.noise) || 0;
@@ -4210,7 +4257,7 @@ function smallDifferences(photo, layer, check, parts, stamped) {
       }
       if (!poor) continue;
       const t = { x: x + (W - LAY_TILE) / 2, y: Math.max(8, y + (H - LAY_TILE) / 2) };
-      if (!(stamped && atStamp(t)) && !covers([t])) odd.add({ x, y });
+      if (!(marks && marks(t)) && !covers([t])) odd.add({ x, y });
     }
   }
   while (odd.size) {
@@ -4255,7 +4302,7 @@ function smallDifferences(photo, layer, check, parts, stamped) {
  * agree with nothing a pixel off. The three together took this from 4% of 950
  * genuine cards to 1%, and from one wrong word in three found to three in ten.
  */
-const SLIP = { w: 30, h: 16, step: [10, 5], rim: [58, 28, 40], reach: 3, poor: 0.55, kept: 0.5, print: 24, like: [0.3, 3], lit: [-60, 30], windows: 6, sharp: 0.9, low: 0.8 };
+const SLIP = { w: 30, h: 16, step: [10, 5], rim: [58, 28, 40], reach: 3, poor: 0.55, kept: 0.5, print: 24, like: [0.3, 3], lit: [-45, 30], windows: 6, sharp: 0.9, low: 0.8 };
 
 /**
  * The card's colours against the official ones, with the light taken out.
@@ -4514,7 +4561,7 @@ async function lookCloser(id, limit) {
   const print = printsOf(best.entry.card).length > 1 && laid.every((x) => x === best || family(x.entry.card) !== mine || x.clear) ? best.print : null;
   // The same picture under other words is another language's printing.
   const words = layWords(c), number = layNumber(c), wording = layWording(c);
-  const stamp = words && STAMPED_SETS.test(mine) ? stampSeen(found.photo, best.layer).seen : null;
+  const stamp = words && STAMPED_SETS.test(mine) ? stampSeen(found.photo, best.layer).seen : null, logo = words && LOGO_SETS.test(mine) && logoSeen(c);
 
   // The list again, in the order the pictures put it.
   const same = [best, ...ties].map((x) => x.entry);
@@ -4540,7 +4587,7 @@ async function lookCloser(id, limit) {
     [id.image, id.alternate] = [id.alternate, id.image];
     id.halfTurned = reading.turned;
   }
-  return { confirmed: true, words, number, wording, check: c, layer: best.layer, photo: found.photo, card: best.entry.card, print, stamp,
+  return { confirmed: true, words, number, wording, check: c, layer: best.layer, photo: found.photo, card: best.entry.card, print, stamp, logo,
     ties: ties.map((x) => x.entry.card), rivals: laid.filter((x) => x.lost).map((x) => ({ card: x.entry.card, print: x.print, ...x.lost })), asked, fetched };
 }
 
@@ -4677,34 +4724,35 @@ const COLOUR_OFF = { turn: 12, weak: 0.58, strong: 1.45, uneven: 100, tiles: 200
 const SMALL = { w: 0.22, h: 0.08 };
 
 /** One photo laid over one official picture and read part by part; null when the picture does not lie on it. */
-function comparePrint(photo, picture, laid, stamped) {
+function comparePrint(photo, picture, laid, marks) {
   const layer = laid ? laid.layer : layOver(photo, picture);
   if (!layer) return null;
   const check = laid ? laid.check : layCheck(photo, layer);
   if (!layAccepted(check)) return null;
-  const words = layWords(check), all = printDifferences(photo, layer, check, stamped).filter((d) => d.covered || !foilOnly(d, layer));
+  const words = layWords(check), all = printDifferences(photo, layer, check, marks).filter((d) => d.covered || !foilOnly(d, layer));
   // What lies on the card hides it; it does not change it. Its rim is left out.
   const covers = all.filter((d) => d.covered), under = new Set(covers.flatMap((d) => d.at));
   const differences = all.filter((d) => !d.covered && (words || partAt(d.down) === 'art'));
   // With nothing large the matter in the words, a wrong one is looked for.
   if (words) {
     const sound = ['name', 'text'].filter((part) => check[part].median >= SLIP.sharp && check[part].low >= SLIP.low && !differences.some((d) => partAt(d.down) === part));
-    differences.push(...smallDifferences(photo, layer, check, sound, stamped));
+    differences.push(...smallDifferences(photo, layer, check, sound, marks));
   }
   const parts = Object.keys(PARTS).map((part) => {
     const c = check[part], here = differences.filter((d) => partAt(d.down) === part);
     const seen = c.of ? Math.min(1, c.n / c.of) : 0;
     const readable = c.n >= PART_READ.tiles && seen >= PART_READ.share, covered = covers.some((d) => partAt(d.down) === part);
+    // What can be judged of it: not under something, not in a reflection, not where a logo or a dot code goes. (The 1st Edition stamp is too small to matter to a whole part.)
+    const plain = check.tiles.filter((t) => partAt(t.down) === part && !under.has(t) && !dimmed(t) && !(marks && marks !== atStamp && marks(t)));
     let kept = c.kept;
-    if (covered && kept !== null) {
+    if (plain.length < c.n && kept !== null) {
       let there = 0, own = 0;
-      for (const t of check.tiles) if (partAt(t.down) === part && !under.has(t)) { own += t.shared.own; there += t.v >= 0.85 ? t.shared.own : t.shared.both / check.gain; }
+      for (const t of plain) { own += t.shared.own; there += t.v >= 0.85 ? t.shared.own : t.shared.both / check.gain; }
       if (own > 0) kept = there / own;
     }
-    const short = kept !== null && c.n >= PART_READ.tiles && kept < PART_KEPT[part];
+    const short = kept !== null && plain.length >= PART_READ.tiles && kept < PART_KEPT[part];
     let gone = 0, printed = 0;
-    for (const t of check.tiles) {
-      if (!short || partAt(t.down) !== part) continue;
+    for (const t of short ? plain : []) {
       printed += t.shared.own;
       if (t.shared.both < PART_GONE.under * check.gain * t.shared.own) gone += t.shared.own;
     }
@@ -4781,6 +4829,26 @@ function comparable(candidate) {
   return !!candidate && !!(candidate.confirmed || candidate.picked || namePick([candidate]));
 }
 
+/** The largest a stamp gets, as shares of the card: "Pokémon Center" is 0.33 by 0.05. */
+const STAMP_SIZE = { w: 0.42, h: 0.16 };
+
+/**
+ * One place that is not on the picture, on a card that was also sold with
+ * something stamped on it: { part, where, labels }, the stamps it was sold with
+ * as the price archive names them, or null. The part is then said to match.
+ * Not the players' names on the World Championship decks: those are copies, with
+ * a back of their own.
+ */
+async function stampOn(card, parts) {
+  const odd = parts.filter((p) => p.state === 'differs'), p = odd[0];
+  if (odd.length !== 1 || p.missing || p.part === 'name' || p.where.length !== 1 || p.where[0].w > STAMP_SIZE.w || p.where[0].h > STAMP_SIZE.h) return null;
+  const rows = await archivedPrices(card).catch(() => null), labels = [...new Set((rows || []).map((r) => r.label).filter((l) => / stamp\b/i.test(l) && !l.split(', ').some(worldsPlayer)))];
+  if (!labels.length) return null;
+  const where = p.where[0];
+  Object.assign(p, { state: 'match', where: [], small: false, stamped: true });
+  return { part: p.part, where, labels };
+}
+
 async function referenceSignal(readings, candidate, ctx) {
   const ID = 'reference', LABEL = 'Comparison with the official picture';
   const stand = (status, reason, whyShort, extra) =>
@@ -4811,16 +4879,16 @@ async function referenceSignal(readings, candidate, ctx) {
       'could not fetch the official picture');
   }
 
-  const stamped = STAMPED_SETS.test(family(card));
+  const marks = marksOf(family(card));
   let found = null, flip = false;
   if (look) {
-    found = comparePrint(look.photo, look.layer.picture, { layer: look.layer, check: look.check }, stamped);
+    found = comparePrint(look.photo, look.layer.picture, { layer: look.layer, check: look.check }, marks);
   } else {
     const there = (f) => (f.words ? 4 : 0) + f.parts.reduce((sum, p) => sum + (p.kept || 0), 0);
     for (const [turned, rect] of [[false, readings.image], [true, readings.alternate]]) {
       const photo = layPhoto(rect);
       for (const [i, picture] of pictures.entries()) {
-        const one = picture && comparePrint(photo, picture, null, stamped);
+        const one = picture && comparePrint(photo, picture, null, marks);
         if (one && (!found || there(one) > there(found))) { found = one; print = prints[i]; }
         await yieldToPaint();
       }
@@ -4837,7 +4905,7 @@ async function referenceSignal(readings, candidate, ctx) {
   let opinions = 1;
   if (doubts()) {
     for await (const other of otherPictures(print, found.layer.picture)) {
-      const again = comparePrint(found.photo, other, null, stamped);
+      const again = comparePrint(found.photo, other, null, marks);
       if (!again) continue;
       opinions++;
       if (!found.words && again.words) { found = again; continue; }
@@ -4856,15 +4924,19 @@ async function referenceSignal(readings, candidate, ctx) {
   }
 
   const { parts, colour, colourOff, colourState, words, check, layer } = found;
+  // Not settled between printings, the number line is the very thing they differ by: that it is not this one's says nothing yet.
+  const line = parts.find((p) => p.part === 'strip');
+  if (look && (look.ties || []).length && line.state === 'differs') Object.assign(line, { state: 'hidden', where: [], small: false, unsettled: true });
+  const stamp = await stampOn(card, parts);
   const differs = parts.filter((p) => p.state === 'differs'), hidden = parts.filter((p) => p.state === 'hidden');
   const matched = parts.filter((p) => p.state === 'match');
   const read = check.tiles.length, printed = LAY_REGIONS.reduce((n, [part]) => n + check[part].of, 0);
   const share = Math.min(1, read / Math.max(1, printed));
   const base = {
     id: ID, label: LABEL, weight: REFERENCE_WEIGHT, orientationFlipped: flip,
-    parts: parts.map(({ part, state, seen, where, covered, small }) => ({ part, state, seen, where, covered, small })), colour: colourState, colourOff, words, opinions,
-    laid: { picture: layer.picture, map: layer.map },
-    outliers: differs.flatMap((p) => p.where.map((w) => ({ ...w, small: p.small, where: PARTS[p.part].words }))),
+    parts: parts.map(({ part, state, seen, where, covered, small, stamped, unsettled }) => ({ part, state, seen, where, covered, small, stamped, unsettled })), colour: colourState, colourOff, words, opinions,
+    laid: { picture: layer.picture, map: layer.map }, stamp: stamp && stamp.labels,
+    outliers: [...differs.flatMap((p) => p.where.map((w) => ({ ...w, small: p.small, where: PARTS[p.part].words }))), ...(stamp ? [{ ...stamp.where, small: true, where: PARTS[stamp.part].words }] : [])],
     measurements: {
       printPresent: parts.map((p) => p.part + ' ' + (p.kept === null ? '–' : p.kept.toFixed(2))).join(', '),
       coloursTurned: colour ? colour.turn.toFixed(1) + '°' : '–',
@@ -4887,7 +4959,8 @@ async function referenceSignal(readings, candidate, ctx) {
     if (large.length) {
       const one = listed(large.map((p) => PARTS[p.part].words));
       said.push(one.charAt(0).toUpperCase() + one.slice(1) + (large.length > 1 ? ' do' : ' does') + ' not match the official ' + card.name +
-        '. A finger, a sticker or a hard reflection over it reads the same way; if nothing was covering it, look closely — altered and ' +
+        '. A finger, a sticker or a hard reflection over it reads the same way' + (large.some((p) => p.part === 'text') ? ', and so does a card in another language' : '') +
+        '; if nothing was covering it, look closely — altered and ' +
         'copied cards go wrong exactly there.');
     }
     if (small.length) {
@@ -4913,7 +4986,10 @@ async function referenceSignal(readings, candidate, ctx) {
   return { ...base, status: 'ok', score: Math.round(75 + 25 * clamp01((share - 0.4) / 0.5)),
     summary: 'Laid over the official picture of ' + card.name + ', ' + listed(matched.map((p) => PARTS[p.part].words)) +
       (matched.length > 1 ? ' match' : ' matches') + (colourState === 'match' ? ', and so do the colours once the light is allowed for' : '') + '.' +
-      (hidden.length ? ' Glare or blur hid ' + listed(hidden.map((p) => PARTS[p.part].words)) + '.' : '') +
+      (stamp ? ' There is something in ' + PARTS[stamp.part].words + ' that the picture does not show. This card was also sold with a stamp (' + listed(stamp.labels.map(treatmentSaid)) +
+        '), and that is what one looks like; if yours says anything else, look closer.' : '') +
+      (hidden.some((p) => p.unsettled) ? ' The number line is not this printing\'s: tap the one you are holding, and it is compared again.' : '') +
+      (hidden.some((p) => !p.unsettled) ? ' Glare or blur hid ' + listed(hidden.filter((p) => !p.unsettled).map((p) => PARTS[p.part].words)) + '.' : '') +
       (ctx.subject === 'holder' ? ' Read through the holder.' : '') + limit };
 }
 
@@ -8799,6 +8875,9 @@ function firstOffer(offers, card, look) {
     const i = offers.findIndex(isFirst);
     if (i >= 0) return i;
   }
+  // The set's logo is on its reverse holos only; another stamp makes a release of its own, where there is but one it can be.
+  const i = !mine ? -1 : mine.logo ? offers.findIndex((o) => o.printing === 'Reverse Holofoil' && !o.label) : mine.marks && mine.marks.length === 1 ? offers.findIndex((o) => o.label === mine.marks[0]) : -1;
+  if (i >= 0) return i;
   const version = mine && mine.print ? mine.print : particularVersion(card) ? card : null;
   if (!version) return 0;
   const plain = offers.findIndex((o) => o.card === version && !isFirst(o));
@@ -8808,6 +8887,14 @@ function firstOffer(offers, card, look) {
 /** What the photo said about which printing it is, for beside the choices; '' when it said nothing. */
 function whyThisPrinting(offers, card, look) {
   if (!look || !look.confirmed || !look.words || !look.card || family(look.card) !== family(card)) return '';
+  if (LOGO_SETS.test(family(card)) && offers.some((o) => o.printing === 'Reverse Holofoil')) {
+    return look.logo ? 'The set\'s logo is on the artwork of your card, as on the reverse holos of this set.'
+      : 'The reverse holo has the set\'s logo in the lower right corner of its artwork. If yours does, tap that one.';
+  }
+  if (look.marks && offers.some((o) => look.marks.includes(o.label))) {
+    return 'There is something on your card that its official picture does not show, and it was also sold with a stamp: ' + listed(look.marks.map(treatmentSaid)) + '. ' +
+      (look.marks.length > 1 ? 'Tap the one yours has.' : 'If yours says something else, tap the plain one.');
+  }
   const first = offers.some((o) => /^1st Edition/.test(o.printing || ''));
   const less = look.print && printsOf(card)[1] === look.print;
   const shadow = !look.print ? '' : less ? 'the picture frame on your card has no shadow, which makes it the scarcer Shadowless print'
@@ -10072,7 +10159,7 @@ async function analyzeSource(source, onStep, opts) {
     readings: { image: id.image, alternate: id.alternate },
     referenceFlipped: flipped,
     // What the official pictures settled (lookCloser), without the pixels.
-    look: look && { confirmed: look.confirmed, words: look.words, number: look.number, wording: look.wording, card: look.card, print: look.print, stamp: look.stamp,
+    look: look && { confirmed: look.confirmed, words: look.words, number: look.number, wording: look.wording, card: look.card, print: look.print, stamp: look.stamp, logo: !!look.logo, marks: referenceCheck.stamp || null,
       ties: look.ties || [], rivals: look.rivals || [], asked: look.asked, fetched: look.fetched },
     // The card the comparison was made against, and whether the visual
     // inspection is still to be started once this is on screen.
@@ -10664,7 +10751,7 @@ function verdictLine(result) {
       'and do the tests by hand below.');
   }
   if (ref.status === 'ok') {
-    const all = (ref.colour === 'match' ? 'The print and colours match' : 'The print matches') + ' the official card' + (back && back.state === 'match' ? ', front and back' : '');
+    const all = (ref.colour === 'match' ? 'The print and colours match' : 'The print matches') + ' the official card' + (ref.stamp ? ', but for what looks like a stamp' : '') + (back && back.state === 'match' ? ', front and back' : '');
     if (right.length === HANDS.length) {
       return say('Passes every test here', 'good', all + ', and it passed all four tests by hand.',
         all + ', and the card itself passed the light, the edge, the feel and the comparison. That is as far as this page can take it: for a ' +
@@ -10702,7 +10789,9 @@ function checkRows(result) {
   if (ref.parts) {
     const said = { match: 'Matches the official card', differs: 'Does not match the official card', hidden: 'Hidden by glare or blur', other: 'In another language, so not compared' };
     for (const p of ref.parts) {
-      add(PARTS[p.part].label, { match: 'good', differs: 'warn' }[p.state] || 'none', p.covered && p.state === 'match' ? 'Matches where nothing covers it'
+      add(PARTS[p.part].label, { match: 'good', differs: 'warn' }[p.state] || 'none', p.stamped ? 'Matches, but for what looks like a stamp'
+        : p.unsettled ? 'Not this printing\'s: tap the one you are holding'
+        : p.covered && p.state === 'match' ? 'Matches where nothing covers it'
         : p.covered && p.state === 'hidden' ? 'Something covers it: a finger, or a reflection'
           : p.small ? (p.where.length > 1 ? 'Differs from the official card in some places' : 'Differs from the official card in one place') : said[p.state]);
     }
