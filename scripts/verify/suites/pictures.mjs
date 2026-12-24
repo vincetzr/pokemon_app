@@ -309,9 +309,9 @@ try {
     kin['base1-4'].join() === 'base4-4,base6-3' && kin['base4-4'].includes('base1-4') && kin['base6-3'].includes('base4-4') && kin['swsh45-18'].join() === 'swsh2-35' &&
       kin['swsh2-35'].join() === 'swsh45-18' && kin[ENGLISH].includes(JAPANESE) && kin[JAPANESE].includes(ENGLISH) && kin['sm12-241'].length + kin['xy7-54'].length === 0,
     'Charizard ' + kin['base1-4'].join(' ') + '; Cinderace V ' + kin['swsh45-18'].join(' '));
-  const [muk, dark, neither] = await askWorn;
-  s.check('a holo whose foil is worn away is still told from its plain copy in the same set, by the number', [muk, dark].every(right), [muk, dark].map(tag).join('; '));
-  s.check('and with the number gone as well, it is asked for and not guessed: one of the two sells for several times the other', !neither.settled && ['base3-13', 'base3-28'].includes(neither.top), tag(neither));
+  const [muk, charizard, neither] = await askWorn, asked = (r) => !r.settled && r.look.ties.concat(r.top).includes(r.card);
+  s.check('a holo whose foil is worn away is not taken for its plain copy in the same set: the number tells them apart', right(charizard) && (right(muk) || asked(muk)), [charizard, muk].map(tag).join('; '));
+  s.check('and with the number gone as well it is asked for, not guessed: one of the two sells for several times the other', !neither.settled, tag(neither));
   const unlimited = await askUnlimited, itself = (r) => r.top === r.card;
   s.check('an Unlimited Base Set card, the kind most people own, is taken for Base Set and not for its Base Set 2 reprint', unlimited.length === UNLIMITED.length && unlimited.every(itself),
     unlimited.map(tag).join('; '));
