@@ -3719,6 +3719,34 @@ function layNoise(photo, layer) {
 const LAY_STRIP = 0.895;
 /** What the strip has to say, how clearly, and how like one of the two it has to be, to be believed over the rest of the card. */
 const LAY_STRIP_SAYS = { weight: 0.02, margin: 0.12, like: 0.7 };
+/**
+ * And when it has said nothing, a finer look. Two printings in one set have a
+ * number each and all else the same: a holo's 13/62 and its plain twin's 28/62
+ * are two small figures apart, too little to count as different above, and the
+ * foil of a creased card then spoke for the wrong one. So the tiles of the strip
+ * where the two pictures agree less than `alike` are asked, and a run of them is
+ * believed: so many touching tiles, each nearer to the same picture by `apart`
+ * and together by `sum`, one of them all but the same as it, and no other run
+ * half as strong for the other.
+ */
+const LAY_STRIP_FINE = { alike: 0.965, apart: 0.05, tiles: 3, sum: 0.2, like: 0.95 };
+function stripRun(tiles) {
+  const left = new Set(tiles.filter((t) => Math.abs(t.d) >= LAY_STRIP_FINE.apart)), runs = [];
+  while (left.size) {
+    const [first] = left, queue = [first], run = [];
+    left.delete(first);
+    while (queue.length) {
+      const t = queue.pop();
+      run.push(t);
+      for (const u of [...left]) if (u.d * t.d > 0 && Math.abs(u.x - t.x) <= LAY_TILE && Math.abs(u.y - t.y) <= LAY_TILE) { left.delete(u); queue.push(u); }
+    }
+    runs.push({ tiles: run, sum: run.reduce((n, t) => n + t.d, 0), a: Math.max(...run.map((t) => t.a)), b: Math.max(...run.map((t) => t.b)) });
+  }
+  runs.sort((p, q) => Math.abs(q.sum) - Math.abs(p.sum));
+  const best = runs[0], against = best && runs.find((r) => r.sum * best.sum < 0);
+  return best && best.tiles.length >= LAY_STRIP_FINE.tiles && Math.abs(best.sum) >= LAY_STRIP_FINE.sum && Math.max(best.a, best.b) >= LAY_STRIP_FINE.like &&
+    (!against || Math.abs(against.sum) * 2 <= Math.abs(best.sum)) ? best : null;
+}
 
 /** How much brighter this tile of the photo is than this picture says it should be, in the light layCheck measured. */
 function layLit(layer, x, y) {
@@ -3755,7 +3783,7 @@ function layNearLamp(A, B, x, y) {
  * applied", so a photo of the plain one looked more like the 83/101 everywhere
  * except in the number.
  */
-function tellApart(photo, A, B) {
+function tellApart(photo, A, B, varies) {
   [A, B] = evened(photo, A, B);
   const like = (x, y) => {
     let v = null;
@@ -3775,10 +3803,14 @@ function tellApart(photo, A, B) {
   const alike = Math.min(0.92, usual[usual.length >> 1] - 0.06);
 
   const tally = () => ({ sum: 0, weight: 0, a: 0, b: 0, votes: [] });
-  const strip = tally(), rest = tally(), where = [];
+  const strip = tally(), rest = tally(), fine = [], where = [];
   const look = (x, y) => {
-    if (!layReadable(photo, x, y) || !layCovered(A, x, y) || !layCovered(B, x, y)) return;
-    const v = like(x, y);
+    if ((varies && varies({ x, y })) || !layReadable(photo, x, y) || !layCovered(A, x, y) || !layCovered(B, x, y)) return;
+    const v = like(x, y), low = (y + LAY_TILE / 2) / LAY_H >= LAY_STRIP;
+    if (v !== null && low && v < LAY_STRIP_FINE.alike && !layWashed(A, x, y) && !layWashed(B, x, y)) {
+      const a = layAgreement(photo, A, x, y), b = layAgreement(photo, B, x, y);
+      if (a !== null && b !== null) fine.push({ x, y, a, b, d: a - b });
+    }
     if (v === null || v >= alike) return;
     const a = layAgreement(photo, A, x, y), b = layAgreement(photo, B, x, y);
     if (a === null || b === null) return;
@@ -3815,10 +3847,15 @@ function tellApart(photo, A, B) {
   };
   const all = of({ sum: strip.sum + rest.sum, weight: strip.weight + rest.weight, a: strip.a + rest.a, b: strip.b + rest.b,
     votes: strip.votes.concat(rest.votes) });
-  if (!all) return nothing;
   const s = of(strip);
   // A strip like neither — covered, or another card's — is only nearer to one by chance.
   const says = s && s.weight >= LAY_STRIP_SAYS.weight && Math.abs(s.margin) >= LAY_STRIP_SAYS.margin && Math.max(...s.own) >= LAY_STRIP_SAYS.like;
+  const run = says ? null : stripRun(fine);
+  if (run) {
+    const margin = run.sum / run.tiles.length, r = { margin, weight: LAY_STRIP_SAYS.weight, own: [run.a, run.b], clear: Math.sign(margin) * 4, voices: run.tiles.length };
+    return { ...r, strip: r, all, byStrip: true, where: run.tiles.map((t) => ({ x: (t.x + LAY_TILE / 2) / LAY_W, y: (t.y + LAY_TILE / 2) / LAY_H, g: Math.abs(t.d), strip: true })) };
+  }
+  if (!all) return nothing;
   where.sort((p, q) => q.g - p.g);
   return { ...(says ? s : all), strip: s, all, byStrip: !!says, where: where.filter((w) => !says || w.strip).slice(0, 12) };
 }
@@ -4183,8 +4220,24 @@ function atLogo(t) {
 function marksOf(id) {
   if (STAMPED_SETS.test(id)) return atStamp;
   if (LOGO_SETS.test(id)) return atLogo;
-  const code = /^ecard[123]-/.test(id) ? 0.95 : /^ex[1-4]-/.test(id) ? 0.92 : 0;
+  const code = /^ecard[123]-/.test(id) ? 0.935 : /^ex[1-4]-/.test(id) ? 0.92 : 0;
   return code ? (t) => (t.y + LAY_TILE / 2) / LAY_H > code : null;
+}
+
+/**
+ * Where two copies of one of these two cards can differ, which is no place to
+ * ask which of the two a card is. The published picture of "Here Comes Team
+ * Rocket!" 15/82 has a 1st Edition stamp in its lower corner; an Unlimited copy
+ * has none, and neither has the reprint of 2021, for which it was taken. On the
+ * e-Reader cards it is the dot code, blurred out in some pictures, with the bars
+ * down the left side and the big "e".
+ */
+function variesOf(p, q) {
+  const tests = [p, q].map(family).map((id) => {
+    const marks = marksOf(id);
+    return /^ecard[123]-/.test(id) ? (t) => marks(t) || (t.x + LAY_TILE / 2) / LAY_W < 0.12 || (t.x + LAY_TILE / 2 < 0.18 * LAY_W && t.y + LAY_TILE / 2 > 0.9 * LAY_H) : marks;
+  }).filter(Boolean);
+  return tests.length ? (t) => tests.some((test) => test(t)) : null;
 }
 
 /**
@@ -4382,6 +4435,8 @@ const LOOK = {
   number: 0.7, numberKept: 0.7,
   /** Between two printings: how far ahead, and on how much. Of 477 readings, none past both was wrong. */
   margin: 0.03, weight: 0.02,
+  /** And between a holo and its plain twin, by the artwork alone: right ones stood 0.2 apart and more, the one that was wrong 0.06. */
+  foil: 0.15,
   /**
    * The same, by other publishers' pictures, whose scans differ in small ways
    * that say nothing about the printing. A number told apart by them stands at
@@ -4396,6 +4451,17 @@ const LOOK = {
   /** How alike two cards' own artwork must be, in the build's fingerprints, to be the same picture reprinted — and how many such to fetch. */
   twin: 0.8, twins: 8,
 };
+
+/**
+ * The sets in which a holo was printed again as a plain card under another
+ * number: Jungle, Fossil and Team Rocket to Skyridge. With and without its foil
+ * a picture can look too unlike for the build to have found the two alike, so
+ * there every card of that name in the set is looked at.
+ */
+const PLAIN_TWINS = /^(?:base[235]|gym[12]|neo[1-4]|ecard[123])-/;
+function namesakes(card) {
+  return PLAIN_TWINS.test(family(card)) ? CARDS.filter((c) => c.setId === card.setId && nameKey(c) === nameKey(card) && family(c) !== family(card)) : [];
+}
 
 /**
  * Every other card in the build with this card's name and this card's artwork.
@@ -4441,14 +4507,18 @@ function twinsOf(card) {
  */
 function pickLaid(photo, laid, bar) {
   const { margin, weight } = bar || LOOK;
+  // A holo and its plain twin, of one set and under two numbers: with the number unread, it takes more than a little of the foil to tell them apart.
+  // On the e-Reader cards nothing but the number does: a plain card's reverse foil shines like the holo's.
+  const enough = (p, q) => (!p.setId || p.setId !== q.setId || p.number === q.number ? margin : /^ecard/.test(family(p)) ? Infinity : Math.max(margin, LOOK.foil));
   let best = laid[0];
-  for (const other of laid.slice(1)) if (tellApart(photo, best.layer, other.layer).margin < 0) best = other;
+  const apart = (p, q) => tellApart(photo, p.layer, q.layer, variesOf(p.entry.card, q.entry.card));
+  for (const other of laid.slice(1)) if (apart(best, other).margin < 0) best = other;
   const ties = [], sold = productOf(best.entry.card);
   for (const other of laid) {
     if (other === best) continue;
-    const r = tellApart(photo, best.layer, other.layer);
+    const r = apart(best, other);
     other.lost = r;
-    other.clear = r.margin >= margin && r.weight >= weight;
+    other.clear = r.margin >= (r.byStrip ? margin : enough(best.entry.card, other.entry.card)) && r.weight >= weight;
     // Two prints of one card are not two cards: only which print it is stays
     // open. Nor are two numbers sold as one product, as in the Trainer Kits.
     const same = family(other.entry.card) === family(best.entry.card) || (sold && productOf(other.entry.card) === sold);
@@ -4492,13 +4562,13 @@ async function lookCloser(id, limit) {
     const first = spread(entries), pictures = await fetchAll(first);
     if (!pictures.some(Boolean)) continue;
 
-    const photo = layPhoto(reading.rect), laid = [], unseen = [];
+    const photo = layPhoto(reading.rect), laid = [], nearly = [], unseen = [];
     const lay = async (group, images) => {
       for (let i = 0; i < group.length; i++) {
         if (!images[i]) { unseen.push(group[i].entry); continue; }
         const layer = layOver(photo, images[i]);
         const check = layer && layCheck(photo, layer);
-        if (check && layAccepted(check)) laid.push({ ...group[i], layer, check });
+        if (check) (layAccepted(check) ? laid : nearly).push({ ...group[i], layer, check });
         await yieldToPaint();
       }
     };
@@ -4517,7 +4587,7 @@ async function lookCloser(id, limit) {
     // fingerprint thought of them.
     const front = laid.reduce((a, b) => (b.check.art.alike > a.check.art.alike ? b : a));
     const seen = new Set([...entries, ...laid.map((x) => x.entry), ...unseen].map((e) => family(e.card)));
-    const more = twinsOf(front.entry.card).filter((c) => !seen.has(family(c)))
+    const more = [...twinsOf(front.entry.card), ...namesakes(front.entry.card)].filter((c, i, all) => !seen.has(family(c)) && all.findIndex((k) => family(k) === family(c)) === i)
       .map((card) => reading.list.find((e) => family(e.card) === family(card)) ||
         { card, score: front.entry.score, probability: 0, nameProbability: 0, versions: [card] })
       .slice(0, LOOK.twins);
@@ -4525,6 +4595,10 @@ async function lookCloser(id, limit) {
       const group = spread(more);
       await lay(group, await fetchAll(group));
     }
+
+    // The foil of a holo can keep its picture from being accepted where its plain twin's is. The two differ by their number, so both stay in the running.
+    const kin = new Set(namesakes(front.entry.card).map(family));
+    laid.push(...nearly.filter((x) => kin.has(family(x.entry.card)) && layWords(x.check)));
 
     let settled = pickLaid(photo, laid);
     // Not settled, or something on the card is not what the picture shows: the

@@ -43,7 +43,7 @@
  * Every reading is written to test-results/verify/pictures.json.
  */
 import { artefact, launch, openApp, scan, serve, setAside, suite } from '../lib.mjs';
-import { cachedPicture, cardImage, DEGRADATIONS, FIXTURE_CARDS, installDegrade, lit, photo, rng, scanOf } from '../fixtures.mjs';
+import { cachedPicture, cardImage, DEGRADATIONS, FIXTURE_CARDS, installDegrade, lit, photo, rng, scanOf, wornFoil } from '../fixtures.mjs';
 
 const s = suite('pictures');
 
@@ -123,6 +123,8 @@ const TWINS = [
   ['swsh45-18', 'glare-low'], ['swsh45-18', 'warm', true], ['swsh2-35', 'glare-wide'], ['base1-58', 'warm', true], ['base4-87', 'glare-low'],
   ['base6-3', 'glare-wide', true], ['base3-52', 'glare-art', true], ['base6-57', 'warm'], ['base6-88', 'rough'], ['base6-88', 'glare-low'],
   ['swsh12pt5-105', 'glare-txt'], ['base2-1', 'glare-wide'], ['base5-5', 'glare-wide', true], ['bw2-95', 'warm'],
+  // A holo and its plain copy in the same set, two figures of the number apart.
+  ['base3-13', 'warm'], ['base3-28', 'mild'], ['base5-4', 'glare-txt'], ['base5-21', 'rough'],
 ];
 
 /** What is photographed under which foil. */
@@ -250,6 +252,8 @@ try {
   const askTwins = ask(TWINS.map(([id, v, turned]) => [id, { v, turned }]));
   const products = await page.evaluate((ids) => ids.map((id) => [id, CARDS.find((c) => c.id === id).conditions.productId]), UNLIMITED);
   const askUnlimited = ask(await Promise.all(products.map(async ([id, product]) => [id, { source: await productPicture(product), note: 'unlimited' }])));
+  const askWorn = ask([['base3-13', { source: await wornFoil('base3-13', 'base3-28'), note: 'foil gone' }], ['base5-4', { source: await wornFoil('base5-4', 'base5-21'), note: 'foil gone' }],
+    ['base3-13', { source: await wornFoil('base3-13', 'base3-28', { hidden: true }), note: 'foil and number gone' }]]);
   const askMisread = ask([['base4-4', { misread: true }], ['sm12-241', { misread: true, turned: true }]]);
   const askTextGone = ask([[JAPANESE, { light: 'text' }], [ENGLISH, { light: 'text' }], ['base6-88', { light: 'text' }], ['swsh45-18', { light: 'text' }]]);
   const askNumberGone = ask([['swsh2-35', { light: 'number' }], ['base4-4', { light: 'number' }], ['base6-57', { light: 'number' }], [ENGLISH, { light: 'number' }]]);
@@ -305,6 +309,9 @@ try {
     kin['base1-4'].join() === 'base4-4,base6-3' && kin['base4-4'].includes('base1-4') && kin['base6-3'].includes('base4-4') && kin['swsh45-18'].join() === 'swsh2-35' &&
       kin['swsh2-35'].join() === 'swsh45-18' && kin[ENGLISH].includes(JAPANESE) && kin[JAPANESE].includes(ENGLISH) && kin['sm12-241'].length + kin['xy7-54'].length === 0,
     'Charizard ' + kin['base1-4'].join(' ') + '; Cinderace V ' + kin['swsh45-18'].join(' '));
+  const [muk, dark, neither] = await askWorn;
+  s.check('a holo whose foil is worn away is still told from its plain copy in the same set, by the number', [muk, dark].every(right), [muk, dark].map(tag).join('; '));
+  s.check('and with the number gone as well, it is asked for and not guessed: one of the two sells for several times the other', !neither.settled && ['base3-13', 'base3-28'].includes(neither.top), tag(neither));
   const unlimited = await askUnlimited, itself = (r) => r.top === r.card;
   s.check('an Unlimited Base Set card, the kind most people own, is taken for Base Set and not for its Base Set 2 reprint', unlimited.length === UNLIMITED.length && unlimited.every(itself),
     unlimited.map(tag).join('; '));

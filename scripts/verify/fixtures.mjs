@@ -669,6 +669,25 @@ export async function otherHolo(id, seed = 1) {
   });
 }
 
+/**
+ * A holo whose foil has gone, so that its artwork looks like that of `twin`, its
+ * plain copy in the same set under another number: that card's artwork laid
+ * over most of the way, and a crease across it. `hidden` smears the number too.
+ */
+export async function wornFoil(id, twin, { hidden = false } = {}) {
+  return cached(keyOf('wornfoil-' + id, { twin, hidden, v: 1 }) + '.png', async (out) => {
+    const own = await scanOf(id), { width: W, height: H } = await sharp(own).metadata(), px = (v) => Math.round(v);
+    const box = { left: px(0.1 * W), top: px(0.12 * H), width: px(0.8 * W), height: px(0.4 * H) };
+    const art = await sharp(await sharp(await scanOf(twin)).resize({ width: W, height: H, fit: 'fill' }).removeAlpha().png().toBuffer()).extract(box).ensureAlpha(0.85).png().toBuffer();
+    const layers = [{ input: art, left: box.left, top: box.top }, { input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><path d="M0 ${px(0.5 * H)} L${px(0.45 * W)} ${px(0.33 * H)} L${W} ${px(0.22 * H)}" fill="none" stroke="#f3efe6" stroke-width="${(0.006 * W).toFixed(1)}"/></svg>`) }];
+    if (hidden) {
+      const line = { left: px(0.05 * W), top: px(0.9 * H), width: px(0.9 * W), height: px(0.075 * H) };
+      layers.push({ input: await sharp(await sharp(own).removeAlpha().extract(line).png().toBuffer()).blur(0.02 * W).png().toBuffer(), left: line.left, top: line.top });
+    }
+    await sharp(own).ensureAlpha().composite(layers).png().toFile(out);
+  });
+}
+
 const FOILS = ['stars', 'lines', 'reverse'];
 
 /**
