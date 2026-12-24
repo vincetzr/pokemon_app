@@ -164,7 +164,7 @@ What to know before you rely on it:
 - **Only PSA's grades were measured.** The other five are taken to see the same wear the same way. Their centering limits, their steps, what they say
   of each flaw, and Beckett's way of making one grade of four sub-grades are their own. PSA's half grades are left out: it gives few.
 - **Lay the card on something dark and plain.** Against a table as pale as paper a worn corner looks like a rounder one; the page then widens the
-  range and says so.
+  range and says so. A seller's picture cut to the card's very edges is recognised and checked, but not graded: nothing sets the edges off.
 - **PSA's centering limits show in what it gives, but loosely.** Of 288 fronts that got a 10, 74% measured inside the 55/45 it prints for one and 95%
   inside the 60/40 it lets through; of 331 that got a 9, 55% were inside 55/45. All 364 backs of 10s were inside 75/25.
 - **No grade for Japanese cards.** They have a back of their own, which this page cannot read.
