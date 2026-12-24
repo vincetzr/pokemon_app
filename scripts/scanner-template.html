@@ -4387,8 +4387,10 @@ const SLIP = { w: 30, h: 16, step: [10, 5], rim: [58, 28, 40], reach: 3, poor: 0
  * greys of a black and white Charizard come out as red and yellow, at 0.71 of
  * the strength. So a third figure is taken from the photo as it is, `hues`: how
  * far the balance of red, green and blue changes from place to place, beside how
- * far it does on the picture. A lamp shifts that balance by the same everywhere,
- * so it changes nothing; the veil a haze lays over it is taken off first.
+ * far it does on the picture, and in step with it. (`change` is how far it does at
+ * all: a card dyed another colour changes as much, and not in step.) A lamp
+ * shifts that balance by the same everywhere, so it changes nothing; the veil a
+ * haze lays over it is taken off first.
  */
 function printColour(photo, layer, check) {
   if (!layer.rgb) layer.rgb = pictureThrough(picturePixels(layer.picture), layer.map, true).rgb;
@@ -4437,11 +4439,11 @@ function printColour(photo, layer, check) {
   const balance = (c, off) => { const [r, g, b] = c.map((v) => Math.max(1, v - off) + 12); return [Math.log(r / g), Math.log(b / g)]; };
   const sides = [points.map((p) => balance(p.mine, veil)), points.map((p) => balance(p.own, 0))];
   const [mean, mean2] = sides.map((q) => [0, 1].map((k) => q.reduce((n, v) => n + v[k], 0) / q.length));
-  let shared = 0, whole = 0;
-  sides[0].forEach((a, i) => { for (const k of [0, 1]) { const d = sides[1][i][k] - mean2[k]; shared += (a[k] - mean[k]) * d; whole += d * d; } });
+  let shared = 0, whole = 0, own2 = 0;
+  sides[0].forEach((a, i) => { for (const k of [0, 1]) { const d = sides[1][i][k] - mean2[k], e = a[k] - mean[k]; shared += e * d; whole += d * d; own2 += e * e; } });
   // A card with hardly any colour on it cannot be asked what colour it is.
   const vivid = Math.sqrt(pairs.reduce((sum, [, b]) => sum + b[0] * b[0] + b[1] * b[1], 0) / pairs.length);
-  return { turn: Math.atan2(im, re) * 180 / Math.PI, strength: Math.hypot(re, im) / own, hues: whole > 0 ? shared / whole : 1, vivid, tiles: points.length,
+  return { turn: Math.atan2(im, re) * 180 / Math.PI, strength: Math.hypot(re, im) / own, hues: whole > 0 ? shared / whole : 1, change: whole > 0 ? Math.sqrt(own2 / whole) : 1, vivid, tiles: points.length,
     light: light.map((l) => [l.gain, l.lift]) };
 }
 
@@ -4834,9 +4836,9 @@ const PART_READ = { tiles: 8, share: 0.45, slipped: 0.2 };
  * `hues` is for a print with next to no colour (see printColour): 521 of those
  * cards, 119 of them under a veil or a haze as well, had 0.24 of the picture's or
  * more; the same cards drained to grey 0.03 or less under any light, and drained
- * to 15% of their colour 0.2 or less.
+ * to 15% of their colour 0.2 or less, with a `change` of 0.34 at the most.
  */
-const COLOUR_OFF = { turn: 12, weak: 0.58, hues: 0.2, strong: 1.45, uneven: 100, tiles: 200, vivid: 12, haze: 60, veil: 32, sure: { turn: 9, weak: 0.72 } };
+const COLOUR_OFF = { turn: 12, weak: 0.58, hues: 0.2, change: 0.45, strong: 1.45, uneven: 100, tiles: 200, vivid: 12, haze: 60, veil: 32, sure: { turn: 9, weak: 0.72 } };
 
 /** Up to this much of the card, 14 mm by 7, a difference is one place and not a part that is wrong. */
 const SMALL = { w: 0.22, h: 0.08 };
@@ -4899,7 +4901,7 @@ function comparePrint(photo, picture, laid, marks, matte) {
   const colour = printColour(photo, layer, check);
   const lifts = colour ? colour.light.map((l) => l[1]) : [];
   const fair = colour && colour.tiles >= COLOUR_OFF.tiles && colour.vivid >= COLOUR_OFF.vivid && Math.min(...lifts) <= COLOUR_OFF.haze;
-  const drained = !!colour && colour.vivid >= COLOUR_OFF.vivid && colour.hues < COLOUR_OFF.hues;
+  const drained = !!colour && colour.vivid >= COLOUR_OFF.vivid && Math.abs(colour.hues) < COLOUR_OFF.hues && colour.change < COLOUR_OFF.change;
   const colourOff = drained ? 'weak' : !fair ? null
     : Math.abs(colour.turn) > COLOUR_OFF.turn || (Math.abs(colour.turn) > COLOUR_OFF.turn / 2 && Math.max(...lifts) - Math.min(...lifts) > COLOUR_OFF.uneven) ? 'turned'
       : colour.strength < (Math.min(...lifts) > COLOUR_OFF.veil ? COLOUR_OFF.sure : COLOUR_OFF).weak ? 'weak' : colour.strength > COLOUR_OFF.strong ? 'strong' : null;

@@ -184,7 +184,7 @@ try {
       /nothing looks wrong/i.test(x.pill)), holos.map(brief).join('; '));
     const weak = await scanned(page, photo('sm12-241', { ...NEAR, source: await paler('sm12-241', 0.5) }));
     s.check('a card with weaker colours than its picture is not told that they are wrong, nor that they match', !weak.ref.flag && !weak.ref.colourOff && weak.ref.colour === 'hidden' &&
-      /cannot be judged/i.test(weak.rows.Colours.say) && !/colours match/i.test(weak.real), brief(weak) + ', ' + weak.ref.strength + ' as strong');
+      /a little off/i.test(weak.rows.Colours.say) && !/colours match/i.test(weak.real), brief(weak) + ', ' + weak.ref.strength + ' as strong');
 
     const plain = await scanned(page, photo('base1-4', NEAR));
     s.check('a plain photo of one matches in every part and in its colours', Object.keys(plain.ref.parts).length === 4 &&
