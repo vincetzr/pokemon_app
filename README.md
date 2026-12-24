@@ -5,7 +5,8 @@ Point a phone or tablet at a Pokémon card and it answers four questions:
 - **What is it?** The card, its set, its number and its printing, checked against the official picture.
 - **What is it worth?** Today's market price, for every printing and condition, with a price chart back to 2024.
 - **Is it real?** What on the card does not match the official one, and four quick tests by hand for what no photo can show.
-- **What grade would it get?** An estimate for PSA, Beckett, CGC, SGC, TAG and Ace, from a photo of each side and what you find on its surface.
+- **What grade would it get?** An estimate for PSA, Beckett, CGC, SGC, TAG and Ace, from a photo of its back, the centering of both sides and what you
+  find on its surface.
 
 It is one web page, `docs/index.html`. There is no server and nothing to install. The photo stays on the device.
 
@@ -103,40 +104,46 @@ All six companies score the same four things. The page measures three of them an
 - **Centering.** The photo is laid over the official picture, which says where the printed border ends; the card's cut edge is found outside it. The
   borders are measured at three places along each side and held against each company's own limits, front and back.
 - **Corners and edges.** Where the ink is gone, paper shows. The page counts it: square millimetres at each corner, tenths of a millimetre in along
-  each edge. The back says the most, because its border is dark blue on every English card, so it asks for a photo of that too.
+  each edge.
 - **Surface.** Scratches, dents and creases are changes in shape, which a photo does not show. You look for them under a lamp and tap what you find;
-  each company's own words say how far that takes a card down.
+  each company's own words say how far that takes a card down, where it has any. Only TAG names dents, and the others are held to its limits.
+
+**The grade is read off the back**, whose border is dark blue on every English card. From a front alone there is no number, only how high its centering
+still lets the card go at each company. That is on purpose: on graded cards a front by itself was right no more often than a guess by the card's age.
 
 No company prints how much white makes an 8. So it was measured, on scans of real cards that PSA had graded: the odds of each grade were fitted to
-1,142 of them, and 538 others were kept aside to test the estimate on.
+1,111 backs, and 520 others were kept aside to test the estimate on. A guess by the card's age alone stands beside it, because that does well too: most
+of today's cards that are sent in get a 10.
 
-| 538 cards kept aside | exactly PSA's grade | within one | within two |
-|---|---|---|---|
-| from the back | 46% | 88% | 95% |
-| from the back, counting as many cards of each grade | 41% | 81% | 91% |
-| from the front alone, where its border shows white | 43% | 81% | 91% |
-| from the front alone, as many of each | 26% | 61% | 76% |
+| cards kept aside | n | exactly PSA's grade | within one | within two | a guess by age, within one |
+|---|---|---|---|---|---|
+| as cards are sent in | 520 | 51% | 90% | 96% | 79% |
+| only those of 1999 to 2003 | 194 | 38% | 84% | 94% | 53% |
+| only those since 2013 | 251 | 56% | 92% | 97% | 87% |
+| with every grade as common as the next | 520 | 32% | 61% | 77% | 39% |
 
-The first and third rows count the grades the way they fall among cards people send in, mostly 9s and 10s. The range shown beside the grade, three
-grades wide on average, held PSA's for 9 cards in 10. Adding the front's corners to the back's did not make it better, so the back decides and the front
-adds its centering. It is weakest on the worst cards: what PSA gave a 3 or less it mostly calls a 4 to 6, most likely because creases put those cards
-there, and a scan hides them.
+- **When it is out by more than a grade it is nearly always too kind**: 97 times of 102. A crease, a dent or a dull surface takes a card down, and a
+  scan does not show it. So it is weakest on the worst cards: a 10 or a 9 was called within one 98 times in 100, a 4 to 6 on 62, and what PSA gave
+  a 3 or less was called a 4 or 5.
+- **The range beside the grade**, three grades wide on average, held PSA's for 91 in 100 as cards are sent in, and for 72 with every grade as common.
+- **The chance of a 10 can be believed.** Cards it gave under 5 in 100, 8, 20, 32, 47, 63 and 75 in 100 got one 0, 6, 41, 38, 56, 71 and 77 times in
+  100. (Only 23 cards were told 20.) These are cards somebody had looked over and thought worth sending in; look yours over too.
+- **A lamp on part of the back does little harm.** From two of its corners it did as well as from four, 89 in 100 within one; from one, 88.
 
 Those are flat scans. The backs of 59 of these cards were also photographed again in simulation: tilted, lit unevenly, blurred and grained, on four kinds
-of table. On dark wood, a wooden desk and pale linen the estimate came within a grade of PSA's for 75 to 77 in 100, beside 80 from the scans of the
-same cards; on grey cloth, whose colour is close to worn paper's, for 72. The photos read about a third of a grade kinder than the scans.
+of table. On something dark or a wooden desk the estimate came within a grade of PSA's for 80 and 79 in 100, beside 81 from the scans of the same cards;
+on pale linen for 75, and on grey cloth, whose colour is close to worn paper's, for 72, where it was half a grade too kind.
 
 What to know before you rely on it:
 
-- **It is an estimate with a range, not a grade.** Most of its misses are cards that look perfect and have a dent or a faint crease no scan shows.
+- **It is an estimate with a range, not a grade**, and this page is no grading company.
 - **Only PSA's grades were measured.** The other five are taken to see the same wear the same way. Their centering limits, their steps, what they say
-  of each flaw, and Beckett's way of making one grade of four sub-grades are their own.
+  of each flaw, and Beckett's way of making one grade of four sub-grades are their own. PSA's half grades are left out: it gives few.
 - **Lay the card on something dark and plain.** Against a table as pale as paper a worn corner looks like a rounder one; the page then widens the
   range and says so.
-- **White is read on coloured borders only**: the yellow of older fronts and the blue of the back. On silver frames, foil and full-art cards the back
-  decides.
-- **Centering agrees with PSA.** Of 206 fronts that got a 10, 96% measured inside what it lets through for one (55/45, and 5 points more for a card that
-  pleases the eye); so did all 222 backs. Of 201 fronts that got a 9, 96% were inside its 60/40.
+- **Centering agrees with PSA.** Of 206 fronts that got a 10, 95% measured 60/40 or better, which is PSA's 55/45 and the 5 points it allows a card that
+  pleases the eye; all 222 backs were inside its 75/25. Of 201 fronts that got a 9, 91% were inside its 60/40. Between 55 and 60, though, today's cards
+  got a 10 only a little more than half as often as better centred ones.
 
 The rules are in `GRADERS` and `FLAWS` in the template, read in October and December 2026: [PSA](https://www.psacard.com/gradingstandards),
 [CGC](https://www.cgcgrading.com/grading-scales/), [SGC](https://gosgc.com/card-grading/scale), [TAG](https://taggrading.com/en-ca/pages/rubric),

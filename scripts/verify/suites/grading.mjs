@@ -6,71 +6,24 @@
  * is tell someone an intact card is worn, which stops them submitting a card
  * worth submitting; so undamaged cards on every kind of table, tilted, small in
  * the frame, badly compressed and under a lamp all have to read clean. And
- * where white cannot be read (foil, a soft photo, a holder) the page has to say
- * so and say what to do, not give a number.
+ * where there is nothing to go on (no back yet, a soft photo, a holder) the page
+ * has to say so and say what to do, not give a number.
  *
- * The cards here are cut to size from the official pictures, off centre by a
- * known amount, with nicks and frayed corners drawn on and their area counted
- * (fixtures.cutCard, wornCard). They test the ruler. What so much white is
- * worth was fitted to real cards PSA had graded, which are not in this
- * repository; the README says how, and how well it does on cards kept aside.
+ * The cards here are cut and worn to order (grades.mjs): they test the ruler.
+ * What so much white is worth was fitted to real cards PSA had graded, which
+ * are not in this repository; the README says how, and how well it does on cards
+ * kept aside.
  */
-import { launch, openApp, openDetails, scan, serve, suite } from '../lib.mjs';
-import { cutCard, graded, photo, wornCard } from '../fixtures.mjs';
+import { launch, openApp, serve, suite } from '../lib.mjs';
+import { graded, photo } from '../fixtures.mjs';
+import { CORNERS, grades, made, whites } from '../grades.mjs';
 
 const s = suite('grading');
 const server = await serve();
 const browser = await launch();
 const app = await openApp(browser, server, { shards: true, device: 'iPad Pro 11' });
-const { page } = app;
+const { page } = app, { state, turned, look } = grades(page);
 
-const CORNERS = { tl: 'top left', tr: 'top right', bl: 'bottom left', br: 'bottom right' };
-/** What the two borders add up to, across and down, in mm. */
-const BORDERS = { 'base1-4': [6.55, 7.5], back: [6.35, 7.33] };
-/** A card as it was cut and handled, lying on a table: { file, truth, share }, share being the left and the top border's part of the two. */
-async function made(id, { off = [0, 0], grade = null, seed = 1, ...scene } = {}) {
-  const card = await wornCard(id, { source: await cutCard(id, { off }), radius: 3.12, grade, seed }), [w, h] = BORDERS[id] || [1, 1];
-  return { file: await photo(id, { source: card.path, fill: 0.6, bg: 'dark', ...scene }), truth: card.truth, share: { across: 50 + 100 * off[0] / w, down: 50 + 100 * off[1] / h } };
-}
-
-/** Until the section has read what there is to read. */
-const settled = () => page.waitForFunction(() => LAST_RESULT && LAST_RESULT.rim && !document.getElementById('grade-none').textContent.startsWith('Reading') &&
-  !document.getElementById('sum-grade').textContent.startsWith('Reading'), null, { timeout: 60000 });
-/** Everything the section says, and what it was made of. */
-const state = () => page.evaluate(() => {
-  const R = LAST_RESULT, t = (id) => (document.getElementById(id).textContent || '').replace(/\s+/g, ' ').trim(), shown = (id) => document.getElementById(id).getClientRects().length > 0;
-  const rim = (r) => (!r ? null : r.why ? { why: r.why } : {
-    centre: r.centre && { across: r.centre.across && r.centre.across.first, down: r.centre.down && r.centre.down.first, worst: r.centre.worst },
-    corners: Object.fromEntries(r.corners.map((c) => [c.where, c.white])), edges: Object.fromEntries(r.edges.map((e) => [e.where, e.deep])), plain: r.plain, pale: r.pale });
-  const est = gradeOf(R);
-  return {
-    top: R.candidates[0] && R.candidates[0].card.id, front: rim(R.rim.front), back: rim(R.back && R.back.rim),
-    est: est && { fit: est.name, level: est.level, low: est.low, high: est.high, odds: Array.from(est.odds), grades: Object.fromEntries(est.all.map((g) => [g.grader.id, g.grade])), subs: est.all[1].subs },
-    none: shown('grade-none') ? t('grade-none') : '', now: shown('grade-now') ? t('grade-now') : '', side: shown('grade-side') ? t('grade-side') : '',
-    tiles: [...document.querySelectorAll('#grade-tiles .chip')].map((b) => b.innerText.replace(/\s+/g, ' ').trim()),
-    company: t('grade-company'), links: [...document.querySelectorAll('#grade-company a')].map((a) => a.href),
-    parts: Object.fromEntries([...document.querySelectorAll('#grade-parts li')].map((li) => [li.querySelector('b').textContent, { state: li.dataset.state, say: li.lastElementChild.textContent }])),
-    captions: [...document.querySelectorAll('#grade-shots figcaption')].map((c) => c.textContent), table: shown('grade-table') ? t('grade-table') : '',
-    backAsked: shown('btn-grade-back') && shown('btn-sum-back'), backSay: t('grade-back-say'), bars: document.querySelectorAll('#grade-odds .odds').length, oddsSay: t('grade-odds-say'), facts: t('grade-borders'),
-    sum: document.getElementById('sum-grade-box').hidden ? '' : t('sum-grade'),
-  };
-});
-/** Lay the card face down: scan its back. */
-async function turned(back) {
-  await page.setInputFiles('#file-back', back.file || back);
-  await page.waitForFunction(() => LAST_RESULT.back && !document.getElementById('btn-back').disabled, null, { timeout: 60000 });
-  await settled();
-  return state();
-}
-/** Scan a front, and a back after it. */
-async function look(front, back) {
-  const r = await scan(page, front.file || front);
-  if (r.outcome !== 'report') return { outcome: r.outcome, error: r.error, none: '', sum: '', side: '', parts: {} };
-  await settled();
-  await openDetails(page);
-  return { outcome: 'report', ...(back ? await turned(back) : await state()) };
-}
-const whites = (r) => (r && r.corners ? 'corners ' + Object.values(r.corners).map((v) => v.toFixed(2)).join(' ') + ', edges ' + Object.values(r.edges).map((v) => v.toFixed(2)).join(' ') : r ? r.why : 'none');
 /** No corner and no edge of a side shows white, and they were read. Yellow is nearer to white than blue is, so a front is allowed more. */
 const clean = (r, front) => !!(r && r.corners) && Object.keys(r.corners).length === 4 && Object.keys(r.edges).length >= 3 && Object.values(r.corners).every((v) => v < (front ? 0.15 : 0.05)) && Object.values(r.edges).every((v) => v < 0.08);
 const row = (o) => Object.entries(o).map(([k, v]) => k + ' ' + v).join(', ');
@@ -93,8 +46,18 @@ try {
     }
     for (const f of FLAWS) f.caps.forEach((caps, i) => caps && caps.forEach((cap, at) => { if (!GRADERS[at].steps.some(([v]) => v === cap)) faults.push(f.id + ' ' + i + ' at ' + GRADERS[at].name + ' is not a grade it gives'); }));
     const at = (front, other, back) => Object.fromEntries(GRADERS.map((g) => [g.id, centreGrade(g, { front: { off: front - 50, other: other - 50 }, back: { off: back - 50 } }, false)]));
+    // A grade with no figure for a side is held to the next one's that has: Ace prints none for the back of a 10.
+    const ace = [65, 72, 77, 81].map((back) => at(52, 50, back).ace), rising = [];
+    for (const g of GRADERS) for (const side of ['front', 'back']) for (const loose of [false, true]) {
+      let last = 11;
+      for (let off = 0; off <= 50; off += 0.5) {
+        const got = centreGrade(g, { front: { off: side === 'front' ? off : 1, other: 0 }, back: { off: side === 'back' ? off : 1 } }, loose);
+        if (got > last) rising.push(g.name + ', ' + side + ' ' + (50 + off) + ': ' + got + ' after ' + last);
+        last = got;
+      }
+    }
     const loose = (front, back) => centreGrade(GRADERS[0], { front: { off: front - 50, other: 0 }, back: { off: back - 50 } }, true);
-    return { n: GRADERS.map((g) => g.name).join(), faults, even: at(50, 50, 50), ten: at(55, 51, 60), both: at(55, 55, 60), sixty: at(60, 52, 60), wide: at(62, 52, 60), off: at(68, 52, 60), back: at(52, 50, 80),
+    return { n: GRADERS.map((g) => g.name).join(), faults, ace, rising, even: at(50, 50, 50), ten: at(55, 51, 60), both: at(55, 55, 60), sixty: at(60, 52, 60), wide: at(62, 52, 60), off: at(68, 52, 60), back: at(52, 50, 80),
       loose: [loose(59, 60), loose(64, 60), loose(74, 60), loose(78, 60), loose(52, 80)], beckett: [[10, 6, 10, 10], [9.5, 9.5, 9, 8], [9.5, 9.5, 8.5, 9], [9.5, 9.5, 9.5, 9], [9.5, 9, 9, 9.5], [10, 10, 10, 10]].map((q) => beckettOf(q)) };
   });
   s.check('six companies, their grades in order, nothing asked of a lower grade that is not asked of a higher one', rules.n === 'PSA,Beckett,CGC,SGC,TAG,Ace' && rules.faults.length === 0, rules.faults.join('; ') || rules.n);
@@ -104,8 +67,45 @@ try {
   s.check('60/40 is a 9 at PSA, SGC and TAG and an 8 at Beckett; Ace wants better than that for its 10', ['psa', 'sgc', 'tag'].every((id) => rules.sixty[id] === 9) && rules.sixty.bgs === 8 && rules.wide.ace === 9, row(rules.sixty) + ' | 62/38, Ace ' + rules.wide.ace);
   s.check('68/32 is a 7 at PSA, a 7.5 at TAG and SGC, and an 8 at Ace', rules.off.psa === 7 && rules.off.tag === 7.5 && rules.off.sgc === 7.5 && rules.off.ace === 8, row(rules.off));
   s.check('a back at 80/20 takes PSA\'s 10 away and nothing from SGC, which prints no figure for backs', rules.back.psa === 9 && rules.back.sgc === 10 && rules.back.bgs === 8, row(rules.back));
+  s.check('Ace\'s 10, which prints no figure for backs, asks of one what its 9 asks: 65, 72, 77 and 81 to a side', rules.ace.join() === '10,8,7,3', rules.ace.join());
+  s.check('further off centre is never a better grade, front or back, at any of the six', rules.rising.length === 0, rules.rising.slice(0, 3).join('; ') || 'every half point from 50 to 100');
   s.check('PSA\'s leeway of 5 points is for the front only, and from a 7 up', rules.loose.join() === '10,9,7,6,9', rules.loose.join());
   s.check('Beckett\'s grade leans on the lowest of the four: its own examples come out as it gives them', rules.beckett.join() === '7,8.5,9,9.5,9,10' || rules.beckett.join() === '7,8.5,9,9.5,9.5,10', rules.beckett.join());
+
+  /* ---------- the calculation ---------------------------------------------------- */
+  s.section('the calculation, on made-up readings');
+  const sums = await page.evaluate(() => {
+    const side = (name, white, deep, off = 0, n = 4) => ({ side: name, plain: true, pale: false, blind: false, unread: [], centre: { across: { first: 50 + off, worst: 50 + off }, down: { first: 50, worst: 50 }, worst: 50 + off },
+      corners: ['top left', 'top right', 'bottom left', 'bottom right'].slice(0, n).map((where) => ({ where, white, deep: white })), edges: ['left', 'right', 'top', 'bottom'].map((where) => ({ where, white: deep, deep, worn: 0 })) });
+    const whites = [0, 0.01, 0.03, 0.06, 0.1, 0.2, 0.35, 0.6, 1, 1.8, 3], deeps = [0, 0.02, 0.05, 0.1, 0.2, 0.4, 0.8], ages = [1999, 2008, 2023].map((y) => ({ releaseDate: String(y) })), faults = [];
+    const all = (g) => [g.level, ...g.all.map((q) => q.grade)], names = ['level', ...GRADERS.map((g) => g.name)];
+    const never = (what, list) => { for (let i = 1; i < list.length; i++) all(list[i]).forEach((v, k) => { if (v > all(list[i - 1])[k] + 1e-9) faults.push(what + ': ' + names[k] + ' ' + all(list[i - 1])[k] + ' then ' + v); }); };
+    let n = 0;
+    for (const card of ages) for (const w of whites) for (const d of deeps) {
+      never('more white at the back\'s corners', whites.map((v) => gradeCard(side('front', w, d), side('back', v, d), card)));
+      never('deeper white along its edges', deeps.map((v) => gradeCard(side('front', 0, 0), side('back', w, v), card)));
+      never('more white on the front', whites.map((v) => gradeCard(side('front', v, d), side('back', w, d), card)));
+      n += 3;
+    }
+    never('further off centre', [0, 3, 6, 9, 12, 16, 20, 26, 32, 40].map((off) => gradeCard(side('front', 0, 0, off), side('back', 0, 0), ages[2])));
+    const odd = [];
+    for (const card of ages) for (const w of whites) for (const d of deeps) for (const f of [0, 0.4, 3]) for (const off of [0, 8, 13, 24]) {
+      const g = gradeCard(side('front', f, 0, off), side('back', w, d), card, w > 0.5 ? { dents: 1 } : undefined);
+      if (Math.abs(g.odds.reduce((a, b) => a + b, 0) - 1) > 1e-9 || g.odds.some((p) => p < -1e-12)) odd.push('odds ' + g.odds.map((p) => p.toFixed(2)).join(' '));
+      for (const q of g.all) if (!(q.low <= q.grade && q.grade <= q.high)) odd.push(q.grader.name + ' ' + q.grade + ' of ' + q.low + ' to ' + q.high);
+      n++;
+    }
+    // The cleanest old card measured still had marks; one drawn without any is not to be called surer than that one was.
+    const tens = ages.map((card) => gradeCard(null, side('back', 0, 0), card).odds[9]);
+    // What was not read of a back is taken to be like what was: the same corners, fewer of them, are the same card.
+    const few = [4, 3, 2, 1].map((k) => gradeCard(null, side('back', 0.15, 0.1, 0, k), ages[0]).level), edges = gradeCard(null, side('back', 0.15, 0.1, 0, 0), ages[0]);
+    return { n, faults: faults.slice(0, 4), odd: odd.slice(0, 4), tens, few, edges: { fit: edges.name, level: edges.level }, front: gradeCard(side('front', 0, 0), null, ages[2]), nothing: gradeCard(null, null, null) };
+  });
+  s.check('more white, deeper white or a worse centred print is never a better grade, on either side, at any company', sums.faults.length === 0, sums.faults.join('; ') || sums.n + ' cards tried');
+  s.check('the odds always add up, and every grade lies in its own range', sums.odd.length === 0, sums.odd.join('; '));
+  s.check('not a mark on it: four in five for a 10 on a card of today, and no more than two in five on one of 1999, whose print and surface are older than they look', sums.tens[2] > 0.75 && sums.tens[2] < 0.9 && sums.tens[0] < 0.45 && sums.tens[1] < 0.45, sums.tens.map((p) => Math.round(100 * p) + '%').join(', '));
+  s.check('with one, two or three corners of a back read instead of four, the card is the same card', sums.few.every((v) => Math.abs(v - sums.few[0]) < 1e-9), sums.few.map((v) => v.toFixed(2)).join(', '));
+  s.check('with none, its edges are gone by; and from a front alone there is no grade', sums.edges.fit === 'edgesBack' && Math.abs(sums.edges.level - sums.few[0]) < 1.5 && sums.front === null && sums.nothing === null, sums.edges.fit + ' ' + sums.edges.level.toFixed(2) + ' beside ' + sums.few[0].toFixed(2));
 
   /* ---------- the reading ------------------------------------------------------ */
   s.section('a worn card, off centre: read against what was drawn');
@@ -125,7 +125,27 @@ try {
   s.check('nicks along every edge of the back are seen, and called no deeper than they are', deepest.length === 4 && deepest.every(([, got, want]) => got >= 0.1 && got <= want + 0.03), deepest.map(([k, a, b]) => k + ' ' + a.toFixed(2) + ' of ' + b.toFixed(2)).join(', '));
   s.check('each corner is shown, and called by what it shows', worn.captions.length === 8 && ['tl', 'tr', 'bl', 'br'].every((k, i) => worn.captions[4 + i] === (back.truth.white[k] >= 0.2 ? 'white' : back.truth.white[k] >= 0.06 ? 'a little white' : 'clean')), worn.captions.join(', '));
 
+  s.section('far off centre, and cut off by the photo');
+  for (const off of [2.1, 2.5]) {
+    const far = await made('base1-4', { off: [off, 0] }), r = await look(far);
+    s.check('a print ' + off + ' mm to the right is measured, not given up on', near(r.front, far.share), said(r.front, far.share));
+    if (off === 2.5) s.check('and before its back is seen, that alone says how high it can get', /^At best a [1-6](\.5)? at PSA: its front is centred (8\d|9\d)\//.test(r.sum) && /allows, at best, PSA \d/.test(r.none), r.sum);
+  }
+  await look(front, back);
+  const cropped = await page.evaluate(() => {
+    // The same photo with its lowest rows gone, so that the bottom corners' tips are out of it by a millimetre: where nothing was photographed, nothing is read.
+    const R = LAST_RESULT, src = R.sourceImage, c = R.sourceCorners, mm = Math.hypot(c[3].x - c[0].x, c[3].y - c[0].y) / 88, laid = referenceOf(R).laid;
+    const read = (img) => rimOf(img, c, { map: laid.map, px: picturePixels(laid.picture), turned: !!R.halfTurned }, bordersOf(setOf(R.referenceCard)));
+    const H = Math.floor(Math.min(c[2].y, c[3].y) - mm), cut = new ImageData(new Uint8ClampedArray(src.data.buffer.slice(src.data.byteOffset, src.data.byteOffset + src.width * H * 4)), src.width, H);
+    const say = (r) => ({ corners: Object.fromEntries(r.corners.map((q) => [q.where, q.white])), edges: r.edges.map((e) => e.where), why: r.why });
+    return { whole: say(read(src)), cut: say(read(cut)) };
+  });
+  s.check('corners and an edge outside the photo are not read, and the others read as they did',
+    !('bottom left' in cropped.cut.corners) && !('bottom right' in cropped.cut.corners) && !cropped.cut.edges.includes('bottom') && ['top left', 'top right'].every((k) => Math.abs(cropped.cut.corners[k] - cropped.whole.corners[k]) < 0.03),
+    JSON.stringify(cropped.cut.corners) + ', edges ' + cropped.cut.edges.join(' '));
+
   s.section('the same back on other tables');
+  await look(front);
   for (const [bg, room] of [['desk', 0.2], ['cloth', 0.3]]) {
     const again = await made('back', { off: [0.5, -0.3], grade: 'lp', seed: 3, bg, angle: bg === 'desk' ? 4 : -3 }), r = await turned(again);
     const sum = (q) => Object.values(q || {}).reduce((a, b) => a + b, 0), got = sum((r.back || {}).corners), want = sum(again.truth.white);
@@ -165,12 +185,24 @@ try {
     return Math.abs(r.est.odds.reduce((a, b) => a + b, 0) - 1) < 1e-6 && half === r.est.grades.psa && r.est.low <= half && half <= r.est.high;
   }), three.map((r) => r.now + ' of ' + r.est.low + ' to ' + r.est.high).join(', '));
   s.check('the summary at the top gives the same answer in one line', worn.sum.startsWith(worn.now) && worn.sum.includes('most likely ' + worn.est.low + ' to ' + worn.est.high) && /Held back by white/.test(worn.sum), worn.sum);
-  s.check('what holds a card back is said; of an untouched one, that hardly anything shows', /Held back by white at (\d|every one) of its corners/.test(worn.side) && /Hardly any white|Nothing shows/.test(mint.side) && !/centering/i.test(mint.side), worn.side + ' | ' + mint.side);
+  s.check('what holds a card back is said; of an untouched one, that hardly anything shows', /Held back by white at (one corner|two corners|three corners|all four corners) of its back\./.test(worn.side) && /Hardly any white|Nothing shows/.test(mint.side) && !/centering/i.test(mint.side), worn.side + ' | ' + mint.side);
+
+  const modern = await page.evaluate(() => {
+    // The same untouched back, on a card of today: what most people send a card in for.
+    const clean = { corners: ['top left', 'top right', 'bottom left', 'bottom right'].map((where) => ({ where, white: 0, deep: 0 })), edges: ['top', 'bottom'].map((where) => ({ where, white: 0, deep: 0 })), unread: [], centre: null };
+    const said = (rim) => tenSaid(gradeCard(null, rim, { releaseDate: '2023' }));
+    return [0, 0.035, 0.08, 0.25, 0.6].map((white) => said({ ...clean, corners: clean.corners.map((c) => ({ ...c, white })) }));
+  });
+  s.check('the chance of a 10 is said, and falls with the white, down to hardly any; and nothing of it to a card that is out of the running',
+    /^About 85 in 100 cards like it got a 10\.$/.test(modern[0]) && /^About 45 in 100/.test(modern[1]) && /^About 25 in 100/.test(modern[2]) && /^Hardly any card like it/.test(modern[3]) && modern[4] === '', modern.map((q) => q || 'nothing').join(' | '));
 
   s.section('a card only its centering holds back');
-  const crooked = await made('base1-4', { off: [1.6, 0] }), askew = await look(crooked, await made('back'));
+  const crooked = await made('base1-4', { off: [1.6, 0] }), first = await look(crooked), askew = await turned(await made('back'));
+  s.check('its front alone says how high it can get, at each company, and that the grade is read off its back', !first.est && /^At best a 7 at PSA: its front is centred 7[3-6]\/2[4-7]\. Its back decides/.test(first.sum) &&
+    /allows, at best, PSA 7, Beckett [56](\.5)?, CGC \d(\.5)?, SGC \d(\.5)?, TAG 6 and Ace 7\./.test(first.none) && first.backAsked, first.sum + ' | ' + first.none);
   s.check('74/26 on the front: PSA\'s figures allow a 6, with its leeway a 7, and that is what it gets', Math.abs(askew.front.centre.across - crooked.share.across) <= 1.5 && askew.est.grades.psa === 7 && /Held back by its centering: 7[3-6]\/2[4-7] on the front/.test(askew.side),
     askew.front.centre.across.toFixed(1) + ' for ' + crooked.share.across.toFixed(1) + ', ' + askew.now + ', ' + askew.side);
+  s.check('and a grade either way is in its range, as cards so far off centre have had', askew.est.psa.held === 'centre' && askew.est.psa.low === 6 && askew.est.psa.high === 8 && /most likely 6 to 8/i.test(askew.side), askew.side);
   s.check('centering is the part marked, and corners and edges are not', askew.parts.Centering.state !== 'good' && askew.parts.Corners.state === 'good' && askew.parts.Edges.state === 'good', Object.entries(askew.parts).map(([k, v]) => k + ' ' + v.state).join(', '));
   s.check('each company is held to its own figures', askew.est.grades.tag === 6 && askew.est.grades.bgs <= 6 && askew.est.grades.ace === 7, row(askew.est.grades));
   s.check('and PSA is said to have another way with such a card', /“OC”/.test(askew.company), askew.company.slice(-160));
@@ -181,11 +213,14 @@ try {
   const tap = async (flaw, i) => { await page.click('#grade-flaws [data-key="' + flaw + '-' + i + '"]'); return state(); };
   const creased = await tap('creases', 1);
   s.check('a faint crease: 4 at PSA, as its words have it, 4.5 at CGC, 5 at SGC, and the page says that is why',
-    creased.est.grades.psa === 4 && creased.est.grades.cgc === 4.5 && creased.est.grades.sgc === 5 && /faint crease you found/.test(creased.side) && /faint crease you found/.test(creased.sum), row(creased.est.grades) + ' | ' + creased.side);
+    creased.est.grades.psa === 4 && creased.est.grades.cgc === 4.5 && creased.est.grades.sgc === 5 && /faint crease you found/.test(creased.side) && /faint crease you found/.test(creased.sum) && /^At best/.test(creased.side) && /at best/.test(creased.sum), row(creased.est.grades) + ' | ' + creased.side);
   const undone = await tap('creases', 1);
   s.check('tapping it again takes it back', undone.now === mint.now && undone.side === mint.side, undone.now + ', ' + undone.side);
   for (const f of ['scratches', 'dents', 'creases']) await tap(f, 0);
   const looked = await tap('stains', 0);
+  const inked = await tap('stains', 2);
+  s.check('writing is a 3 at PSA, a 2.5 at CGC and a 2 at SGC', inked.est.grades.psa === 3 && inked.est.grades.cgc === 2.5 && inked.est.grades.sgc === 2, row(inked.est.grades));
+  await tap('stains', 0);
   s.check('nothing found in all four: the grade is no worse, and the better end is said to be likelier', looked.est.level === mint.est.level && /found nothing/.test(looked.side) && looked.parts.Surface.state === 'good', looked.side);
   const dented = await tap('dents', 2);
   s.check('and a flaw found after all counts', dented.est.grades.psa === 6 && dented.parts.Surface.state !== 'good' && /a dent/.test(dented.parts.Surface.say), dented.now + ' | ' + dented.parts.Surface.say);
@@ -193,27 +228,28 @@ try {
   /* ---------- the companies on the page ------------------------------------------ */
   s.section('each company in its own terms');
   const again = await look(front, back);
-  s.check('six of them, each with its grade and its range', again.tiles.length === 6 && again.tiles.every((q) => /^(PSA|Beckett|CGC|SGC|TAG|Ace) \d+(\.5)? (\d+(\.5)? to \d+(\.5)?|or so)$/.test(q)), again.tiles.join(' | '));
+  s.check('six of them, each with its grade and its range', again.tiles.length === 6 && again.tiles.every((q) => /^(PSA|Beckett|CGC|SGC|TAG|Ace) \d+(\.5)? (at best|\d+(\.5)?( to \d+(\.5)?)?)$/.test(q)), again.tiles.join(' | '));
   const terms = {}, ids = { PSA: 'psa', Beckett: 'bgs', CGC: 'cgc', SGC: 'sgc', TAG: 'tag', Ace: 'ace' };
   for (const name of Object.keys(ids)) { await page.click('#grade-tiles .chip:has-text("' + name + '")'); terms[name] = await state(); }
   s.check('tapped, each says its name for the grade and what centering it allows, beside this card\'s', Object.entries(terms).every(([n, r]) => r.company.startsWith(n + ' ' + r.est.grades[ids[n]] + ', ') && /Yours, at the worst place: \d\d\/\d\d on the front, \d\d\/\d\d on the back/.test(r.company)), terms.PSA.company.slice(0, 200));
-  s.check('Beckett\'s four sub-grades are shown, the surface as a guess until it is looked at', ['Centering', 'Corners', 'Edges', 'Surface'].every((k) => terms.Beckett.company.includes(k)) && /a guess, until you look/.test(terms.Beckett.company), terms.Beckett.company.slice(0, 220));
-  s.check('CGC\'s centering is said to be its figure for sports cards', /sports cards|no centering figure|no figure for this grade/.test(terms.CGC.company), terms.CGC.company.slice(0, 260));
+  s.check('Beckett\'s four sub-grades are shown, the surface as a guess until it is looked at', ['Centering', 'Corners', 'Edges', 'Surface'].every((k) => terms.Beckett.company.includes(k)) && /a guess, until you look/.test(terms.Beckett.company) && /For \d+(\.5)? in centering: /.test(terms.Beckett.company), terms.Beckett.company.slice(0, 220));
+  s.check('CGC\'s centering is said to be its figure for sports cards', /sports cards|no centering figure|prints no figure for this one/.test(terms.CGC.company), terms.CGC.company.slice(0, 260));
   s.check('each links to the company\'s own scale, and to copies sold in that grade', Object.entries(terms).every(([n, r]) => r.links.length === 2 && /^https:\/\/([a-z]+\.)?(psacard|beckett|cgcgrading|gosgc|taggrading|acegrading)\.com\//.test(r.links[0]) &&
     /ebay\.com/.test(r.links[1]) && decodeURIComponent(r.links[1].replace(/\+/g, ' ')).includes(n + ' ' + r.est.grades[ids[n]])), terms.Beckett.links.join(' '));
   await page.click('#grade-tiles .chip:has-text("PSA")');
-  s.check('the figures behind it say what they come from', /graded cards/.test(worn.oddsSay) && /on its back/.test(worn.oddsSay) && /The back decides/.test(worn.oddsSay) && worn.bars >= 3 && /left and right border/.test(worn.facts), worn.oddsSay);
+  s.check('the figures behind it say what they come from', /graded cards/.test(worn.oddsSay) && /on their backs/.test(worn.oddsSay) && /front only sets limits/.test(worn.oddsSay) && worn.bars >= 3 && /left and right border/.test(worn.facts), worn.oddsSay);
 
   /* ---------- what cannot be read -------------------------------------------------- */
   s.section('where there is nothing to read, it says so and what to do');
   const alone = await look(await made('base1-4'));
-  s.check('a front alone gets a wide range, and the back is asked for', alone.est.fit === 'front' && alone.est.high - alone.est.low >= 2 && /From its front alone/.test(alone.sum) && alone.backAsked, alone.sum);
+  s.check('a front alone gets no number, which would only be its age talking: what it does not rule out is said, and its back is asked for', !alone.est && !alone.now && /^Nothing on its front rules out a 10\. Its back decides/.test(alone.sum) && alone.backAsked && alone.ask === 'Scan its back', alone.sum);
   const noBack = await turned(await made('base1-58'));
-  s.check('a photo that is no back says so where it was asked for, and the back is still wanted', noBack.est.fit === 'front' && /does not look like the back/.test(noBack.backSay) && /does not look like the back/.test(noBack.sum) && noBack.backAsked, noBack.sum);
+  s.check('a photo that is no back says so where it was asked for, and the back is still wanted', !noBack.est && /does not look like the back/.test(noBack.none) && /does not look like the back/.test(noBack.sum) && noBack.backAsked, noBack.sum);
   const torn = await look(await made('base1-4', { grade: 'hp', seed: 2 }), await made('back'));
-  s.check('the back decides, unless the front is far worse: then the front does', worn.est.fit === 'back' && mint.est.fit === 'back' && torn.est.fit === 'front' && torn.est.level < mint.est.level - 2 && torn.est.high - torn.est.low >= 2 && /front looks far worse/.test(torn.oddsSay), torn.now + ', ' + torn.side + ' | ' + torn.oddsSay);
+  s.check('the back decides, unless the front is far worse: then the front does', !worn.est.torn && !mint.est.torn && torn.est.torn && torn.est.level < mint.est.level - 2 && torn.est.high - torn.est.low >= 3 && /front looks far worse/.test(torn.oddsSay) && /front looks far worse/.test(torn.side), torn.now + ', ' + torn.side + ' | ' + torn.oddsSay);
   const foil = await look(await photo('sv3pt5-6', { bg: 'dark', fill: 0.62 }));
-  s.check('a silver frame hides its wear: no number, and the back is asked for', !foil.est && /foil, silver or a pattern/.test(foil.none) && /Scan its back/.test(foil.none) && foil.backAsked && /Its back says/.test(foil.sum), foil.none);
+  s.check('a silver frame hides its wear, and that is said beside its corners and edges; its centering counts all the same', !foil.est && /foil and silver/.test(foil.parts.Corners.say) && /foil and silver/.test(foil.parts.Edges.say) && /read off its back/.test(foil.none) && foil.backAsked && /Its back decides/.test(foil.sum) &&
+    /Front \d\d\/\d\d/.test(foil.parts.Centering.say), foil.none + ' | ' + foil.parts.Corners.say);
   const both = await turned(await made('back'));
   s.check('and its back gives one', !!both.est && both.est.fit === 'back' && both.est.grades.psa >= 9 && !both.backAsked, both.now + ' ' + both.side);
   const soft = await look(await made('base1-4', { blur: 3 }));

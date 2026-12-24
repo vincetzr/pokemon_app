@@ -505,13 +505,17 @@ export function summarise(page) {
  */
 export async function scan(page, file, { frame = 'confirm', timeout = 180000 } = {}) {
   if (!existsSync(file)) throw new Error('scan: no such file ' + file);
-  await page.evaluate(() => { window.__verifyBefore = typeof LAST_RESULT === 'undefined' ? null : LAST_RESULT; });
+  // A back scanned after its front joins the report that is there, which is then shown again.
+  await page.evaluate(() => {
+    window.__verifyBefore = typeof LAST_RESULT === 'undefined' ? null : LAST_RESULT;
+    window.__verifyShown = window.__verifyBefore && window.__verifyBefore.shownAt;
+  });
   await page.setInputFiles('#file-library', file);
   const settle = () => page.waitForFunction(() => {
     const shown = (id) => { const el = document.getElementById(id); return !!el && !el.hidden; };
     if (shown('sec-error')) return 'error';
     if (shown('sec-align')) return 'aligner';
-    if (shown('results') && LAST_RESULT && LAST_RESULT !== window.__verifyBefore) return 'report';
+    if (shown('results') && LAST_RESULT && (LAST_RESULT !== window.__verifyBefore || LAST_RESULT.shownAt !== window.__verifyShown)) return 'report';
     return false;
   }, null, { timeout, polling: 100 }).then((h) => h.jsonValue());
   let outcome = await settle();

@@ -421,11 +421,12 @@ try {
     !!front && !!front.back && front.back.state === 'good' && /photo before/i.test(front.back.says), front && front.back && front.back.says);
   const later = await report(page, cinder);
   s.check('and no further', !!later && later.name === 'Cinderace V' && later.back === null, later && later.back && later.back.says);
-  await report(page, wrongPhoto);
-  const doubted = await report(page, cinder);
-  s.check('a back in the wrong colours is carried over as the doubt it is, up to the answer at the top',
-    !!doubted && !!doubted.back && doubted.back.state === 'warn' && /look closer/i.test(doubted.real) && /nothing looks wrong/i.test(later.real), doubted && doubted.real);
-  await report(page, theBack);
+  const doubted = await report(page, wrongPhoto);
+  s.check('a back scanned after its front goes with it, and one in the wrong colours is the doubt it is, up to the answer at the top',
+    !!doubted && doubted.name === 'Cinderace V' && !!doubted.back && doubted.back.state === 'warn' && /look closer/i.test(doubted.real) && /nothing looks wrong/i.test(later.real), doubted && doubted.real);
+  s.check('with the price where it was', !!doubted && doubted.worth === later.worth && doubted.state === later.state, doubted && doubted.worth.slice(0, 60));
+  const alone = await report(page, theBack);
+  s.check('the next one scanned is another card\'s, for that one has its back', !!alone && alone.name === 'The back of a card', alone && alone.name);
   await page.evaluate(() => { BACK_BEFORE.at -= 6 * 60 * 1000; });
   const cold = await report(page, pika);
   s.check('one scanned six minutes ago is somebody else\'s', !!cold && cold.name === 'Pikachu' && cold.back === null, cold && cold.back && cold.back.says);
