@@ -532,9 +532,10 @@ try {
   const held = keep('and held against its picture', await read(page));
   const bare = await look(page, 'a table with no card on it', await noCardPhoto());
   const unknown = [stranger, bare], both = (f) => unknown.every(f);
-  s.check('it names none, and asks for a tap or another photo', gone === 2 && both((r) => !r.settled && r.set === '' && r.list.length > 0 &&
-    r.list.every((c) => !r.name.includes(c.name)) && ASKED.test(r.what) && /photo/i.test(r.what)),
-    unknown.map((r) => r.name + ': ' + r.what).join(' | ').slice(0, 200));
+  s.check('it names none, and asks for a tap or another photo', gone === 2 && !stranger.settled && stranger.set === '' && stranger.list.length > 0 &&
+    stranger.list.every((c) => !stranger.name.includes(c.name)) && ASKED.test(stranger.what) && /photo/i.test(stranger.what), stranger.name + ': ' + stranger.what.slice(0, 180));
+  s.check('of an empty table it says that there is no card, and offers none to tap', bare.name === 'No card found' && bare.set === '' && !bare.settled && bare.list.length === 0 &&
+    /photo/i.test(bare.what) && /edges/.test(bare.what), bare.name + ': ' + bare.what.slice(0, 180));
   s.check('gives no price, at the top or under it, and says what it would take',
     both((r) => figures(r.worth + r.next).length === 0 && !r.price.shown && /settle/i.test(r.worth)), unknown.map((r) => r.worth).join(' | '));
   s.check('says nothing either way about whether it is real', both((r) => /not checked/i.test(r.label) && !/match|genuine/i.test(r.real)), stranger.real);
@@ -549,13 +550,14 @@ try {
 
   /* ---------- a grader's holder, scanned while a price for another card is on its way ------- */
   s.section('a graded card in its holder, scanned while the last card\'s price is still on its way');
-  // Tapped on the table's list, and answered only once the next report is up.
+  // Looked up by hand, and its price answered only once the next report is up.
   // The page gives a price eight seconds, which on a busy machine a scan can
   // outlast; its patience is stretched for that one, so that the answer comes.
-  const slow = hold(), left = await page.evaluate(() => { const c = LAST_RESULT.candidates[1].card; return { name: c.name, asked: family(c) }; });
+  const slow = hold(), left = await page.evaluate(() => { const c = CARDS.find((x) => x.name === 'Lugia V' && x.setName === 'Silver Tempest'); return { name: c.name, asked: family(c) }; });
+  const lugia = await searched(page, 'lugia v silver tempest', 'Silver Tempest');
   answers.live = (id) => (id === left.asked ? slow.until.then(() => priceToday('base4-4')) : priceToday(id));
   await page.evaluate(() => { window.__timer = setTimeout; window.setTimeout = (f, ms, ...rest) => __timer(f, ms >= LIVE_TIMEOUT_MS ? 120000 : ms, ...rest); });
-  await tap(page, page.locator('#candidates .cand').nth(1), { wait: false });
+  await tap(page, lugia, { wait: false });
   await page.evaluate(() => { window.setTimeout = __timer; });
   const slab = await look(page, 'the Charizard in a holder', await photo('base1-4', { source: await graded('base1-4'), fill: 0.8 }));
   slow.letGo();

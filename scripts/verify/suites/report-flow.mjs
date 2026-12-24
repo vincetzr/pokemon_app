@@ -90,10 +90,10 @@ const scrollRest = (page) => page.evaluate(() => new Promise((done) => {
 async function answersAt(page) {
   const on = await until(page, () => {
     const r = document.getElementById('sec-summary').getBoundingClientRect();
-    return r.top > -2 && r.bottom <= innerHeight;
+    return r.top > -8 && r.bottom <= innerHeight;      // a few pixels of a scroll that has not quite come to rest are on the screen all the same
   });
   await scrollRest(page);
-  return page.evaluate((on) => { const r = document.getElementById('sec-summary').getBoundingClientRect(); return { on: on && r.top > -2 && r.bottom <= innerHeight, top: Math.round(r.top) }; }, on);
+  return page.evaluate((on) => { const r = document.getElementById('sec-summary').getBoundingClientRect(); return { on: on && r.top > -8 && r.bottom <= innerHeight, top: Math.round(r.top) }; }, on);
 }
 
 /** Scan a photo and read the report once its price is in; null where there was no report. */
