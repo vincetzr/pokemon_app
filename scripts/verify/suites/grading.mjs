@@ -15,7 +15,7 @@
  * kept aside.
  */
 import { launch, openApp, serve, suite } from '../lib.mjs';
-import { graded, photo } from '../fixtures.mjs';
+import { cachedPicture, graded, photo } from '../fixtures.mjs';
 import { CORNERS, grades, made, whites } from '../grades.mjs';
 
 const s = suite('grading');
@@ -96,16 +96,28 @@ try {
       n++;
     }
     // The cleanest old card measured still had marks; one drawn without any is not to be called surer than that one was.
-    const tens = ages.map((card) => gradeCard(null, side('back', 0, 0), card).odds[9]);
-    const centred = [0, 5, 6, 10].map((off) => gradeCard(side('front', 0, 0, off), side('back', 0.02, 0), ages[2]).odds[9]);
+    const tens = [...ages, { releaseDate: '2016' }].map((card) => gradeCard(null, side('back', 0, 0), card).odds[9]);
+    const centred = [ages[2], ages[0]].map((card) => [0, 3, 6, 10].map((off) => gradeCard(side('front', 0, 0, off), side('back', 0.02, 0), card).odds[9]));
+    // What a front is said to allow at best is not beaten by the grade that follows, at any company.
+    const beaten = [];
+    for (const card of ages) for (let off = 0; off <= 40; off += 0.5) {
+      const front = side('front', 0, 0, off), best = frontAtBest(front, card).all, got = gradeCard(front, side('back', 0, 0), card).all;
+      got.forEach((q, i) => { if (q.grade > best[i].grade) beaten.push(q.grader.name + ' ' + (50 + off) + ': ' + best[i].grade + ' then ' + q.grade); });
+    }
+    const nicked = (white) => { const front = side('front', 0, 0); front.corners[0].white = white; return { best: frontAtBest(front, ages[2]).all[0].grade, got: gradeCard(front, side('back', 0, 0), ages[2]) }; }, nick = [0, 0.2, 0.32, 0.45, 0.7].map(nicked);
     // What was not read of a back is taken to be like what was: the same corners, fewer of them, are the same card.
     const few = [4, 3, 2, 1].map((k) => gradeCard(null, side('back', 0.15, 0.1, 0, k), ages[0]).level), edges = gradeCard(null, side('back', 0.15, 0.1, 0, 0), ages[0]);
-    return { n, faults: faults.slice(0, 4), odd: odd.slice(0, 4), tens, centred, few, edges: { fit: edges.name, level: edges.level }, front: gradeCard(side('front', 0, 0), null, ages[2]), nothing: gradeCard(null, null, null) };
+    return { n, faults: faults.slice(0, 4), odd: odd.slice(0, 4), tens, centred, few, edges: { fit: edges.name, level: edges.level }, front: gradeCard(side('front', 0, 0), null, ages[2]), nothing: gradeCard(null, null, null),
+      beaten: beaten.slice(0, 3), nick: nick.map((q) => [q.best, q.got.all[0].grade, q.got.odds[9]]) };
   });
   s.check('more white, deeper white or a worse centred print is never a better grade, on either side, at any company', sums.faults.length === 0, sums.faults.join('; ') || sums.n + ' cards tried');
   s.check('the odds always add up, and every grade lies in its own range', sums.odd.length === 0, sums.odd.join('; '));
-  s.check('not a mark on it: four in five for a 10 on a card of today, and no more than two in five on one of 1999, whose print and surface are older than they look', sums.tens[2] > 0.75 && sums.tens[2] < 0.9 && sums.tens[0] < 0.45 && sums.tens[1] < 0.45, sums.tens.map((p) => Math.round(100 * p) + '%').join(', '));
-  s.check('a front past 55/45 that PSA still lets through costs some of the chance of a 10', sums.centred[0] === sums.centred[1] && Math.abs(sums.centred[2] / sums.centred[1] - 0.8) < 1e-9 && sums.centred[3] === sums.centred[2], sums.centred.map((p) => Math.round(100 * p) + '%').join(', '));
+  s.check('not a mark on it: seven in ten for a 10 on a card of today, and two in five at the most on one of 1999, 2008 or 2016, of which far fewer get one', sums.tens[2] > 0.65 && sums.tens[2] < 0.8 && [0, 1, 3].every((i) => sums.tens[i] > 0.2 && sums.tens[i] < 0.4), sums.tens.map((p) => Math.round(100 * p) + '%').join(', '));
+  const percent = (list) => list.map((p) => Math.round(100 * p) + '%').join(', '), falls = (list) => list.every((p, i) => !i || p < list[i - 1]);
+  s.check('the better its front is centred, the likelier a 10: by a third and more from 50 to 60 on a card of today; an old one gains nothing by it, and loses past 55/45',
+    falls(sums.centred[0]) && sums.centred[0][3] < 0.67 * sums.centred[0][0] && sums.centred[1][0] === sums.centred[1][1] && falls(sums.centred[1].slice(1)), percent(sums.centred[0]) + ' | ' + percent(sums.centred[1]));
+  s.check('no company\'s grade comes out better than its front was said to allow at best', sums.beaten.length === 0, sums.beaten.join('; ') || 'every half point from 50 to 90, three ages');
+  s.check('one worn corner of the front sets a limit, however clean the back, and the same before the back is seen as after', sums.nick.map((q) => q.slice(0, 2).join()).join(' ') === '10,10 10,10 9,9 8,8 7,7' && sums.nick.slice(2).every((q) => q[2] === 0), sums.nick.map((q) => q[0] + ' then ' + q[1]).join(', '));
   s.check('with one, two or three corners of a back read instead of four, the card is the same card', sums.few.every((v) => Math.abs(v - sums.few[0]) < 1e-9), sums.few.map((v) => v.toFixed(2)).join(', '));
   s.check('with none, its edges are gone by; and from a front alone there is no grade', sums.edges.fit === 'edgesBack' && Math.abs(sums.edges.level - sums.few[0]) < 1.5 && sums.front === null && sums.nothing === null, sums.edges.fit + ' ' + sums.edges.level.toFixed(2) + ' beside ' + sums.few[0].toFixed(2));
 
@@ -196,7 +208,7 @@ try {
     return [0, 0.035, 0.08, 0.25, 0.6].map((white) => said({ ...clean, corners: clean.corners.map((c) => ({ ...c, white })) }));
   });
   s.check('the chance of a 10 is said, and falls with the white, down to hardly any; and nothing of it to a card that is out of the running',
-    /^About 85 in 100 cards like it got a 10\.$/.test(modern[0]) && /^About 45 in 100/.test(modern[1]) && /^About 25 in 100/.test(modern[2]) && /^Hardly any card like it/.test(modern[3]) && modern[4] === '', modern.map((q) => q || 'nothing').join(' | '));
+    /^About 70 in 100 cards like it got a 10\.$/.test(modern[0]) && /^About 35 in 100/.test(modern[1]) && /^About 20 in 100/.test(modern[2]) && /^Hardly any card like it/.test(modern[3]) && modern[4] === '', modern.map((q) => q || 'nothing').join(' | '));
 
   s.section('a card only its centering holds back');
   const crooked = await made('base1-4', { off: [1.6, 0] }), first = await look(crooked), askew = await turned(await made('back'));
@@ -224,8 +236,21 @@ try {
   s.check('writing is a 3 at PSA, a 2.5 at CGC and a 2 at SGC', inked.est.grades.psa === 3 && inked.est.grades.cgc === 2.5 && inked.est.grades.sgc === 2, row(inked.est.grades));
   await tap('stains', 0);
   s.check('nothing found in all four: the grade is no worse, and the better end is said to be likelier', looked.est.level === mint.est.level && /found nothing/.test(looked.side) && looked.parts.Surface.state === 'good', looked.side);
+  const hairline = await (async () => { await tap('dents', 0); return tap('scratches', 1); })();
+  s.check('a hairline, which PSA lets through at a 9, is not called nothing: it is named, with what it rules out, and no chance of a 10 is given beside it',
+    /You found a hairline scratch or print line: with that, a 9 is the best it can get\./.test(hairline.side) && !/found nothing|in 100|three in four/.test(hairline.side + hairline.sum) && hairline.parts.Surface.state === 'warn', hairline.now + ' ' + hairline.side);
+  await tap('scratches', 0);
   const dented = await tap('dents', 2);
   s.check('and a flaw found after all counts', dented.est.grades.psa === 6 && dented.parts.Surface.state !== 'good' && /a dent/.test(dented.parts.Surface.say), dented.now + ' | ' + dented.parts.Surface.say);
+
+  s.section('a front a little past PSA\'s limits, and one that cannot be read');
+  const past = await look(await made('base1-4', { off: [0.85, 0] })), then = await turned(await made('back'));
+  s.check('63/37: at best a 9 before the back, and after a clean one no chance of a 10, but the reason, with Centering not ticked', /^At best a 9 at PSA: its front is centred 6[1-5]\/3[5-9]\./.test(past.sum) &&
+    /No wear shows, but its front is centred 6[1-5]\/3[5-9], and for a 10 PSA prints 55\/45\./.test(then.side) && !/Nothing shows|in 100|three in four/.test(then.side) && then.parts.Centering.state === 'warn', past.sum + ' | ' + then.now + ' ' + then.side);
+  await look(await made('base1-4', { off: [1.6, 0], blur: 3 }));
+  const half = await turned(await made('back'));
+  s.check('74/26 on a photo too soft to read: that its centering is not counted is said, and it is not ticked for the back\'s alone', !!half.est && /Its front could not be read, so how that is centred is not counted\./.test(half.side) && /could not be read/.test(half.sum) &&
+    half.parts.Centering.state === 'none' && !/Nothing shows/.test(half.side), half.now + ' ' + half.side + ' | ' + half.parts.Centering.say);
 
   /* ---------- the companies on the page ------------------------------------------ */
   s.section('each company in its own terms');
@@ -238,8 +263,21 @@ try {
   s.check('CGC\'s centering is said to be its figure for sports cards', /sports cards|no centering figure|prints no figure for this one/.test(terms.CGC.company), terms.CGC.company.slice(0, 260));
   s.check('each links to the company\'s own scale, and to copies sold in that grade', Object.entries(terms).every(([n, r]) => r.links.length === 2 && /^https:\/\/([a-z]+\.)?(psacard|beckett|cgcgrading|gosgc|taggrading|acegrading)\.com\//.test(r.links[0]) &&
     /ebay\.com/.test(r.links[1]) && decodeURIComponent(r.links[1].replace(/\+/g, ' ')).includes(n + ' ' + r.est.grades[ids[n]])), terms.Beckett.links.join(' '));
+  const printed = await page.evaluate(() => {
+    // Every grade of every company, written out: no figure with a tail of digits, and no grade it does not give.
+    const R = LAST_RESULT, est = gradeOf(R), odd = [];
+    for (const [i, g] of GRADERS.entries()) for (const [grade] of g.steps) {
+      renderGrader(R, est, { ...est.all[i], grade, subs: g.subs ? { centering: grade, corners: grade, edges: grade, surface: grade } : undefined, held: 'centre' });
+      const text = document.getElementById('grade-company').textContent;
+      if (/\d\.\d{2,}|NaN|undefined|null/.test(text)) odd.push(g.name + ' ' + grade + ': ' + text.match(/.{0,20}(\d\.\d{2,}|NaN|undefined|null)/)[0]);
+    }
+    const given = Array.from({ length: 19 }, (_, a) => 1 + a / 2).flatMap((a) => [a, 9.5].map((b) => stepUnder(GRADERS[1], beckettOf([a, b, b, b])))).filter((v) => !GRADERS[1].steps.some(([q]) => q === v));
+    renderGrade(R);
+    return { odd, given };
+  });
+  s.check('and every grade each company gives can be written out without a stray figure', printed.odd.length === 0 && printed.given.length === 0, printed.odd.slice(0, 3).join('; ') || 'six companies, ' + Object.keys(ids).length);
   await page.click('#grade-tiles .chip:has-text("PSA")');
-  s.check('the figures behind it say what they come from', /graded cards/.test(worn.oddsSay) && /on their backs/.test(worn.oddsSay) && /front only sets limits/.test(worn.oddsSay) && worn.bars >= 3 && /left and right border/.test(worn.facts), worn.oddsSay);
+  s.check('the figures behind it say what they come from', /graded cards/.test(worn.oddsSay) && /on their backs/.test(worn.oddsSay) && /its wear only sets a limit/.test(worn.oddsSay) && worn.bars >= 3 && /left and right border/.test(worn.facts), worn.oddsSay);
 
   /* ---------- what cannot be read -------------------------------------------------- */
   s.section('where there is nothing to read, it says so and what to do');
@@ -261,7 +299,11 @@ try {
   const slab = await look(await photo('base1-4', { source: await graded('base1-4'), fill: 0.8 }));
   s.check('a card in a graded holder has its number on the label', !slab.est && /graded already/i.test(slab.none) && /graded already/i.test(slab.sum) && !slab.backAsked, slab.none + ' | ' + slab.sum);
   const backOnly = await look(await made('back'));
-  s.check('a back scanned first is graded by itself, with nothing said of a front', !!backOnly.est && backOnly.est.fit === 'back' && !backOnly.backAsked && !/front/.test(backOnly.side), backOnly.now + ' ' + backOnly.side);
+  s.check('a back scanned first is graded by itself, and it is said that the card\'s age would change that; no chance of a 10 is given without it', !!backOnly.est && backOnly.est.fit === 'back' && !backOnly.backAsked && /How old the card is changes this: scan its front\./.test(backOnly.side) && !/in 100/.test(backOnly.side + backOnly.sum), backOnly.now + ' ' + backOnly.side);
+  await page.evaluate(() => { BACK_BEFORE = null; });
+  const japan = await look(await photo('tcg-566351', { source: await cachedPicture('https://tcgplayer-cdn.tcgplayer.com/product/566351_in_1000x1000.jpg'), bg: 'dark', fill: 0.62 }));
+  s.check('a Japanese card is not sent round for a back this page cannot read: it says so, and asks for none', japan.top === 'tcg-566351' && !japan.est && !japan.backAsked && /^None: Japanese cards have a back this page cannot read\./.test(japan.sum) && /Japanese cards have a back of their own/.test(japan.none) &&
+    await page.evaluate(() => document.getElementById('btn-back').hidden), japan.sum + ' | ' + japan.none);
 
   /* ---------- light ------------------------------------------------------------------ */
   s.section('a lamp is not wear');
@@ -273,6 +315,10 @@ try {
     const shown = rim.corners ? Object.values(rim.corners).filter((v) => v >= 0.06).length + Object.values(rim.edges).filter((v) => v >= 0.1).length : 0;
     s.check('glare ' + where + ' of a back', shown === 0, whites(r.back));
   }
+  // And a front corner sets a limit by itself, so a lamp on one must not look like wear either.
+  const lit = [];
+  for (const g of [{ x: 0.12, y: 0.08, r: 0.22, strength: 0.95 }, { x: 0.97, y: 0.03, r: 0.08, strength: 0.95 }, { x: 0.03, y: 0.97, r: 0.1, strength: 0.9 }]) lit.push((await look(await made('base1-4', { glare: g }))).front);
+  s.check('nor on a corner of a front', lit.every((r) => r && Object.values(r.corners || {}).every((v) => v < 0.3)), lit.map(whites).join(' | '));
 
   s.section('how long it takes');
   const ms = await page.evaluate(() => {
