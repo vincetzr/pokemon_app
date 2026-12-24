@@ -425,8 +425,12 @@ try {
   s.check('a back scanned after its front goes with it, and one in the wrong colours is the doubt it is, up to the answer at the top',
     !!doubted && doubted.name === 'Cinderace V' && !!doubted.back && doubted.back.state === 'warn' && /look closer/i.test(doubted.real) && /nothing looks wrong/i.test(later.real), doubted && doubted.real);
   s.check('with the price where it was', !!doubted && doubted.worth === later.worth && doubted.state === later.state, doubted && doubted.worth.slice(0, 60));
+  // A back that looks wrong is worth a second photo, and that is what the next one is taken for.
+  const better = await report(page, theBack);
+  s.check('the next one scanned is another photo of that back, and one that matches ends the doubt', !!better && better.name === 'Cinderace V' && !!better.back && better.back.state === 'good' &&
+    /nothing looks wrong/i.test(better.real), better && better.name + ' | ' + better.real);
   const alone = await report(page, theBack);
-  s.check('the next one scanned is another card\'s, for that one has its back', !!alone && alone.name === 'The back of a card', alone && alone.name);
+  s.check('and the one after it is another card\'s, for that one has its back', !!alone && alone.name === 'The back of a card', alone && alone.name);
   await page.evaluate(() => { BACK_BEFORE.at -= 6 * 60 * 1000; });
   const cold = await report(page, pika);
   s.check('one scanned six minutes ago is somebody else\'s', !!cold && cold.name === 'Pikachu' && cold.back === null, cold && cold.back && cold.back.says);

@@ -11660,8 +11660,8 @@ function keepInPile(result) {
 function returnToPile() {
   const row = PILE.at, result = LAST_RESULT, shown = !!result && !$('results').hidden, card = shown ? namedCard(result, chosenCard(result)) : null;
   if (row && shown) keepInPile(result);
-  // Left for the pile, it waits for no back any more.
-  if (shown) result.shownAt = 0;
+  // With the pile on the screen again no report waits for its back any more, the one just left or one left before.
+  if (result) result.shownAt = 0;
   if (row && card) {
     const offer = WORTH.card === card ? worthOffer() : null, condition = WORTH.condition;
     // Left before the price of the card just picked had come: the row gets it when it does.
