@@ -506,7 +506,8 @@ export async function relit(id, light, opts = {}) {
           : light === 'muted' ? s.modulate({ saturation: 0.75 })
             : light === 'hdr' ? s.linear(1.25, -30)
               : light === 'dim' ? s.linear(0.75, 0)
-                : null;
+                : light === 'haze' ? s.linear(0.8, 46)
+                  : null;
     if (!lit) throw new Error('unknown light ' + light);
     await lit.jpeg({ quality: 90 }).toFile(out);
   });

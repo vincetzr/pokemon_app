@@ -41,7 +41,7 @@ const state = (page) => page.evaluate(() => {
   const sig = (id) => r.report.signals.find((x) => x.id === id) || {};
   const ref = sig('reference'), vis = sig('vision');
   return {
-    top: (r.candidates[0] || { card: {} }).card.id, name: t('sum-name'), verdict: r.report.verdict, pill: t('verdict-pill'),
+    top: (r.candidates[0] || { card: {} }).card.id, name: t('sum-name'), what: t('sum-what'), verdict: r.report.verdict, pill: t('verdict-pill'),
     blurb: t('verdict-blurb'), real: t('sum-real'), next: t('sum-next'), limits: r.report.limitations.join(' | '),
     rows: Object.fromEntries([...document.querySelectorAll('#checks li')].map((li) => [li.querySelector('b').textContent,
       { state: li.dataset.state, say: li.lastElementChild.textContent }])),
@@ -91,10 +91,20 @@ async function each(jobs, work) {
   for (const job of jobs) out.push(await work(job));
   return out;
 }
+/** Every report read here, for what has to hold of all of them. */
+const reports = [];
 const scanned = async (page, file) => {
   const from = await file, o = await scan(page, from);
   if (o.outcome !== 'report') throw new Error('no report for ' + from.split('/').pop() + ', but ' + o.outcome);
-  return state(page);
+  const x = await state(page);
+  reports.push(x);
+  return x;
+};
+/** The parts that the sentence under the name calls this card's, and the checks do not. */
+const CALLED = { art: /the artwork|its artwork/i, name: /the name\b|its name|the wording/i, text: /the attack text|the wording/i, strip: /the number/i };
+const overclaimed = (x) => {
+  const said = (/([^.:]*) (?:is|are) this card's/i.exec(x.what) || [])[1] || '';
+  return Object.keys(CALLED).filter((p) => CALLED[p].test(said) && x.ref.parts[p] !== 'match');
 };
 /** A phone's photo of a card filling most of the frame. */
 const NEAR = { width: 2400, height: 1800, fill: 0.8 };
@@ -185,6 +195,10 @@ try {
     const weak = await scanned(page, photo('sm12-241', { ...NEAR, source: await paler('sm12-241', 0.5) }));
     s.check('a card with weaker colours than its picture is not told that they are wrong, nor that they match', !weak.ref.flag && !weak.ref.colourOff && weak.ref.colour === 'hidden' &&
       /a little off/i.test(weak.rows.Colours.say) && !/colours match/i.test(weak.real), brief(weak) + ', ' + weak.ref.strength + ' as strong');
+
+    // A haze takes the strength out of any card's colours; one that measured the right hue was "a little off, as many genuine cards are".
+    const hazy = await scanned(page, relit('base1-4', 'haze', NEAR));
+    s.check('nor is one under a haze told that its colours are off: they cannot be judged', hazy.top === 'base1-4' && !hazy.ref.flag && hazy.rows.Colours.state === 'none' && /cannot be judged/i.test(hazy.rows.Colours.say), hazy.rows.Colours.say + ', turned ' + hazy.ref.turned + ', ' + hazy.ref.strength + ' as strong');
 
     const plain = await scanned(page, photo('base1-4', NEAR));
     s.check('a plain photo of one matches in every part and in its colours', Object.keys(plain.ref.parts).length === 4 &&
@@ -769,6 +783,11 @@ try {
   });
 
   await workThrough();
+  s.section('what it is, beside is it real');
+  const loud = reports.filter((x) => overclaimed(x).length), doubted = reports.filter((x) => Object.values(x.ref.parts).includes('differs'));
+  s.check('of every card above, no part is called this card\'s that its own checks doubt or could not see', reports.length > 60 && doubted.length > 8 && loud.length === 0,
+    loud.slice(0, 3).map((x) => x.top + ': "' + x.what + '" beside ' + overclaimed(x).map((p) => p + ' ' + x.ref.parts[p]).join(', ')).join(' | ') || reports.length + ' reports, ' + doubted.length + ' with a part in doubt');
+  s.check('and a part in doubt is named as one, with where to read about it', doubted.filter((x) => /this card's\./.test(x.what)).every((x) => /is not: see “Is it real\?”|are not: see “Is it real\?”/.test(x.what)), doubted.slice(0, 2).map((x) => x.what).join(' | '));
 } finally {
   await browser.close();
 }

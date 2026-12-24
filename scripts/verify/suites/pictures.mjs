@@ -42,7 +42,7 @@
  *
  * Every reading is written to test-results/verify/pictures.json.
  */
-import { artefact, launch, openApp, scan, serve, setAside, suite } from '../lib.mjs';
+import { artefact, launch, openApp, scan, serve, setAside, suite, textOf } from '../lib.mjs';
 import { cachedPicture, cardImage, DEGRADATIONS, FIXTURE_CARDS, installDegrade, lit, photo, reverseHolo, rng, scanOf, wornFoil } from '../fixtures.mjs';
 
 const s = suite('pictures');
@@ -222,7 +222,7 @@ try {
   // first time it runs on a machine: the page waits eight seconds for one, and
   // that is about the page, not about how fast this machine's network is.
   const wanted = await page.evaluate((ids) => [...new Set(ids.flatMap((id) => { const c = CARDS.find((k) => k.id === id); return [c, ...twinsOf(c)].flatMap((k) => officialPictures(k).slice(0, 2)); }))],
-    [...new Set([...FIXTURE_CARDS, ...TWINS.map(([id]) => id), ...UNLIMITED, JAPANESE, JAPANESE_1996])]);
+    [...new Set([...FIXTURE_CARDS, ...TWINS.map(([id]) => id), ...UNLIMITED, JAPANESE, JAPANESE_1996, 'base1-8', 'base3-5', 'base6-11', 'ecard1-94', 'ecard1-40', 'ecard1-6'])]);
   await Promise.all(Array.from({ length: 6 }, async () => { while (wanted.length) await cachedPicture(wanted.pop()).catch(() => {}); }));
 
   /** One flattened card through identify and lookCloser. `note` goes with it into the record. */
@@ -253,7 +253,10 @@ try {
   const products = await page.evaluate((ids) => ids.map((id) => [id, CARDS.find((c) => c.id === id).conditions.productId]), UNLIMITED);
   const askUnlimited = ask(await Promise.all(products.map(async ([id, product]) => [id, { source: await productPicture(product), note: 'unlimited' }])));
   const askWorn = ask([['base3-13', { source: await wornFoil('base3-13', 'base3-28'), note: 'foil gone' }], ['base5-4', { source: await wornFoil('base5-4', 'base5-21'), note: 'foil gone' }],
-    ['base3-13', { source: await wornFoil('base3-13', 'base3-28', { hidden: true }), note: 'foil and number gone' }]]);
+    ['base3-13', { source: await wornFoil('base3-13', 'base3-28', { hidden: true }), note: 'foil and number gone' }],
+    ['base3-5', { source: await wornFoil('base3-5', 'base6-11'), note: 'foil like that of its reprint' }]]);
+  const askBulbasaur = ask([['ecard1-94', {}], ['ecard1-94', { light: 'number' }]]);
+  const askMachamp = ask([['base1-8', { source: await productPicture(42425), note: 'the common print' }], ['base1-8', { note: 'the Shadowless print' }]]);
   const askMisread = ask([['base4-4', { misread: true }], ['sm12-241', { misread: true, turned: true }]]);
   const askTextGone = ask([[JAPANESE, { light: 'text' }], [ENGLISH, { light: 'text' }], ['base6-88', { light: 'text' }], ['swsh45-18', { light: 'text' }]]);
   const askNumberGone = ask([['swsh2-35', { light: 'number' }], ['base4-4', { light: 'number' }], ['base6-57', { light: 'number' }], [ENGLISH, { light: 'number' }]]);
@@ -309,9 +312,33 @@ try {
     kin['base1-4'].join() === 'base4-4,base6-3' && kin['base4-4'].includes('base1-4') && kin['base6-3'].includes('base4-4') && kin['swsh45-18'].join() === 'swsh2-35' &&
       kin['swsh2-35'].join() === 'swsh45-18' && kin[ENGLISH].includes(JAPANESE) && kin[JAPANESE].includes(ENGLISH) && kin['sm12-241'].length + kin['xy7-54'].length === 0,
     'Charizard ' + kin['base1-4'].join(' ') + '; Cinderace V ' + kin['swsh45-18'].join(' '));
-  const [muk, charizard, neither] = await askWorn, asked = (r) => !r.settled && r.look.ties.concat(r.top).includes(r.card);
+  const [muk, charizard, neither, gengar] = await askWorn, asked = (r) => !r.settled && r.look.ties.concat(r.top).includes(r.card);
   s.check('a holo whose foil is worn away is not taken for its plain copy in the same set: the number tells them apart', right(charizard) && (right(muk) || asked(muk)), [charizard, muk].map(tag).join('; '));
   s.check('and with the number gone as well it is asked for, not guessed: one of the two sells for several times the other', !neither.settled, tag(neither));
+  s.check('nor is a holo for its reprint in another set, where the light on its foil hides the picture and its number can be read: Gengar 5/62 of Fossil, not 11/110', right(gengar) && gengar.look.rivals.some((x) => x.id === 'base6-11'), tag(gengar));
+  const lit13 = await report(page, 'base3-5, its foil like that of its reprint', await photo('base3-5', { source: await wornFoil('base3-5', 'base6-11'), fill: 0.8, bg: 'dark' }));
+  const real13 = await textOf(page, '#sum-real');
+  s.check('of that card the report says what it could check and what it could not, once', lit13.settled && lit13.top === 'base3-5' && lit13.hidden.includes('art') && /the number are this card's\. The artwork could not be made out/.test(lit13.what) && /^Not checked\. Light on its foil hides/.test(real13), lit13.what + ' | ' + real13);
+  const bulbasaur = await askBulbasaur;
+  s.check('another picture of the same Pokémon under the next number of the set is no printing of it, its own number legible or not', bulbasaur.every((r) => right(r) && ![...r.look.ties, ...r.look.rivals.map((x) => x.id)].includes('ecard1-95')), bulbasaur.map(tag).join('; '));
+  const votes = await page.evaluate(async ({ url, v }) => {
+    // The two Charizards of Expedition, holo and plain, over a photo of the plain one. The tiles of the number line are made to lean to the holo, a little or a lot.
+    const [plain, holo] = ['ecard1-40', 'ecard1-6'].map((id) => CARDS.find((c) => c.id === id)), rect = await __degrade(await __verify.image(url), v, 1000), photo = layPhoto(rect);
+    const [A, B] = [layOver(photo, await officialPicture(plain)), layOver(photo, await officialPicture(holo))], was = layAgreement, out = {};
+    for (const lead of [0.15, 0.4]) {
+      layAgreement = (p, layer, x, y) => ((y + LAY_TILE / 2) / LAY_H >= LAY_STRIP ? (layer === B ? 0.9 : 0.9 - lead) : was(p, layer, x, y));
+      const r = tellApart(photo, A, B);
+      out[lead] = { margin: +r.margin.toFixed(2), byStrip: r.byStrip, strip: +r.strip.margin.toFixed(2), all: +r.all.margin.toFixed(2) };
+    }
+    layAgreement = was;
+    return out;
+  }, { url: server.fixtureUrl(await scanOf('ecard1-40')), v: DEGRADATIONS.find((d) => d.name === 'mild') });
+  s.check('a thin lead of the number line does not stand against the whole card, and a clear one does', votes[0.15].margin > 0.5 && !votes[0.15].byStrip && votes[0.15].strip < 0 && votes[0.4].margin < -0.3 && votes[0.4].byStrip, JSON.stringify(votes));
+  const [starter, sooner] = await askMachamp;
+  s.check('the starter deck\'s Machamp is Base Set 8/102, whichever of its two prints it is, and not another language\'s nor its reprint', right(starter) && right(sooner), [starter, sooner].map(tag).join('; '));
+  const machamp = await report(page, 'base1-8, the common print', await photo('base1-8', { source: await productPicture(42425), fill: 0.8, bg: 'dark' })), one8 = await page.evaluate(() => worthOffer().card.id);
+  const machamp2 = await report(page, 'base1-8, the Shadowless print', await photo('base1-8', { source: await scanOf('base1-8'), fill: 0.8, bg: 'dark' })), two8 = await page.evaluate(() => worthOffer().card.id);
+  s.check('and each print is offered at its own price, by the shadow of the picture frame', is(machamp, 'base1-8', 'Base Set', '8/102') && one8 === 'base1-8' && machamp2.top === 'base1-8' && two8 === 'tcg-107004' && dollars(machamp2) > 2 * dollars(machamp), machamp.figure + ' ' + one8 + '; ' + machamp2.figure + ' ' + two8);
   const unlimited = await askUnlimited, itself = (r) => r.top === r.card;
   s.check('an Unlimited Base Set card, the kind most people own, is taken for Base Set and not for its Base Set 2 reprint', unlimited.length === UNLIMITED.length && unlimited.every(itself),
     unlimited.map(tag).join('; '));
