@@ -4901,8 +4901,9 @@ function comparePrint(photo, picture, laid, marks, matte) {
   const colour = printColour(photo, layer, check);
   const lifts = colour ? colour.light.map((l) => l[1]) : [];
   const fair = colour && colour.tiles >= COLOUR_OFF.tiles && colour.vivid >= COLOUR_OFF.vivid && Math.min(...lifts) <= COLOUR_OFF.haze;
-  const drained = !!colour && colour.vivid >= COLOUR_OFF.vivid && Math.abs(colour.hues) < COLOUR_OFF.hues && colour.change < COLOUR_OFF.change;
-  const colourOff = drained ? 'weak' : !fair ? null
+  // Its colours do not go from place to place as the picture's do: it has none, or they are others.
+  const strange = !!colour && colour.vivid >= COLOUR_OFF.vivid && colour.hues < COLOUR_OFF.hues;
+  const colourOff = strange ? (colour.change < COLOUR_OFF.change ? 'weak' : 'turned') : !fair ? null
     : Math.abs(colour.turn) > COLOUR_OFF.turn || (Math.abs(colour.turn) > COLOUR_OFF.turn / 2 && Math.max(...lifts) - Math.min(...lifts) > COLOUR_OFF.uneven) ? 'turned'
       : colour.strength < (Math.min(...lifts) > COLOUR_OFF.veil ? COLOUR_OFF.sure : COLOUR_OFF).weak ? 'weak' : colour.strength > COLOUR_OFF.strong ? 'strong' : null;
   const sure = fair && Math.abs(colour.turn) <= COLOUR_OFF.sure.turn && colour.strength >= COLOUR_OFF.sure.weak && Math.min(...lifts) <= COLOUR_OFF.veil;
@@ -9152,8 +9153,9 @@ function wearSeen(result) {
 
 /** What this printing is worth in one condition. Near Mint is a price; the rest are estimates, and rounded like estimates. */
 function worthIn(o, condition) {
-  if (condition === 'NM' && !o.rough) return o.amount;
-  const v = o.amount * wornShares(o)[condition];
+  return condition === 'NM' && !o.rough ? o.amount : roughly(o.amount * wornShares(o)[condition]);
+}
+function roughly(v) {
   const step = v >= 1000 ? 50 : v >= 200 ? 10 : v >= 50 ? 5 : v >= 10 ? 1 : v >= 1 ? 0.1 : 0.01;
   return Math.max(0.01, Math.round(v / step) * step);
 }
@@ -9161,6 +9163,11 @@ function worthIn(o, condition) {
 /** The same, as it is written: to the cent where it is a price, about where it is an estimate. */
 function worthSaid(o, condition) {
   return (condition === 'NM' && !o.rough ? money : moneyAbout)(worthIn(o, condition), o.currency);
+}
+
+/** Between what the price has swung, rounded as the price itself is: "≈ $270" stood beside "anywhere from $64.58 to $266". */
+function swingSaid(o) {
+  return ['from', 'to'].map((end) => moneyAbout(roughly(o.swing[end]), o.currency).slice(2)).join(' to ') + ' since ' + asOf(o.swing.since).label;
 }
 
 /** How the price has moved over about this many days: a share, or null when the archive does not reach. */
@@ -9324,7 +9331,7 @@ function renderWorth(result) {
     notes.push('TCGplayer\'s latest figure, ' + money(o.jumped, o.currency) + ', is far from its usual level, so this is the middle of the last five.');
   }
   if (o.swing) {
-    notes.push('It has been anywhere from ' + money(o.swing.from, o.currency) + ' to ' + money(o.swing.to, o.currency) + ' since ' + asOf(o.swing.since).label +
+    notes.push('It has been anywhere from ' + swingSaid(o) +
       ', because so few copies sell: treat it as rough, and look at what copies sold for.');
   }
   if (o.old) notes.push('No newer figure has come since, so hardly any copies are selling: treat it as rough, and look at what copies sold for.');
@@ -9914,12 +9921,12 @@ async function analyzePhoto(file, onStep, opts) {
       const fits = det && det.method === 'contour' &&
         Math.abs(det.measuredAspect - CARD_ASPECT) / CARD_ASPECT <= GROSS_DEVIATION;
       const first = await analyzeSource(source, onStep, fits ? { ...options, corners: det.corners, measured: det } : { ...options, ...region });
-      const better = rescueFrame(source, first);
+      const better = await rescueFrame(source, first);
       return better ? analyzeSource(source, onStep, { ...options, corners: better.corners, measured: better.measured, framedBy: better.framedBy }) : first;
     }
   }
   const first = await analyzeSource(source, onStep, opts);
-  const better = options.corners ? null : rescueFrame(source, first);
+  const better = options.corners ? null : await rescueFrame(source, first);
   return better ? analyzeSource(source, onStep, { ...options, corners: better.corners, measured: better.measured, framedBy: better.framedBy }) : first;
 }
 
@@ -9969,6 +9976,18 @@ function cornersApart(a, b) {
   return a.reduce((sum, c, i) => sum + Math.hypot(c.x - b[i].x, c.y - b[i].y), 0) / a.length;
 }
 
+/** Is a picture cut to the card: a scan, a screenshot, a seller's photo? */
+const cutToCard = (w, h) => Math.abs(w / h - CARD_ASPECT) / CARD_ASPECT <= ASPECT_TOLERANCE.nominal;
+
+/** The frame of a card that fills its picture: all of it, or the largest card that fits in its middle. */
+function fillingFrame(w, h) {
+  const ch = cutToCard(w, h) ? h : Math.min(h, w / CARD_ASPECT), cw = cutToCard(w, h) ? w : ch * CARD_ASPECT, x = (w - cw) / 2, y = (h - ch) / 2;
+  return [{ x, y }, { x: x + cw - 1, y }, { x: x + cw - 1, y: y + ch - 1 }, { x, y: y + ch - 1 }];
+}
+
+/** Does this reading know a card's name? Never mind how good the match is: the official picture has to say so too (lookCloser). */
+const nameKnown = (id) => !!id.candidates[0] && (id.candidates[0].nameProbability || 0) >= CONFIDENT_PROBABILITY;
+
 /**
  * A frame for a photo whose outline was not found surely enough to go ahead on:
  * the first with a known card on it, held against that card's official picture.
@@ -9976,22 +9995,28 @@ function cornersApart(a, b) {
  *
  * It used to ask at once. Of 56 photos of cards lying small, to one side or at
  * a slant it asked on 17, and on 15 of those the outline it asked about was
- * right.
+ * right. And a picture that is nothing but card has no outline at all: it asked
+ * about a rectangle in the middle of it, and whoever said yes was told that
+ * there was no card.
  */
 async function frameByCard(source, detection) {
-  const tried = [];
+  const W = source.width, H = source.height, near = Math.hypot(W, H) * 0.02, filling = fillingFrame(W, H), tried = [];
   if (detection) tried.push(detection.corners);
-  for (const o of outlines(source)) if (!tried.some((c) => cornersApart(c, o.corners) < Math.hypot(source.width, source.height) * 0.02)) tried.push(o.corners);
-  for (const corners of tried.slice(0, 5)) {
+  for (const o of outlines(source)) if (!tried.some((c) => cornersApart(c, o.corners) < near)) tried.push(o.corners);
+  const cut = cutToCard(W, H);
+  for (const corners of cut ? [filling, ...tried.slice(0, 5)] : [...tried.slice(0, 5), filling]) {
     await yieldToPaint();
     const id = identify(rectifyCard(source, corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), 5);
-    if (!namePick(id.candidates)) continue;
+    // A picture with a card's shape is worth asking the official pictures about whatever its match.
+    if (!nameKnown(id) && !(cut && corners === filling)) continue;
     const look = await lookCloser(id, 5);
     // With no picture to be had, a match that needs none.
-    if (look && look.confirmed ? true : (!look || !look.fetched) && id.candidates[0].score >= CONFIDENT_MATCH) return corners;
+    if (look && look.confirmed ? true : (!look || !look.fetched) && namePick(id.candidates)) return corners;
   }
   // Nobody's front. The best of them may still be a back.
-  if (tried.length && (await compareBack(rectifyCard(source, tried[0], RECTIFIED_WIDTH, RECTIFIED_HEIGHT))).state !== 'unread') return tried[0];
+  for (const corners of [tried[0], cut && filling].filter(Boolean)) {
+    if ((await compareBack(rectifyCard(source, corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT))).state !== 'unread') return corners;
+  }
   return null;
 }
 
@@ -10038,14 +10063,15 @@ function snapFrame(corners, look, turned) {
  * frame lands on the artwork window or an inner panel and the match scores
  * 0.66 to 0.70, while the right frame scores 0.80 to 0.97 — so the match score
  * is the arbiter. The candidates are the whole-photo detection, the outlines
- * the wider search finds, and the whole image itself when the photograph is
- * card-shaped (a crop or a screenshot of a card). Nothing changes unless one of them clears CONFIDENT_MATCH; a card
- * that is simply not in the build clears it with none of them.
+ * the wider search finds, and the card that fills the whole picture (a crop, a
+ * screenshot). Nothing changes unless one of them clears CONFIDENT_MATCH, or is
+ * sure of a name and far better, or the official picture bears it out; a card
+ * that is simply not in the build does none of that with any of them.
  */
-function rescueFrame(source, result) {
+async function rescueFrame(source, result) {
   const top = result && result.candidates && result.candidates[0];
   const confirmed = !!result && (result.report.signals || []).some((x) => x.id === 'reference' && x.status === 'ok');
-  if (!top || top.score >= CONFIDENT_MATCH || top.confirmed || confirmed) return null;
+  if (!top || top.score >= CONFIDENT_MATCH || top.confirmed || confirmed || result.shownBack) return null;
   const W = source.width, H = source.height;
   const quads = [];
   try {
@@ -10053,13 +10079,10 @@ function rescueFrame(source, result) {
     if (blind && blind.method === 'contour') quads.push({ corners: blind.corners, measured: blind });
   } catch { /* nothing to offer */ }
   for (const o of outlines(source).slice(0, 3)) quads.push({ corners: o.corners, measured: null, framedBy: 'search' });
-  if (H > W && Math.abs(W / H - CARD_ASPECT) / CARD_ASPECT <= ASPECT_TOLERANCE.nominal) {
-    quads.push({ corners: [{ x: 0, y: 0 }, { x: W - 1, y: 0 }, { x: W - 1, y: H - 1 }, { x: 0, y: H - 1 }],
-      measured: null, framedBy: 'image' });
-  }
+  quads.push({ corners: fillingFrame(W, H), measured: null, framedBy: 'image' });
   const was = result.sourceCorners || [];
   const diag = Math.hypot(W, H), tried = [];
-  let best = null;
+  let best = null, likely = null;
   for (const q of quads) {
     const moved = was.length === 4 ? q.corners.reduce((m, c, i) => m + Math.hypot(c.x - was[i].x, c.y - was[i].y), 0) / 4 : diag;
     if (moved < diag * 0.02 || tried.some((t) => cornersApart(t, q.corners) < diag * 0.02)) continue;   // a frame already tried
@@ -10067,9 +10090,25 @@ function rescueFrame(source, result) {
     let id;
     try { id = identify(rectifyCard(source, q.corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), 3); } catch { continue; }
     const score = id.candidates[0] ? id.candidates[0].score : 0;
-    if (score >= CONFIDENT_MATCH && score > top.score && (!best || score > best.score)) best = { ...q, score };
+    if (score <= top.score) continue;
+    if (score >= CONFIDENT_MATCH) { if (!best || score > best.score) best = { ...q, score }; }
+    // A picture with a card's shape is worth asking the official pictures about whatever its match.
+    else if ((nameKnown(id) || (q.framedBy === 'image' && cutToCard(W, H))) && (!likely || score > likely.score)) likely = { ...q, score, id };
   }
-  return best;
+  if (best) return best;
+  if (likely) {
+    // Without a picture to bear it out (out of reach, or all foil) it settles nothing, but
+    // a name it is sure of is a better one to ask the reader about than a stranger's.
+    if (nameKnown(likely.id) && likely.score >= top.score + 0.15) return likely;
+    const look = await lookCloser(likely.id, 5);
+    if (look && look.confirmed) return likely;
+  }
+  // No front in any of them. A back has a panel of its own to be taken for the card.
+  for (const q of quads.filter((q) => tried.includes(q.corners))) {
+    await yieldToPaint();
+    if ((await compareBack(rectifyCard(source, q.corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT))).state !== 'unread') return q;
+  }
+  return null;
 }
 
 /** The pipeline from a decoded frame on, shared by the file and camera paths. */
@@ -10815,7 +10854,7 @@ function renderSummary(result, chosen) {
       (pct ? ' <span class="move ' + (pct > 0 ? 'up' : 'down') + '">' + (pct > 0 ? '▲ ' : '▼ ') + Math.abs(pct) + '% in 30 days</span>' : '') + '</span>' +
       '<span class="say small">' + escapeHtml(
         (o.old ? 'A rough figure: the last one is from ' + asOf(o.old).label + '. '
-          : o.swing ? 'A rough figure: it has been anywhere from ' + money(o.swing.from, o.currency) + ' to ' + money(o.swing.to, o.currency) + ' since ' + asOf(o.swing.since).label + '. '
+          : o.swing ? 'A rough figure: it has been anywhere from ' + swingSaid(o) + '. '
             : o.still ? 'A rough figure: it has not moved since ' + asOf(o.still).label + ', so hardly any sell. ' : '') +
         (c !== 'NM' ? 'An estimate: near mint it is ' + worthSaid(o, 'NM') + '.'
           : !worn ? 'A lightly played copy is nearer ' + worthSaid(o, 'LP').slice(2) + '.'
@@ -11065,15 +11104,15 @@ async function checkBack(source) {
       ({ subject, rigid: slab } = classifySubject(source, det));
     }
   } catch { /* said below */ }
-  if (!corners) return unread('The edges of the card were not found in that photo. Lay it on something plain and dark, or light, and fill the frame.');
   const read = (corners) => compareBack(rectifyCard(source, corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), { source, corners, subject, slab });
-  let back = await read(corners);
+  let back = corners ? await read(corners) : unread('The edges of the card were not found in that photo. Lay it on something plain and dark, or light, and fill the frame.');
   // Before it is called no back at all, the other outlines there are: of 40 photos of backs on four tables one outline failed 4, a wooden desk's, and these found them all.
-  for (const o of back.state === 'unread' ? outlines(source).slice(0, 3) : []) {
-    if (cornersApart(corners, o.corners) < Math.hypot(source.width, source.height) * 0.02) continue;
+  // And the whole of a picture that is cut to the card, which has none.
+  for (const other of back.state === 'unread' ? [...outlines(source).slice(0, 3).map((o) => o.corners), fillingFrame(source.width, source.height)] : []) {
+    if (corners && cornersApart(corners, other) < Math.hypot(source.width, source.height) * 0.02) continue;
     await yieldToPaint();
-    const other = await read(o.corners);
-    if (other.state !== 'unread') { back = other; break; }
+    const got = await read(other);
+    if (got.state !== 'unread') { back = got; break; }
   }
   return back;
 }
@@ -13999,6 +14038,7 @@ function cardOutline(det) {
 }
 
 function defaultCorners(w, h) {
+  if (cutToCard(w, h)) return fillingFrame(w, h);
   let ch = h * 0.78;
   let cw = ch * CARD_ASPECT;
   if (cw > w * 0.9) { cw = w * 0.9; ch = cw / CARD_ASPECT; }
@@ -14309,7 +14349,7 @@ async function analyseAligned() {
     const measured = ALIGN.autoFramed && !userPlaced ? ALIGN.detection : null;
     let result = await analyzeSource(source, renderSteps, { corners, userPlaced, measured });
     if (ALIGN.autoFramed && !userPlaced) {
-      const better = rescueFrame(source, result);
+      const better = await rescueFrame(source, result);
       if (better) {
         ALIGN.corners = better.corners.map((c) => ({ x: c.x, y: c.y }));
         ALIGN.detected = better.corners.map((c) => ({ x: c.x, y: c.y }));

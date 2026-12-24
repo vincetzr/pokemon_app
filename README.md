@@ -36,15 +36,21 @@ harder. The grades were measured on scans of real cards that PSA had graded.
 | 101 cards in 18 kinds of trouble, 606 photos | 606 | 603 | 0 |
 | one card from each of 201 sets, from sellers' pictures | 195 | 193 | 0 |
 | lying off to one side, small, or tilted, 56 photos | 56 | 56 | 0 |
+| scans of real cards that PSA had graded, laid on a table | 526 of 536 | 464 | 0 |
 
-Five of the six misses are Trainer Kit cards that share one picture with others of the kit; there the page asks instead of guessing. Without a
-network it matches by artwork alone, and settles only cards whose artwork was never reprinted. Where no card can be made out it says so.
+Five of the misses in the second row are Trainer Kit cards that share one picture with others of the kit; there the page asks instead of guessing, as
+it did for all ten in the last. Without a network it matches by artwork alone, and settles only cards whose artwork was never reprinted. Where no card
+can be made out it says so.
 
-Two things on old cards decide most of the price, and it reads both:
+Some small things decide most of the price, and it looks for them:
 
 - **The 1st Edition stamp.** Seen on 523 of 524 photos of stamped cards; never claimed on 724 photos of cards without one.
 - **Base Set or Base Set (Shadowless).** Every publisher's scans of Base Set are of the rare Shadowless print, so the page uses TCGplayer's own
   picture of the common one. 40 of 40 common, 24 of 24 Shadowless and 16 of 16 Base Set 2 cards came out right.
+- **Holo or not.** Jungle to Skyridge print the same picture twice, as a holo and as a plain card under another number. The number decides. Where it
+  cannot be read, foil in plain sight does; no foil in sight does not, and the page asks. Of 80 real cards with such a twin 72 were settled, all rightly.
+- **Reverse holos of 2004 to 2007** have the set's logo on the artwork, which no published picture shows. Seen on 23 of 28, never claimed on 83 others.
+- **A shop's or an event's stamp** on a card that was also sold with one is told as that, and that release's price is shown.
 
 ### What is it worth
 
@@ -73,21 +79,30 @@ The photo is compared with the official picture part by part: artwork, name, att
 What does not match is outlined, down to a single word or figure, and the enlarged view switches between the card and the official picture at the
 same zoom. Before anything is doubted, another publisher's picture of the card is asked.
 
-| simulated | flagged |
-|---|---|
-| genuine cards in 18 kinds of trouble and seven lights (152 photos) | 0 |
-| genuine cards under five foil patterns (252 photos) | 0 |
-| genuine cards with dust, hairs, scratches, glints or creases (303 photos) | 0 |
-| genuine cards with a rainbow of light over all of them (51 photos) | 4 |
-| genuine cards with a finger over the edge (50 photos) | 3 |
-| another Pokémon's name | 98% |
-| attack text moved by 0.7 mm, or squeezed by 4% | 94% |
-| another card's number line | 92% |
-| another card's HP | 76% |
-| one word of the text replaced / three or four letters | 71% / 70% |
-| colours turned by 50° / 25° | 90% / 66% |
-| colours half as strong | 40% |
-| **text one pixel bolder, or a copy a fifth as sharp** | **not detected** |
+Real cards first, 536 scans of English ones that PSA had graded, from worn out to perfect. The page told 19 of them to look closer, five of those
+rightly: three have an autograph across the print and two are German. The other 14, or 3 in 100, were foil that lies differently from the official
+picture's, scans with a tint, and one card whose publisher shows the Japanese print. Of 534 of their backs none was doubted. The last of the rules
+were set with these fronts in view, so expect a few more on yours.
+
+Then altered ones: simulated photos of official and sellers' pictures of 101 cards, and the same done to 51 of the real ones, scratches and all.
+
+| what was done to the card | told, on simulated photos | told, on real cards |
+|---|---|---|
+| nothing, in 18 kinds of trouble and seven lights (505 photos) | 0 | |
+| nothing, under five foil patterns (1,010 photos) | 1 | |
+| nothing, with dust, hairs, scratches, glints or creases (606 photos) | 0 | |
+| nothing, with a rainbow of light over all of it (202 photos) | 5 | |
+| nothing, with a finger over the edge (303 photos) | 8 | |
+| another Pokémon's name | 95% | 76% |
+| attack text moved by 0.7 mm, or squeezed by 4% | 91% | 87% |
+| another card's number line | 90% | 27% |
+| another card's HP | 56% | |
+| one word of the text replaced / three or four letters | 70% / 63% | 39% |
+| another card's artwork over two fifths / a quarter of its width | | 60% / 29% |
+| printed in black and white, or with 15% of its colour | | 100% |
+| colours turned by 50° / 25° | 83% / 52% | |
+| colours half as strong | 15% | |
+| **text one pixel bolder, or a copy a fifth as sharp** | **not detected** | |
 
 A card with another's artwork pasted in is taken for neither. So the page catches altered cards and poor copies. **It does not catch a copy printed
 from a good scan, and it never calls a card genuine from a photo.** Paper is what copies get wrong, and only the person holding the card can check
@@ -206,8 +221,8 @@ does not have.
   does, the page says so and concludes nothing.
 - **The odd wrong picture.** About one catalogue card in 200 is shown by its publisher with another printing's picture. Those are asked about, or
   not found.
-- **Japanese cards** are covered in part: 1,652 of them, from ten sets. A card in any other language is recognised by its artwork, called "in another
-  language", and not priced.
+- **Japanese cards** are covered in part: 1,652 of them, from ten sets, and without a grade. A card in any other language is recognised by its
+  artwork, called "in another language", and not priced.
 - **Double cards** such as LEGEND halves are photographed sideways by their publishers and are not matched.
 - **A card cut off by the edge of the photo** by more than a few percent is not recognised. The page asks for the whole card.
 - **Holding a card too close.** Past about nine tenths of the frame nothing of the table is left to tell the card from, and the viewfinder asks for

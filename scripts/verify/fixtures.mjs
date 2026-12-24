@@ -142,6 +142,18 @@ export async function photo(id, opts = {}) {
   });
 }
 
+/** A card cut out of its photo to the edge, as sellers and scanners do; `bars` leaves the rim of the holder it lies in. `id` 'back' is the back of any. */
+export async function cutOut(id, { bars = false } = {}) {
+  const [w, h, left, top, cw, tone] = bars ? [1150, 1590, 30, 20, 1092, 60] : [1000, 1400, 0, 0, 1000, 10];
+  const picture = id === 'back' ? join(DOCS, 'pictures', bars ? 'back-2.webp' : 'back-1.webp') : cardImage(id);
+  return cached(keyOf('cut-' + id, { w, h, left, top, cw, tone, v: 1 }) + '.jpg', async (out) => {
+    const rim = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="rgb(${tone},${tone},${tone + 4})"/>` +
+      `<rect x="2" y="0" width="3" height="${h}" fill="#8a8a92"/><rect x="${w - 6}" y="0" width="3" height="${h}" fill="#77777f"/><rect x="0" y="4" width="${w}" height="2" fill="#6a6a70"/></svg>`);
+    const card = await sharp(picture).resize(cw, Math.round(cw * 88 / 63), { fit: 'fill' }).png().toBuffer();
+    await sharp(rim).composite([{ input: card, left, top }]).blur(0.8).jpeg({ quality: 90 }).toFile(out);
+  });
+}
+
 /* ------------------------------------------------------------------------ */
 /* Wear: flattened cards with known damage                                    */
 /* ------------------------------------------------------------------------ */

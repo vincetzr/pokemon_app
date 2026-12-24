@@ -132,7 +132,8 @@ try {
    */
   async function pick(query, row, { wait = true } = {}) {
     await openDetails(page);
-    await page.evaluate(() => { for (const el of document.querySelectorAll('#search-results > *')) el.dataset.before = ''; });
+    // The shape chosen for the card in a photo stays with it (pairing.mjs). The cards priced here share one photo and are to be taken for as many cards.
+    await page.evaluate(() => { WORTH.photo = null; for (const el of document.querySelectorAll('#search-results > *')) el.dataset.before = ''; });
     await page.fill('#search', query);
     const hit = page.locator('#search-results .cand:not([data-before])').filter({ hasText: row }).first();
     if (await hit.waitFor({ timeout: 5000 }).then(() => true, () => false)) await hit.evaluate((b) => b.click());
@@ -447,6 +448,23 @@ try {
   await nextVisit();
   p = await charizard();
   s.check('and one that moves every week is not', !/not moved|since \d/.test(p.note), p.note.slice(0, 130));
+  // "≈ $270" stood beside "anywhere from $64.58 to $266": the one was rounded and the other was not.
+  const swung = [...ARCHIVE].filter(([id, c]) => Object.keys(c.printings).some((n) => {
+    const w = readings(id, n).slice(-13).map((q) => q.amount).sort((a, b) => a - b);
+    return w.length >= 8 && w[w.length - 1] >= 60 && w[Math.floor(0.8 * w.length)] >= w[Math.floor(0.2 * w.length)] * 1.8;
+  })).map(([id]) => id).slice(0, 80);
+  const ranged = await page.evaluate(async (ids) => {
+    const out = [];
+    for (const id of ids) {
+      const card = CARDS.find((c) => c.id === id);
+      if (card) for (const o of buildOffers(card, [card], [await archivedPrices(card)], null)) if (o.swing) out.push({ id, now: worthSaid(o, 'NM'), range: swingSaid(o) });
+    }
+    return out;
+  }, swung);
+  const figures = (t) => [...t.matchAll(/\$([\d,]+(?:\.\d+)?)/g)].map((m) => Number(m[1].replace(/,/g, '')));
+  const outside = ranged.filter((o) => { const [low, high] = figures(o.range), [now] = figures(o.now); return !(low <= now && now <= high); });
+  s.check('a rough price lies within the range given beside it, in the same round figures', ranged.length >= 30 && !outside.length,
+    ranged.length + ' printings' + (outside.length ? ', outside: ' + outside.slice(0, 3).map((o) => o.id + ' ' + o.now + ' in ' + o.range).join('; ') : ', e.g. ' + (ranged[0] || {}).now + ' in ' + (ranged[0] || {}).range));
   const away = (q) => Math.abs(Date.parse(q.date) - Date.parse(dayAfter(TODAY, -30)));
   const month = zard.reduce((best, q) => (away(q) < away(best) ? q : best));
   const rose = Math.round((market('base1-4', 'holofoil') / month.amount - 1) * 100), shown = /([▲▼]) (\d+)% in 30 days/.exec(p.move);

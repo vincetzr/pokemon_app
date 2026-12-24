@@ -23,7 +23,7 @@
  *    the photo, says where the card's corners are (snapFrame).
  */
 import { CARDS_DIR, RESULTS_DIR, launch, openApp, scan, serve, setAside, suite } from '../lib.mjs';
-import { background, photo } from '../fixtures.mjs';
+import { background, cutOut, photo } from '../fixtures.mjs';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -45,6 +45,42 @@ try {
     s.check(id + ' scanned as a bare card image is read as itself, with a score that settles it',
       top && top.id === id && top.score >= 0.8, top ? top.id + ' score ' + top.score.toFixed(3) + ' p ' + top.probability.toFixed(3) : r.outcome);
   }
+
+  // No edge is found on these, and the whole picture was not tried: the reader was asked about a rectangle in the
+  // middle of it, and whoever said yes was told that there was no card, or given another one.
+  for (const [id, bars, how] of [['sv3pt5-6', false, 'cut to its edges'], ['swsh45-18', true, 'cut to the rim of its holder']]) {
+    const r = await scan(page, await cutOut(id, { bars })), top = r.summary && r.summary.top[0];
+    s.check(id + ' ' + how + ' is read as itself, without a question about where it is', r.outcome === 'report' && !r.asked && top.id === id && top.score >= 0.64,
+      r.asked ? 'asked, then ' + (top ? top.id : r.outcome) : top ? top.id + ' score ' + top.score.toFixed(3) : r.outcome);
+  }
+  // A name the reading is sure of, on a match too weak to go by. What was framed before said a stranger's.
+  const better = await page.evaluate(async (url) => {
+    const source = imageDataFromImg(await loadImage(await (await fetch(url)).blob())), W = source.width, H = source.height, x = (q) => q.x / W, y = (q) => q.y / H;
+    const inside = [{ x: W * 0.12, y: H * 0.1 }, { x: W * 0.88, y: H * 0.1 }, { x: W * 0.88, y: H * 0.55 }, { x: W * 0.12, y: H * 0.55 }];
+    const of = (q) => { const c = identify(rectifyCard(source, q, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), 3).candidates; return c; };
+    const before = of(inside), got = await rescueFrame(source, { candidates: before, report: { signals: [] }, sourceCorners: inside });
+    return { before: before[0].card.id, corners: got && got.corners.map((q) => [x(q), y(q)]), by: got && got.framedBy, after: got && of(got.corners)[0].card.id, score: got && got.score,
+      back: await rescueFrame(source, { candidates: before, report: { signals: [] }, sourceCorners: inside, shownBack: true }) };
+  }, server.fixtureUrl(await cutOut('sv3pt5-6')));
+  s.check('a frame on a panel of it is given up for the whole picture, whose card is known', better.before !== 'sv3pt5-6' && better.after === 'sv3pt5-6' && !!better.corners, JSON.stringify(better).slice(0, 220));
+  s.check('but not where the photo is known to show a back', better.back === null);
+  // The same with a back: by itself, and through the button that asks for one.
+  const backs = [];
+  for (const bars of [false, true]) {
+    await page.evaluate(() => { LAST_RESULT = null; });          // with no front before it that it could be the back of
+    const r = await scan(page, await cutOut('back', { bars }));
+    backs.push((r.asked ? 'asked, ' : '') + (r.outcome === 'report' ? await page.evaluate(() => document.getElementById('sum-name').textContent) : r.outcome));
+  }
+  s.check('a back cut to its edges is known for a back, without a question', backs.every((said) => said === 'The back of a card'), backs.join(' | '));
+  await scan(page, await cutOut('sv3pt5-6'));
+  const joined = [];
+  for (const bars of [false, true]) {
+    await page.evaluate(() => { LAST_RESULT.back = null; });
+    await page.setInputFiles('#file-back', await cutOut('back', { bars }));
+    await page.waitForFunction(() => LAST_RESULT.back && !document.getElementById('btn-back').disabled, null, { timeout: 60000 });
+    joined.push(await page.evaluate(() => LAST_RESULT.back.state));
+  }
+  s.check('and is read through "Check the back too"', joined.every((state) => state === 'match'), joined.join(' | '));
 
   s.section('the pile reads an off-centre card the way the library button does');
   /** The pile's own pipeline on one photo, read directly. */
