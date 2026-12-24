@@ -4069,7 +4069,8 @@ const LAMP_LIFT = 18;
  */
 function printDifferences(photo, layer, check, marks) {
   if (!check.gain) return [];
-  const poor = new Map(check.tiles.filter((t) => t.v < PRINT.poor && !onFrame(t) && !dimmed(t) && !(marks && marks(t))).map((t) => [t.x + ',' + t.y, t]));
+  const dim = dimmedIn(layer, check);
+  const poor = new Map(check.tiles.filter((t) => t.v < PRINT.poor && !onFrame(t) && !dim.has(t) && !(marks && marks(t))).map((t) => [t.x + ',' + t.y, t]));
   const patches = [], covers = layCover(photo, layer, check);
   while (poor.size) {
     const [first] = poor.keys(), queue = [poor.get(first)], patch = [];
@@ -4172,22 +4173,37 @@ const PRINT = { poor: 0.6, patch: 4, print: 12, kept: 0.35, rim: 0.3 };
  * version than the picture, and a pasted piece is still found on 9 cards in 10
  * when it is two fifths of the card wide, on 2 in 3 when it is a quarter.
  */
-function foilOnly(patch, layer) {
+function foilOnly(patch, layer, matte) {
   if (!layer.light || partAt(patch.down) !== 'art') return false;
-  return patch.tiles < FOIL.tiles || Math.sqrt(patch.at.reduce((sum, t) => sum + t.lit * t.lit, 0) / patch.tiles) < FOIL.light;
+  return patch.tiles < (matte ? FOIL.tiles : FOIL.foiled) || Math.sqrt(patch.at.reduce((sum, t) => sum + t.lit * t.lit, 0) / patch.tiles) < FOIL.light;
 }
-/** In the artwork a patch this small may be one large star; and so far from the brightness it should have, on a scale of 255, a patch may be and differ by its foil alone. */
-const FOIL = { tiles: 6, light: 22 };
+/**
+ * In the artwork a patch this small may be one large star; and so far from the
+ * brightness it should have, on a scale of 255, a patch may be and differ by its
+ * foil alone. Where the artwork may be foil, a larger patch may: of the 12 genuine
+ * cards still doubted for theirs, 9 were doubted for 17 tiles or fewer, and the
+ * two with more had an autograph across them.
+ */
+const FOIL = { tiles: 6, foiled: 18, light: 22 };
+/** Is the artwork of this card surely not foil? A common of an ordinary set. (No list says which rares are holos, and promos are anything.) */
+const matteArt = (card) => /^(?:Common|Uncommon)$/.test(card.rarity || '') && /^\d+$/.test(String(card.number || '')) && !/(?:p|promo)$/i.test(String(card.setId || ''));
 
 /**
- * Is this tile in a reflection? A foil card turns dark in bands, and the words
- * in one go with it: they are hidden, not different. Of the words and the number
- * line only: on 1,587 genuine cards one in three places doubted there was over 45
- * darker, on a scale of 255, than the rest of the card says it should be, and of
- * 184 cards with a word, a number or the text itself altered none was. Another
- * card's name brings a background of its own, so the name line is left alone.
+ * Which tiles are in a reflection? A foil card turns dark in bands, and the
+ * words in one go with it: they are hidden, not different. Of the words and the
+ * number line only: on 1,587 genuine cards one in three places doubted there was
+ * over 45 darker, on a scale of 255, than the rest of the card says it should
+ * be, and of 184 cards with a word, a number or the text itself altered none
+ * was. Another card's name brings a background of its own, so the name line is
+ * left alone. So does another card's number line, but a reflection does not end
+ * exactly where that begins: dark there and not just above it, it is print.
  */
-const dimmed = (t) => t.lit < -45 && ['text', 'strip'].includes(partAt(t.down));
+const DIM = { dark: -45, above: -25 };
+function dimmedIn(layer, check) {
+  const dark = (part) => check.tiles.filter((t) => t.lit < DIM.dark && partAt(t.down) === part), strip = dark('strip'), above = Math.floor(LAY_STRIP * LAY_H) - LAY_TILE - 2;
+  const band = strip.filter((t) => layLit(layer, t.x, above) < DIM.above).length * 2 >= strip.length;
+  return new Set([...dark('text'), ...(band ? strip : [])]);
+}
 
 /** Is this tile on the frame of the card, at its sides or its top? Nothing is printed there but the frame, and on a foil card the frame glitters. */
 function onFrame(t) {
@@ -4365,6 +4381,13 @@ const SLIP = { w: 30, h: 16, step: [10, 5], rim: [58, 28, 40], reach: 3, poor: 0
  * the hues, or drain the colour while leaving the light and dark alone. So two
  * figures are left that mean something in words: how many degrees the colours
  * are turned, and how strong they are beside the official ones.
+ *
+ * A copy without any colour slips through that: fitted channel by channel, the
+ * greys of a black and white Charizard come out as red and yellow, at 0.71 of
+ * the strength. So a third figure is taken from the photo as it is, `hues`: how
+ * far the balance of red, green and blue changes from place to place, beside how
+ * far it does on the picture. A lamp shifts that balance by the same everywhere,
+ * so it changes nothing; the veil a haze lays over it is taken off first.
  */
 function printColour(photo, layer, check) {
   if (!layer.rgb) layer.rgb = pictureThrough(picturePixels(layer.picture), layer.map, true).rgb;
@@ -4409,9 +4432,15 @@ function printColour(photo, layer, check) {
     if (!(own > 0)) return null;
     w = argued(pairs.map(([a, b]) => Math.hypot(a[0] - (re * b[0] - im * b[1]) / own, a[1] - (im * b[0] + re * b[1]) / own)));
   }
+  const veil = Math.max(0, Math.min(...light.map((l) => l.lift)));
+  const balance = (c, off) => { const [r, g, b] = c.map((v) => Math.max(1, v - off) + 12); return [Math.log(r / g), Math.log(b / g)]; };
+  const sides = [points.map((p) => balance(p.mine, veil)), points.map((p) => balance(p.own, 0))];
+  const [mean, mean2] = sides.map((q) => [0, 1].map((k) => q.reduce((n, v) => n + v[k], 0) / q.length));
+  let shared = 0, whole = 0;
+  sides[0].forEach((a, i) => { for (const k of [0, 1]) { const d = sides[1][i][k] - mean2[k]; shared += (a[k] - mean[k]) * d; whole += d * d; } });
   // A card with hardly any colour on it cannot be asked what colour it is.
   const vivid = Math.sqrt(pairs.reduce((sum, [, b]) => sum + b[0] * b[0] + b[1] * b[1], 0) / pairs.length);
-  return { turn: Math.atan2(im, re) * 180 / Math.PI, strength: Math.hypot(re, im) / own, vivid, tiles: points.length,
+  return { turn: Math.atan2(im, re) * 180 / Math.PI, strength: Math.hypot(re, im) / own, hues: whole > 0 ? shared / whole : 1, vivid, tiles: points.length,
     light: light.map((l) => [l.gain, l.lift]) };
 }
 
@@ -4507,10 +4536,10 @@ function twinsOf(card) {
  */
 function pickLaid(photo, laid, bar) {
   const { margin, weight } = bar || LOOK;
-  // A holo and its plain twin, of one set and under two numbers. With the number unread, foil in plain sight says holo; no foil in sight says nothing:
+  // In those sets, a holo and its plain twin under two numbers. With the number unread, foil in plain sight says holo; no foil in sight says nothing:
   // of 48 real holos 11 looked more like the plain card, by up to 0.32, where the usual one stood 0.34 the other way. On the e-Reader cards foil says
   // nothing either, for a plain card's reverse foil shines like the holo's.
-  const enough = (p, q) => (!p.setId || p.setId !== q.setId || p.number === q.number ? margin : /^ecard/.test(family(p)) || parseInt(p.number, 10) > parseInt(q.number, 10) ? Infinity : Math.max(margin, LOOK.foil));
+  const enough = (p, q) => (!PLAIN_TWINS.test(family(p)) || p.setId !== q.setId || p.number === q.number ? margin : /^ecard/.test(family(p)) || parseInt(p.number, 10) > parseInt(q.number, 10) ? Infinity : Math.max(margin, LOOK.foil));
   let best = laid[0];
   const apart = (p, q) => tellApart(photo, p.layer, q.layer, variesOf(p.entry.card, q.entry.card));
   for (const other of laid.slice(1)) if (apart(best, other).margin < 0) best = other;
@@ -4792,21 +4821,26 @@ const PART_READ = { tiles: 8, share: 0.45, slipped: 0.2 };
  * between those (`sure`) and these nothing is said of the colours either way,
  * but for a card whose blacks are pale too, past `veil`: a cheap print is both
  * at once, and none of the genuine ones was.
+ *
+ * `hues` is for a print with next to no colour (see printColour): 521 of those
+ * cards, 119 of them under a veil or a haze as well, had 0.24 of the picture's or
+ * more; the same cards drained to grey 0.03 or less under any light, and drained
+ * to 15% of their colour 0.2 or less.
  */
-const COLOUR_OFF = { turn: 12, weak: 0.58, strong: 1.45, uneven: 100, tiles: 200, vivid: 12, haze: 60, veil: 32, sure: { turn: 9, weak: 0.72 } };
+const COLOUR_OFF = { turn: 12, weak: 0.58, hues: 0.2, strong: 1.45, uneven: 100, tiles: 200, vivid: 12, haze: 60, veil: 32, sure: { turn: 9, weak: 0.72 } };
 
 /** Up to this much of the card, 14 mm by 7, a difference is one place and not a part that is wrong. */
 const SMALL = { w: 0.22, h: 0.08 };
 
 /** One photo laid over one official picture and read part by part; null when the picture does not lie on it. */
-function comparePrint(photo, picture, laid, marks) {
+function comparePrint(photo, picture, laid, marks, matte) {
   const layer = laid ? laid.layer : layOver(photo, picture);
   if (!layer) return null;
   const check = laid ? laid.check : layCheck(photo, layer);
   if (!layAccepted(check)) return null;
-  const words = layWords(check), all = printDifferences(photo, layer, check, marks).filter((d) => d.covered || !foilOnly(d, layer));
+  const words = layWords(check), all = printDifferences(photo, layer, check, marks).filter((d) => d.covered || !foilOnly(d, layer, matte));
   // What lies on the card hides it; it does not change it. Its rim is left out.
-  const covers = all.filter((d) => d.covered), under = new Set(covers.flatMap((d) => d.at));
+  const covers = all.filter((d) => d.covered), under = new Set(covers.flatMap((d) => d.at)), dim = dimmedIn(layer, check);
   const differences = all.filter((d) => !d.covered && (words || partAt(d.down) === 'art'));
   // With nothing large the matter in the words, a wrong one is looked for.
   if (words) {
@@ -4818,7 +4852,7 @@ function comparePrint(photo, picture, laid, marks) {
     const seen = c.of ? Math.min(1, c.n / c.of) : 0;
     const readable = c.n >= PART_READ.tiles && seen >= PART_READ.share, covered = covers.some((d) => partAt(d.down) === part);
     // What can be judged of it: not under something, not in a reflection, not where a logo or a dot code goes. (The 1st Edition stamp is too small to matter to a whole part.)
-    const plain = check.tiles.filter((t) => partAt(t.down) === part && !under.has(t) && !dimmed(t) && !(marks && marks !== atStamp && marks(t)));
+    const plain = check.tiles.filter((t) => partAt(t.down) === part && !under.has(t) && !dim.has(t) && !(marks && marks !== atStamp && marks(t)));
     let kept = c.kept;
     if (plain.length < c.n && kept !== null) {
       let there = 0, own = 0;
@@ -4856,12 +4890,13 @@ function comparePrint(photo, picture, laid, marks) {
   const colour = printColour(photo, layer, check);
   const lifts = colour ? colour.light.map((l) => l[1]) : [];
   const fair = colour && colour.tiles >= COLOUR_OFF.tiles && colour.vivid >= COLOUR_OFF.vivid && Math.min(...lifts) <= COLOUR_OFF.haze;
-  const colourOff = !fair ? null
+  const drained = !!colour && colour.vivid >= COLOUR_OFF.vivid && colour.hues < COLOUR_OFF.hues;
+  const colourOff = drained ? 'weak' : !fair ? null
     : Math.abs(colour.turn) > COLOUR_OFF.turn || (Math.abs(colour.turn) > COLOUR_OFF.turn / 2 && Math.max(...lifts) - Math.min(...lifts) > COLOUR_OFF.uneven) ? 'turned'
       : colour.strength < (Math.min(...lifts) > COLOUR_OFF.veil ? COLOUR_OFF.sure : COLOUR_OFF).weak ? 'weak' : colour.strength > COLOUR_OFF.strong ? 'strong' : null;
   const sure = fair && Math.abs(colour.turn) <= COLOUR_OFF.sure.turn && colour.strength >= COLOUR_OFF.sure.weak && Math.min(...lifts) <= COLOUR_OFF.veil;
   const colourState = colourOff ? 'differs' : sure ? 'match' : 'hidden';
-  return { photo, layer, check, words, parts, colour, colourState, colourOff, fair };
+  return { photo, layer, check, words, parts, colour, colourState, colourOff, fair, colourNear: fair && !colourOff && !sure };
 }
 
 /** Do two places on the card lie over each other? */
@@ -4954,16 +4989,16 @@ async function referenceSignal(readings, candidate, ctx) {
       'could not fetch the official picture');
   }
 
-  const marks = marksOf(family(card));
+  const marks = marksOf(family(card)), matte = matteArt(card);
   let found = null, flip = false;
   if (look) {
-    found = comparePrint(look.photo, look.layer.picture, { layer: look.layer, check: look.check }, marks);
+    found = comparePrint(look.photo, look.layer.picture, { layer: look.layer, check: look.check }, marks, matte);
   } else {
     const there = (f) => (f.words ? 4 : 0) + f.parts.reduce((sum, p) => sum + (p.kept || 0), 0);
     for (const [turned, rect] of [[false, readings.image], [true, readings.alternate]]) {
       const photo = layPhoto(rect);
       for (const [i, picture] of pictures.entries()) {
-        const one = picture && comparePrint(photo, picture, null, marks);
+        const one = picture && comparePrint(photo, picture, null, marks, matte);
         if (one && (!found || there(one) > there(found))) { found = one; print = prints[i]; }
         await yieldToPaint();
       }
@@ -4980,7 +5015,7 @@ async function referenceSignal(readings, candidate, ctx) {
   let opinions = 1;
   if (doubts()) {
     for await (const other of otherPictures(print, found.layer.picture)) {
-      const again = comparePrint(found.photo, other, null, marks);
+      const again = comparePrint(found.photo, other, null, marks, matte);
       if (!again) continue;
       opinions++;
       if (!found.words && again.words) { found = again; continue; }
@@ -4992,7 +5027,7 @@ async function referenceSignal(readings, candidate, ctx) {
         if (q.state === 'match' || !p.where.length) Object.assign(p, { state: 'match', where: [], small: false });
       }
       if (found.colourOff && again.fair && !again.colourOff) {
-        Object.assign(found, { colourOff: null, colourState: again.colourState, colour: again.colour });
+        Object.assign(found, { colourOff: null, colourState: again.colourState, colour: again.colour, colourNear: again.colourNear });
       }
       if (!doubts()) break;
     }
@@ -5009,7 +5044,7 @@ async function referenceSignal(readings, candidate, ctx) {
   const share = Math.min(1, read / Math.max(1, printed));
   const base = {
     id: ID, label: LABEL, weight: REFERENCE_WEIGHT, orientationFlipped: flip,
-    parts: parts.map(({ part, state, seen, where, covered, small, stamped, unsettled }) => ({ part, state, seen, where, covered, small, stamped, unsettled })), colour: colourState, colourOff, words, opinions,
+    parts: parts.map(({ part, state, seen, where, covered, small, stamped, unsettled }) => ({ part, state, seen, where, covered, small, stamped, unsettled })), colour: colourState, colourOff, colourNear: found.colourNear, words, opinions,
     laid: { picture: layer.picture, map: layer.map }, stamp: stamp && stamp.labels,
     outliers: [...differs.flatMap((p) => p.where.map((w) => ({ ...w, small: p.small, where: PARTS[p.part].words }))), ...(stamp ? [{ ...stamp.where, small: true, where: PARTS[stamp.part].words }] : [])],
     measurements: {
@@ -5064,7 +5099,8 @@ async function referenceSignal(readings, candidate, ctx) {
       (stamp ? ' There is something in ' + PARTS[stamp.part].words + ' that the picture does not show. This card was also sold with a stamp (' + listed(stamp.labels.map(treatmentSaid)) +
         '), and that is what one looks like; if yours says anything else, look closer.' : '') +
       (hidden.some((p) => p.unsettled) ? ' The number line is not this printing\'s: tap the one you are holding, and it is compared again.' : '') +
-      (hidden.some((p) => !p.unsettled) ? ' Glare or blur hid ' + listed(hidden.filter((p) => !p.unsettled).map((p) => PARTS[p.part].words)) + '.' : '') +
+      ((gone) => (gone.length ? ' Glare or blur hid ' + listed(gone) + '.' : ''))(hidden.filter((p) => !p.unsettled && p.seen < PART_READ.share).map((p) => PARTS[p.part].words)) +
+      ((faint) => (faint.length ? ' ' + listed(faint).replace(/^t/, 'T') + (faint.length > 1 ? ' were' : ' was') + ' not clear enough to compare.' : ''))(hidden.filter((p) => !p.unsettled && p.seen >= PART_READ.share).map((p) => PARTS[p.part].words)) +
       (ctx.subject === 'holder' ? ' Read through the holder.' : '') + limit };
 }
 
@@ -8162,8 +8198,9 @@ function frontAtBest(front, card) {
 function gradeCard(front, back, card, flaws) {
   const x = gradeInputs(front, back, card), name = fitOf('back', x), other = fitOf('front', x);
   if (!name) return null;
-  // The back decides. A front that looks far worse pulls the card down, to so much better than the front alone would get.
-  const fit = fitCentred(oddsFor(name, x.era), x), own = levelOn(fit, x), pulled = other ? levelBy(other, x) + GRADE_FRONT_WORSE : own, torn = pulled < own;
+  // The back decides. A front that looks far worse pulls the card down, to so much better than the front alone would get: one that shows
+  // white, not one whose yellow is only read a little paler on one table than on another.
+  const fit = fitCentred(oddsFor(name, x.era), x), own = levelOn(fit, x), pulled = other && whiteAt(front, 'corner').length ? levelBy(other, x) + GRADE_FRONT_WORSE : own, torn = pulled < own;
   let level = torn ? pulled : own;
   const odds = gradeOdds(fit, torn ? gradeAt(fit, level) : gradePlace(fit, x));
   // And a front corner plainly worn is worn, however clean the back.
@@ -8251,7 +8288,8 @@ function gradeOf(result) {
 function backFault(back) {
   const rim = back.rim;
   if (!rim) return back.say;
-  if (rim.why) return rim.why;
+  // Said of the back by name: the front's photo is on the same page.
+  if (rim.why) return rim.why.replace(/^The photo is too soft/, 'The photo of its back is too soft').replace(/^The card is too small in the photo/, 'The card is too small in the photo of its back');
   return rim.corners.length > 1 ? '' : (rim.corners.length ? 'Only one corner of its back could be read: a lamp shone on the others' : 'No corner of its back could be read: a lamp shone on them') +
     ', or something lay over them. Take it again for a closer reading.';
 }
@@ -8268,9 +8306,9 @@ function backWhy(result) {
 }
 
 /** Where the back came from, when it was not scanned from this report. */
-const backFrom = (result) => (result.back && { before: 'Its back is the photo before this one.', after: 'Its back is the photo you just took.' }[result.back.from]) || '';
+const backFrom = (result) => (result.back && { before: 'Its back is the photo before this one.', after: 'Its back is the photo you just took.', kept: 'Its back is the one you scanned earlier.' }[result.back.from]) || '';
 /** The words on the button that scans it. */
-const backAsk = (result) => (backFrom(result) ? 'Not its back? Scan it' : result.back ? 'Scan its back again' : 'Scan its back');
+const backAsk = (result) => (!result.back ? 'Scan its back' : backFrom(result) && !backFault(result.back) ? 'Not its back? Scan it' : 'Scan its back again');
 
 /**
  * A back just read, for the card in this report. What it says of the print is
@@ -8279,9 +8317,9 @@ const backAsk = (result) => (backFrom(result) ? 'Not its back? Scan it' : result
  * and gives way whatever the new one shows.
  */
 function takeBack(result, back) {
-  const had = result.back && !result.back.from ? result.back : null, keep = !!had && !!backFault(back) && backWorth(had) > backWorth(back);
+  const had = result.back && result.back.from !== 'before' ? result.back : null, keep = !!had && !!backFault(back) && backWorth(had) > backWorth(back);
   result.backLast = back;
-  result.back = had && back.state === 'unread' && had.state !== 'unread' ? had : keep ? { ...back, rim: had.rim } : back;
+  result.back = had && back.state === 'unread' && had.state !== 'unread' ? had : keep ? { ...back, rim: had.rim, from: had.from } : back;
 }
 
 const gradeSaid = (g) => String(g).replace(/\.0$/, '');
@@ -9151,8 +9189,10 @@ function priceCaveat(result) {
  * then today's. Resolves when nothing more is coming.
  */
 async function showWorth(card, result, kept) {
-  const token = ++WORTH_TOKEN, mine = () => token === WORTH_TOKEN && LAST_RESULT === result;
-  Object.assign(WORTH, { card, offers: [], europe: null, live: false, pending: true, unread: false, at: 0, condition: kept ? kept.condition : 'NM', all: false });
+  // The shape the reader chose is the card's in the photo: another printing picked for it, or its frame adjusted, does not change that.
+  const token = ++WORTH_TOKEN, mine = () => token === WORTH_TOKEN && LAST_RESULT === result, photo = (result && result.sourceImage) || null;
+  Object.assign(WORTH, { card, offers: [], europe: null, live: false, pending: true, unread: false, at: 0,
+    condition: kept ? kept.condition : photo && WORTH.photo === photo ? WORTH.condition : 'NM', all: false, photo });
   renderWorth(result);
   const versions = versionsOf(card);
   let live = null, answered = false, archived = [], filed = false;
@@ -10694,6 +10734,7 @@ function renderIdentity(result, chosen) {
   } else if (sure && top.confirmed) {
     const stateOf = (name) => ((referenceOf(result).parts || []).find((p) => p.part === name) || {}).state, read = !stateOf('strip') || stateOf('strip') === 'match';
     what = look && !look.wording ? 'The artwork, the name' + (read ? ' and the number' : '') + ' are this card\'s. The attack text is not: see “Is it real?”.'
+      : stateOf('name') === 'differs' ? 'The artwork, the attack text' + (read ? ' and the number' : '') + ' are this card\'s. The name line is not: see “Is it real?”.'
       : stateOf('art') === 'differs' ? 'Its name, its wording' + (read ? ' and its number' : '') + ' are this card\'s. Something about the artwork is not: see “Is it real?”.'
       : read ? 'Checked against the official picture: the artwork, the wording and the number are this card\'s.'
         : 'Checked against the official picture: the artwork and the wording are this card\'s. The number could not be read.';
@@ -10780,8 +10821,8 @@ function renderSummary(result, chosen) {
   $('sum-real').innerHTML = '<b class="tone-' + line.tone + '">' + escapeHtml(line.label) + '.</b> <span class="say">' + escapeHtml(line.short) + '</span>';
 
   /* --- what grade --- */
-  const est = gradeOf(result), wanted = backWanted(result), fault = backWhy(result);
-  $('sum-grade-box').hidden = !(card || result.shownBack) || !!result.foreign;
+  const est = card || result.shownBack ? gradeOf(result) : null, wanted = backWanted(result), fault = backWhy(result);
+  $('sum-grade-box').hidden = !(card || result.shownBack || result.back) || !!result.foreign;
   $('btn-sum-back').hidden = !result.rim || !wanted;
   $('btn-sum-back').textContent = backAsk(result);
   $('sum-grade').innerHTML = est
@@ -10789,6 +10830,7 @@ function renderSummary(result, chosen) {
       '<span class="say small">' + escapeHtml([tenSaid(est), gradeHeld(result, est), backFrom(result), fault && firstSentence(fault)].filter(Boolean).join(' ')) + '</span>'
     : '<span class="say">' + escapeHtml(!result.rim ? 'Reading its corners and edges…' : result.slab ? 'Graded already: the number is on its label.'
       : otherBack(result) ? 'None: Japanese cards have a back this page cannot read.'
+      : !card && !result.shownBack ? [backFrom(result), 'Settle which card it is, and its grade opens here.'].filter(Boolean).join(' ')
       : [frontSaid(result), fault || 'Its back decides: that is where wear shows first.'].filter(Boolean).join(' ')) + '</span>';
 
   /* --- and the one thing to do next --- */
@@ -10870,6 +10912,9 @@ function verdictLine(result) {
       'and do the tests by hand below.');
   }
   if (ref.status === 'ok') {
+    // Only what was read and matched is ruled out.
+    const read = ['name', 'text', 'strip'].every((k) => (ref.parts || []).some((p) => p.part === k && p.state === 'match'));
+    const ruled = 'That rules out ' + listed(['another card', read && 'altered text', ref.colour === 'match' && 'wrong colours'].filter(Boolean)) + '.';
     const all = (ref.colour === 'match' ? 'The print and colours match' : 'The print matches') + ' the official card' + (ref.stamp ? ', but for what looks like a stamp' : '') + (back && back.state === 'match' ? ', front and back' : '');
     if (right.length === HANDS.length) {
       return say('Passes every test here', 'good', all + ', and it passed all four tests by hand.',
@@ -10882,11 +10927,11 @@ function verdictLine(result) {
     }
     if (result.slab) {
       return say('Nothing looks wrong', 'unknown', all + '. A good copy can match too: look up the number on its label.',
-        all + ', read through its holder. That rules out another card, altered text and wrong colours. It does not rule out a good copy in a copied holder: ' +
+        all + ', read through its holder. ' + ruled + ' It does not rule out a good copy in a copied holder: ' +
         'the number on the label does.');
     }
     return say('Nothing looks wrong', 'unknown', all + '. A good copy can match too: the tests by hand below tell them apart.',
-      all + '. That rules out another card, altered text and wrong colours. It does not rule out a good copy, because a copy of the print ' +
+      all + '. ' + ruled + ' It does not rule out a good copy, because a copy of the print ' +
       'is a copy of the print: the paper gives those away, and only you can feel it.');
   }
   return say('Not checked', 'unknown', ref.summary ? firstSentence(ref.summary) : 'Not enough of the card could be read to compare it.',
@@ -10912,11 +10957,12 @@ function checkRows(result) {
         : p.unsettled ? 'Not this printing\'s: tap the one you are holding'
         : p.covered && p.state === 'match' ? 'Matches where nothing covers it'
         : p.covered && p.state === 'hidden' ? 'Something covers it: a finger, or a reflection'
-          : p.small ? (p.where.length > 1 ? 'Differs from the official card in some places' : 'Differs from the official card in one place') : said[p.state]);
+          : p.small ? (p.where.length > 1 ? 'Differs from the official card in some places' : 'Differs from the official card in one place')
+            : p.state === 'hidden' && p.seen >= PART_READ.share ? 'Not clear enough to compare: look at it yourself' : said[p.state]);
     }
     if (ref.words !== false) {
       add('Colours', { match: 'good', differs: 'warn' }[ref.colour] || 'none',
-        ref.colour === 'match' ? 'Match, allowing for the light' : ref.colour === 'hidden' ? 'Cannot be judged in this light'
+        ref.colour === 'match' ? 'Match, allowing for the light' : ref.colour === 'hidden' ? (ref.colourNear ? 'A little off the official ones, as many genuine cards are: compare them in daylight' : 'Cannot be judged in this light')
           : ref.colourOff === 'weak' ? 'Much paler than the official card' : ref.colourOff === 'strong' ? 'Much stronger than the official card' : 'Not the official card\'s');
     }
   } else if (!result.shownBack) {
@@ -10982,8 +11028,8 @@ function renderReport(report) {
  * both.
  */
 const BACKS = ['pictures/back-1.webp', 'pictures/back-2.webp'];
-/** How much of the official back has to be there for it to be one, and how far the colours may be from the nearer of the two. */
-const BACK_KEPT = 0.8, BACK_COLOUR = { turn: 20, weak: 0.6, strong: 1.8 };
+/** How much of the official back has to be there for it to be one, and how far the colours may be from the nearer of the two (`hues`: 178 genuine backs had 0.51 or more, the same in grey 0). */
+const BACK_KEPT = 0.8, BACK_COLOUR = { turn: 20, weak: 0.6, hues: 0.3, strong: 1.8 };
 /**
  * When something lies over the back: more than so many `tiles` with under this
  * share of the print they should show (see printCovered). A label or a finger
@@ -11009,8 +11055,16 @@ async function checkBack(source) {
     }
   } catch { /* said below */ }
   if (!corners) return unread('The edges of the card were not found in that photo. Lay it on something plain and dark, or light, and fill the frame.');
-  const rect = rectifyCard(source, corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT);
-  return compareBack(rect, { source, corners, subject, slab });
+  const read = (corners) => compareBack(rectifyCard(source, corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), { source, corners, subject, slab });
+  let back = await read(corners);
+  // Before it is called no back at all, the other outlines there are: of 40 photos of backs on four tables one outline failed 4, a wooden desk's, and these found them all.
+  for (const o of back.state === 'unread' ? outlines(source).slice(0, 3) : []) {
+    if (cornersApart(corners, o.corners) < Math.hypot(source.width, source.height) * 0.02) continue;
+    await yieldToPaint();
+    const other = await read(o.corners);
+    if (other.state !== 'unread') { back = other; break; }
+  }
+  return back;
 }
 
 /** The rim of a back, for its grade: { why } where it cannot be read. */
@@ -11096,7 +11150,7 @@ async function compareBack(rect, from) {
   // Dyed far enough, the blue is taken for a light that lifted red, green and
   // blue by amounts no lamp would, and next to no turn is left to see.
   const lifts = near ? near.light.map((l) => l[1]) : [0];
-  if (near && (Math.max(...lifts) - Math.min(...lifts) > COLOUR_OFF.uneven || Math.abs(near.turn) > BACK_COLOUR.turn || near.strength < BACK_COLOUR.weak || near.strength > BACK_COLOUR.strong)) {
+  if (near && (Math.max(...lifts) - Math.min(...lifts) > COLOUR_OFF.uneven || Math.abs(near.turn) > BACK_COLOUR.turn || near.strength < BACK_COLOUR.weak || near.hues < BACK_COLOUR.hues || near.strength > BACK_COLOUR.strong)) {
     return { state: 'differs', rim, say: 'The design of the back is right but its colours are not, beyond what ordinary light does. The wrong blue is a ' +
       'common mistake in copies: look at it beside a card you trust, in daylight.' };
   }
@@ -11118,17 +11172,25 @@ async function readBack(file) {
     back = { state: 'unread', say: (err && err.message) || 'That photo could not be read.' };
   }
   buttons.forEach((b, i) => { b.disabled = false; b.textContent = names[i]; });
-  if (LAST_RESULT !== result) return;
   takeBack(result, back);
-  showBack(result, back);
+  // Its card may have been left for the pile by now, which has to hear of it.
+  keepInPile(result);
+  if (result.pileRow && !$('sec-bulk').hidden) renderBulk();
+  if (LAST_RESULT === result) showBack(result, back, BACK_ASKED === 'btn-grade-back' ? 'grade-now' : BACK_ASKED === 'btn-sum-back' ? 'sum-grade-box' : null);
 }
+/** Which of the three buttons asked for the back. */
+let BACK_ASKED = null;
 
 /** Draw what a back just read changes: the check of its print, and the grade. */
-function showBack(result, back) {
+function showBack(result, back, at) {
   $('back-state').hidden = false;
   $('back-state').textContent = back.say;
   renderReport(result.report);
-  showGrade(result);
+  // On a phone the grade is off the screen, or pushed off it by what appears above it: it is what was asked for.
+  showGrade(result).then(() => {
+    const el = at && LAST_RESULT === result && !$('results').hidden && $(at), box = el && el.getClientRects().length ? el.getBoundingClientRect() : null;
+    if (box && (box.top < 0 || box.bottom > window.innerHeight)) el.scrollIntoView({ block: 'center' });
+  });
 }
 
 /** The tests by hand, each with two answers to choose from. */
@@ -11237,7 +11299,7 @@ function renderCandidates(result) {
     (other != null && other >= 0.005 ? '; the other ' + Math.round(other * 100) + '% is spread over the rest.' : '.');
 }
 
-/** The back scanned last, for the card scanned next: the page has just asked for it to be turned over. */
+/** The back scanned last, for the card scanned next: the page has just asked for it to be turned over. Its whole report, for what was found by hand goes with it. */
 let BACK_BEFORE = null;
 const BACK_KEPT_MS = 5 * 60 * 1000;
 /** How long a report waits for the other side of its card. Longer: it is read first. */
@@ -11247,41 +11309,64 @@ const FRONT_KEPT_MS = 20 * 60 * 1000;
  * Is this back the other side of the card reported on last? That report asks
  * for it, so one scanned next is taken to be it, whichever button took it. Left
  * to itself it would be carried on to the card after, and grade that one. A card
- * that has a back which can be read is done with: the next one is another's.
+ * whose back was read, and matches, is done with: the next one is another's.
+ *
+ * So is one whose back came before it, good or bad: a stack is then being gone
+ * through back first, and the next back is the next card's. Taken for a better
+ * photo of this one's, a single blurred back left every card after it with the
+ * back of the next.
  */
 function isLastsBack(result) {
-  const last = LAST_RESULT;
-  return !!(result.shownBack && last && last !== result && !PILE.at && !last.pileRow && !last.shownBack && !last.empty && gradeable(last) &&
-    (!last.back || !!backFault(last.back)) && Date.now() - last.shownAt < FRONT_KEPT_MS);
+  const last = LAST_RESULT, back = last && last.back;
+  return !!(result.shownBack && last && last !== result && !PILE.at && !last.shownBack && !last.empty && gradeable(last) &&
+    (!back || (back.from !== 'before' && (back.state !== 'match' || !!backFault(back)))) && Date.now() - last.shownAt < FRONT_KEPT_MS);
 }
 
 /** Put a scan on the page: as a report of its own, or as the back of the card in the report before it. */
 function showScan(result) {
   if (!isLastsBack(result)) { renderSingle(result); return; }
-  takeBack(LAST_RESULT, { ...result.back, from: 'after' });
-  LAST_RESULT.shownAt = Date.now();
-  // The photo at hand is the back's now: a frame drawn for the front has nothing left to be adjusted on.
-  $('sec-reframe').hidden = true;
-  showBack(LAST_RESULT, result.back);
+  const front = LAST_RESULT;
+  takeBack(front, { ...result.back, from: 'after' });
+  front.shownAt = Date.now();
+  // The photo at hand is the back's now. A frame still offered for the front is the front's.
+  if (front.frame) Object.assign(ALIGN, front.frame);
+  showBack(front, result.back, 'sum-grade-box');
   navPush('report');
 }
 
+/**
+ * Is this front the photo the last report asked to have taken again, for being
+ * too soft or because no card could be named? Then what was found about the card
+ * itself still holds: its back, the tests by hand and what is on its surface.
+ */
+function isRetake(result, last) {
+  if (!last || PILE.at || result.shownBack || last.shownBack || last.empty || !(last.back || last.hands || last.flaws) || Date.now() - last.shownAt >= FRONT_KEPT_MS) return false;
+  const was = namedCard(last, chosenCard(last)), now = namedCard(result, null);
+  return (!was || !!(last.quality && last.quality.tooBlurry)) && gradeable(result) && (!was || !now || nameKey(was) === nameKey(now));
+}
+
 function renderSingle(result) {
-  // The same photo again, with its frame adjusted: what was found about the card itself still holds.
-  const again = LAST_RESULT && result.sourceImage && LAST_RESULT.sourceImage === result.sourceImage ? LAST_RESULT : null;
+  // The same photo again, with its frame adjusted, or the same card: what was found about the card itself still holds.
+  const last = LAST_RESULT, again = last && result.sourceImage && last.sourceImage === result.sourceImage ? last : null, retaken = !again && isRetake(result, last) ? last : null;
   LAST_RESULT = result;
   result.pileRow = PILE.at;
   result.shownAt = Date.now();
   // A card of the pile looked at before keeps what was found about it, too.
-  const had = again || (PILE.at && PILE.at.had);
+  const had = again || retaken || (PILE.at && PILE.at.had);
   if (had) Object.assign(result, { back: result.back || had.back, backLast: result.back ? null : had.backLast, hands: had.hands, flaws: had.flaws });
+  if (retaken && result.back) result.back = { ...result.back, from: 'kept' };
   // Two photos of a pile have nothing to do with each other.
   if (PILE.at) BACK_BEFORE = null;
-  else if (result.shownBack) BACK_BEFORE = { back: result.back, at: Date.now() };
-  else {
-    if (BACK_BEFORE && !result.back && Date.now() - BACK_BEFORE.at < BACK_KEPT_MS) {
-      const say = BACK_BEFORE.back.say;
-      result.back = { ...BACK_BEFORE.back, from: 'before', say: 'From the photo before this one: ' + say.charAt(0).toLowerCase() + say.slice(1) };
+  else if (result.shownBack) {
+    // After the front of a card that is not graded (in a holder, say) comes that card's own back: it is not kept for the next one.
+    const its = last && last !== result && !last.shownBack && !last.empty && !last.back && !gradeable(last) && Date.now() - last.shownAt < FRONT_KEPT_MS;
+    BACK_BEFORE = its ? null : { result, at: Date.now() };
+  } else {
+    // And only a card that is graded is given one, or a holder's front the holder's back.
+    const before = BACK_BEFORE && Date.now() - BACK_BEFORE.at < BACK_KEPT_MS ? BACK_BEFORE.result : null;
+    if (before && !result.back && (before.slab ? result.slab : gradeable(result))) {
+      const say = before.back.say;
+      Object.assign(result, { hands: before.hands, flaws: before.flaws, back: { ...before.back, from: 'before', say: 'From the photo before this one: ' + say.charAt(0).toLowerCase() + say.slice(1) } });
     }
     BACK_BEFORE = null;
   }
@@ -11305,6 +11390,7 @@ function renderSingle(result) {
   // wrongly is matched wrongly, and priced wrongly after that.
   const canReframe = !!(ALIGN.source && !ALIGN.moved) && !(top && top.confirmed) && !result.shownBack;
   $('sec-reframe').hidden = !canReframe;
+  result.frame = canReframe ? { img: ALIGN.img, source: ALIGN.source, corners: ALIGN.corners, detected: ALIGN.detected, moved: ALIGN.moved } : null;
   drawRectified($('rectified'), result.rectified);
 
   // Unsettled, the list is the next thing to do, so it stands right under the
@@ -11426,6 +11512,7 @@ async function runBulk(files) {
   leavePile();
   // The pile comes between the card reported on last and whatever is scanned next.
   if (LAST_RESULT) LAST_RESULT.shownAt = 0;
+  BACK_BEFORE = null;
 
   const rows = [];
 
@@ -11500,15 +11587,24 @@ function leavePile() {
   $('btn-pile').hidden = true;
 }
 
+/** What was found about a card of a pile itself, kept in its row: its back, the tests by hand, its surface, and whether that leaves a doubt. */
+function keepInPile(result) {
+  if (!result.pileRow) return;
+  const line = verdictLine(result);
+  Object.assign(result.pileRow, { had: { back: result.back, backLast: result.backLast, hands: result.hands, flaws: result.flaws }, doubt: line.tone === 'warn' || line.tone === 'bad' ? line.label : '' });
+}
+
 /**
  * Back from a card's report to the pile, which takes over what was settled
  * there: the card, the printing and the condition the reader chose.
  */
 function returnToPile() {
   const row = PILE.at, result = LAST_RESULT, shown = !!result && !$('results').hidden, card = shown ? namedCard(result, chosenCard(result)) : null;
-  if (row && shown) row.had = { back: result.back, backLast: result.backLast, hands: result.hands, flaws: result.flaws };
+  if (row && shown) keepInPile(result);
+  // Left for the pile, it waits for no back any more.
+  if (shown) result.shownAt = 0;
   if (row && card) {
-    const offer = WORTH.card === card ? worthOffer() : null, line = verdictLine(result), condition = WORTH.condition;
+    const offer = WORTH.card === card ? worthOffer() : null, condition = WORTH.condition;
     // Left before the price of the card just picked had come: the row gets it when it does.
     if (!offer && WORTH.card === card && WORTH.pending) {
       appraise(card).then((worth) => {
@@ -11520,7 +11616,7 @@ function returnToPile() {
     }
     Object.assign(row, { card, name: card.name, printingUnsure: !settledMatch(result) && !chosenCard(result), opened: true,
       kept: chosenCard(result) ? { card, printing: offer ? offer.printing : null, label: offer ? offer.label : null, condition } : null,
-      value: offer ? pileValue(offer, condition) : null, doubt: line.tone === 'warn' || line.tone === 'bad' ? line.label : '' });
+      value: offer ? pileValue(offer, condition) : null });
   }
   leavePile();
   for (const id of ['results', 'sec-align', 'sec-error', 'sec-progress']) $(id).hidden = true;
@@ -15005,7 +15101,7 @@ function revealSection(id) {
   $(id).scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
-for (const id of ['btn-back', 'btn-grade-back', 'btn-sum-back']) $(id).addEventListener('click', () => $('file-back').click());
+for (const id of ['btn-back', 'btn-grade-back', 'btn-sum-back']) $(id).addEventListener('click', () => { BACK_ASKED = id; $('file-back').click(); });
 $('file-back').addEventListener('change', (e) => {
   const file = e.target.files && e.target.files[0];
   e.target.value = '';

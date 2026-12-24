@@ -285,6 +285,16 @@ try {
     const pale = await each(['base1-4'], async (id) => scanned(page, photo(id, { ...NEAR, source: await counterfeit(id, 'washed', {}) })));
     s.check('a washed-out Charizard is not told that its colours match', pale.every((x) => x.ref.colour !== 'match' && !/colours match/i.test(x.real)),
       pale.map((x) => x.top + ' ' + (x.ref.colourOff || x.ref.colour) + ', ' + x.ref.strength + ' as strong').join('; '));
+    // Nor one with no colour at all. Fitting the light channel by channel turned its greys into red and yellow, at seven tenths of the strength they should have.
+    const grey = await each([['base1-4', 0, null], ['base1-58', 0, 'warm'], ['base1-2', 0.12, 'cool'], ['base1-4', 0, 'cool']], async ([id, colour, light]) => {
+      const opts = { ...NEAR, source: await paler(id, colour) };
+      return { id, light, ...await scanned(page, light ? relit(id, light, opts) : photo(id, opts)) };
+    });
+    s.check('a black and white copy, or one with an eighth of its colour, is told so, in white, warm or cool light', grey.every((x) => x.top === x.id && x.ref.colourOff === 'weak' && x.rows.Colours.state === 'warn' && /colours are much paler/i.test(x.real)),
+      grey.map((x) => x.id + ' ' + (x.light || 'white') + ': ' + (x.ref.colourOff || x.ref.colour) + ' ' + x.ref.strength).join('; '));
+    const green = await scanned(page, photo('base1-4', { ...NEAR, source: await counterfeit('base1-4', 'hue', { deg: 44 }) }));
+    s.check('a Charizard with a green border is not put down to the light: its colours are off, a little or more, and nothing says they are ruled out as wrong', /little off|Not the official|paler/.test(green.rows.Colours.say) && !/rules out[^.]*wrong colours/.test(green.blurb) && !/colours match/i.test(green.real),
+      green.rows.Colours.say + ' | ' + green.blurb.slice(0, 140));
     const named = await scanned(page, photo('swsh45-18', { ...NEAR, source: await altered('swsh45-18', 'name', 'swsh4-188') }));
     s.check('nor is Cinderace V under the name "Pikachu VMAX, HP 310" told that its name matches', named.ref.parts.name !== 'match', brief(named) + ' | ' + named.ref.kept);
 
