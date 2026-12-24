@@ -8234,7 +8234,8 @@ function buildOffers(card, versions, archived, live) {
     const i = PRINTING_ORDER.indexOf(o.printing);
     return (o.label ? 100 : 0) + (i < 0 ? 50 : holo && o.printing === 'Normal' ? 3.5 : i) + (/^Shadowless/.test(o.label) ? -30 : 0);
   };
-  priced.sort((a, b) => place(a) - place(b) || b.amount - a.amount);
+  // Of two alike but for a detail (Pikachu with red cheeks or yellow), the one with nothing to say of itself first: it is the cheaper and the commoner.
+  priced.sort((a, b) => place(a) - place(b) || a.label.length - b.label.length || b.amount - a.amount);
   for (const o of priced) {
     const said = PRINTING_SAID[o.printing] || '';
     const first = /^1st Edition/.test(o.printing || '');
@@ -8341,7 +8342,8 @@ function whyThisPrinting(offers, card, look) {
   const stamp = !first || !look.stamp ? '' : look.stamp === 'yes' ? 'your card has the 1st Edition stamp'
     : look.stamp === 'no' ? 'there is no 1st Edition stamp on your card' : 'look beside the artwork for a 1st Edition stamp: the photo does not show whether there is one';
   const said = look.stamp === 'yes' && first ? stamp : [shadow, stamp].filter(Boolean).join(', and ');
-  return said ? said.charAt(0).toUpperCase() + said.slice(1) + '.' : '';
+  const detail = (look.stamp === 'yes' || less) && offers.map((o) => /^Shadowless, (.+)$/.exec(o.label || '')).find(Boolean);
+  return said ? said.charAt(0).toUpperCase() + said.slice(1) + '.' + (detail ? ' Some were printed with ' + detail[1] + ', which are worth more: look at yours, and tap that one if it has them.' : '') : '';
 }
 
 /* --- condition ----------------------------------------------------------- */
@@ -9980,11 +9982,18 @@ function namedCard(result, chosen) {
   return top && !result.foreign && namePick(result.candidates) ? top.card : null;
 }
 
+/**
+ * Below this, the best match is only the least unlike. Of 606 photos of known
+ * cards in every kind of trouble the right one never scored under 0.50; an empty
+ * table, or a frame that missed the card, never over 0.36.
+ */
+const UNLIKE = 0.42;
+
 /** What it is: the card's own words, the official picture beside the photo, and how it was settled. */
 function renderIdentity(result, chosen) {
   const card = namedCard(result, chosen), look = result.look, top = result.candidates && result.candidates[0];
   const auto = !!card && !!top && card === top.card && (!chosen || CHOSEN.auto || settledMatch(result));
-  $('sum-name').textContent = card ? card.name : result.foreign ? result.foreign.name + ', in another language' : result.shownBack ? 'The back of a card' : 'Not settled';
+  $('sum-name').textContent = card ? card.name : result.foreign ? result.foreign.name + ', in another language' : result.shownBack ? 'The back of a card' : result.empty ? 'No card found' : 'Not settled';
   $('sum-set').textContent = card ? cardLine(card) : '';
   const sure = auto && settledMatch(result);
 
@@ -9994,6 +10003,12 @@ function renderIdentity(result, chosen) {
   } else if (!card && result.foreign) {
     what = 'The artwork is ' + result.foreign.name + '\'s, but the words are not the ones on the English card, and this page has no ' +
       'picture of the version you are holding. If it is in the list below, tap it.';
+  } else if (!card && result.empty) {
+    what = 'No card could be made out in this photo. Take it again with one card lying flat, all four of its edges in the picture and filling most of it, ' +
+      'or put the frame on the card yourself, below.';
+  } else if (!card && top && top.score < UNLIKE) {
+    what = 'None of the cards this page knows looks like this. If the picture of your card here is cut off or crooked, that is why: take the photo again with ' +
+      'all four edges in it. If it is whole, this page may not have the card.';
   } else if (!card) {
     what = top ? 'None of the cards this page knows is clearly yours. The nearest are listed below: tap the one you are holding, or take the ' +
       'photo again, flat and out of direct light.' : 'Nothing in this photo could be matched to a card.';
@@ -10473,12 +10488,12 @@ function renderCandidates(result) {
   list.innerHTML = '';
   // Another language's card is one of the cards with this name, or none of them.
   const name = result.foreign && result.look && result.look.card ? nameKey(result.look.card) : null;
-  for (const entry of result.candidates) {
+  for (const entry of result.empty ? [] : result.candidates) {
     if (name === null || nameKey(entry.card) === name) list.appendChild(candidateButton(entry, selectCard, showSure));
   }
   $('id-intro').textContent = settled ? 'If it is not the one above, tap the card you are holding, or look it up by name, set or number.'
     : result.foreign ? 'The nearest this page has. Tapping one shows its price, for comparison only.'
-      : !top ? 'Look your card up by name, set or number.'
+      : !top || result.empty ? 'Look your card up by name, set or number.'
         : namePick(result.candidates) ? 'Same picture, different printings. The set and the number under each name are on your card, along the bottom.'
           : 'The nearest matches, best first. If yours is here, tap it. If not, look it up by name, set or number.';
   const other = result.matchOther;
@@ -10518,6 +10533,8 @@ function renderSingle(result) {
   if (typeof renderSurfaceState === 'function') renderSurfaceState();
 
   const top = result.candidates[0], settled = settledMatch(result), named = namedCard(result, null);
+  // No outline of a card, and nothing in the middle of the photo that is like one.
+  result.empty = !!(ALIGN.source && !ALIGN.detected && !ALIGN.moved) && !named && !result.foreign && !result.shownBack && !(top && (top.confirmed || top.score >= UNLIKE));
 
   // The frame may be adjusted wherever the reader did not place it themselves
   // and the official picture has not already confirmed it: a card cut off
@@ -10583,8 +10600,9 @@ function writeReframeNote(result) {
   // card-shaped, analysed as it stood — was described as "found automatically"
   // too, under a match that had read the desk around a small card as a
   // different card.
-  $('reframe-note').textContent = !ALIGN.detected
-    ? 'The card\'s edges were not found in this photo, so it was read in a frame placed in the ' +
+  $('reframe-note').textContent = result.empty
+    ? 'Nothing with the edges of a card was found. If there is a card in the photo, put the frame on its corners and scan again.'
+    : !ALIGN.detected ? 'The card\'s edges were not found in this photo, so it was read in a frame placed in the ' +
       'middle of the photo rather than on the card. If none of the matches ' + where($('candidates')) +
       ' is your card, that is the reason: adjust the frame onto the card\'s corners and scan again.'
     : confidentPick(result.candidates)

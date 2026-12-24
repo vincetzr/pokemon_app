@@ -332,6 +332,15 @@ try {
     many > 8 && few.length < many && few[0].name === 'Normal' && !!rest && few.length - 1 + Number(rest[1]) === many && p.printings.length === many &&
       p.printings.every((x) => amount(x.price) > 0), names(few) + ', then all ' + p.printings.length + ' of ' + many);
 
+  // Pikachu's Shadowless print was made with red cheeks and with yellow, and the red ones sell for more.
+  const cheeks = await page.evaluate(async () => {
+    const card = CARDS.find((c) => c.id === 'base1-58'), offers = (await appraise(card)).offers, look = { confirmed: true, words: true, card, print: printsOf(card)[1], stamp: 'yes' };
+    const o = offers[firstOffer(offers, card, look)], red = offers.find((x) => x.said === '1st Edition, red cheeks');
+    return { said: o.said, amount: o.amount, red: red && red.amount, why: whyThisPrinting(offers, card, look), other: whyThisPrinting(offers, card, { ...look, print: printsOf(card)[0], stamp: 'no' }) };
+  });
+  s.check('of two printings alike but for a detail the commoner is shown, and the dearer one is mentioned', cheeks.said === '1st Edition' && cheeks.red > cheeks.amount && /red cheeks/.test(cheeks.why) && !/cheeks/.test(cheeks.other),
+    cheeks.said + ' $' + cheeks.amount + ', with red cheeks $' + cheeks.red);
+
   s.section('a printing the service has no price for today');
   const mirror = readings('base6-3', 'Reverse Holofoil');
   await pick('charizard legendary collection', 'Legendary Collection');

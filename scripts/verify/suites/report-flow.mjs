@@ -353,13 +353,18 @@ try {
   s.check('the printing and the condition chosen on a card\'s report are the ones its row has after it',
     row(p0, 'Charizard').price !== chosen.now && amount(chosen.now) > 0 && mine.price === chosen.now && /Damaged/.test(mine.basis) && /Unlimited/i.test(mine.basis),
     row(p0, 'Charizard').price + ' before; now ' + mine.price + ', ' + mine.basis);
-  s.check('and the pile is put in order and added up again by them',
-    order(p0).startsWith('Charizard, Pikachu') && order(p1).startsWith('Pikachu, Charizard') && Math.abs(amount(p1.foot) - total(p1)) < 1 && amount(p1.foot) < amount(p0.foot),
-    order(p1) + ' | ' + p1.foot.slice(0, 30));
   await openRow(page, 'Charizard');
   const p2 = await back();
   s.check('looked at again and left as it was, it keeps what was chosen for it', row(p2, 'Charizard').price === mine.price && row(p2, 'Charizard').basis === mine.basis,
     mine.price + ' ' + mine.basis + ' became ' + row(p2, 'Charizard').price + ' ' + row(p2, 'Charizard').basis);
+
+  // Another printing takes one card past the other.
+  await openRow(page, 'Pikachu');
+  await page.locator('#price-printings .chip', { hasText: '1st Edition, red cheeks' }).click();
+  const dearer = await read(page), over = await back();
+  s.check('and the pile is put in order and added up again by them', order(p0).startsWith('Charizard, Pikachu') && order(p1).startsWith('Charizard, Pikachu') &&
+    order(over).startsWith('Pikachu, Charizard') && row(over, 'Pikachu').price === dearer.now && [p1, over].every((p) => Math.abs(amount(p.foot) - total(p)) < 1) &&
+    amount(p1.foot) < amount(p0.foot) && amount(over.foot) > amount(p1.foot), order(over) + ' | ' + over.foot.slice(0, 30));
 
   // Which card it is.
   const unsure = await openRow(page, 'Cinderace V');

@@ -165,9 +165,17 @@ try {
       at.asked && !at.detected && /could not be found/.test(at.note) && !/found automatically/.test(at.note), at.note.slice(0, 120));
     if (at.asked) await page.click('#btn-analyse').catch(() => {});
     await page.waitForFunction(() => !document.getElementById('results').hidden || !document.getElementById('sec-error').hidden, null, { timeout: 60000 }).catch(() => {});
-    const note = await page.evaluate(() => (document.getElementById('results').hidden ? 'error' : document.getElementById('reframe-note').textContent));
-    s.check('and analysed as it stands, the report says the frame was placed, not found',
-      note === 'error' || (/not found in this photo/.test(note) && !/found automatically/.test(note)), note.slice(0, 120));
+    const told = () => page.evaluate(() => { const t = (id) => document.getElementById(id).textContent.replace(/\s+/g, ' ').trim();
+      return { name: t('sum-name'), what: t('sum-what'), worth: t('sum-worth'), note: document.getElementById('sec-reframe').hidden ? '' : t('reframe-note'), list: document.querySelectorAll('#candidates .cand').length }; });
+    const none = await told();
+    s.check('and analysed as it stands, the report says that no card was found, and suggests none', none.name === 'No card found' && none.list === 0 && !/\d/.test(none.worth), none.name + ', ' + none.list + ' suggested');
+    s.check('with what to do about it: the whole card in the picture, or the frame put on it', /all four/.test(none.what) && /put the frame/i.test(none.note) && !/found automatically/.test(none.note), none.what.slice(0, 120));
+
+    // The bottom of the card outside the photo: whatever is left of it is no other card.
+    await scan(page, await photo('sv3pt5-6', { fill: 0.98, dy: 0.07 }));
+    const cut = await told();
+    s.check('a card cut off by the edge of the photo is not named as another, and is asked for whole', /^(Not settled|No card found)$/.test(cut.name) && /all four of its edges|all four edges/.test(cut.what) && !/\d/.test(cut.worth),
+      cut.name + ' | ' + cut.what.slice(0, 100));
   }
 
   s.section('a card absent from the build is not "rescued" into another card');
