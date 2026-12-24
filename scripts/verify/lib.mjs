@@ -485,7 +485,7 @@ export function summarise(page) {
       other: r.matchOther ?? null,
       halfTurned: !!r.halfTurned,
       subject: r.subject ?? null, slab: !!r.slab, sleeved: !!r.sleeved, foreign: r.foreign ?? null,
-      quality: flat(r.quality), detection: flat(r.detection), centering: flat(r.centeringContext),
+      quality: flat(r.quality), detection: flat(r.detection), rim: r.rim ? { front: flat(r.rim.front) } : null,
       signals: ((r.report && r.report.signals) || []).map((s) => ({ id: s.id, status: s.status })),
       report: flat(r.report),
     };

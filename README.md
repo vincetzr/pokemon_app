@@ -1,10 +1,11 @@
 # Pokémon card scanner
 
-Point a phone or tablet at a Pokémon card and it answers three questions:
+Point a phone or tablet at a Pokémon card and it answers four questions:
 
 - **What is it?** The card, its set, its number and its printing, checked against the official picture.
 - **What is it worth?** Today's market price, for every printing and condition, with a price chart back to 2024.
 - **Is it real?** What on the card does not match the official one, and four quick tests by hand for what no photo can show.
+- **What grade would it get?** An estimate for PSA, Beckett, CGC, SGC, TAG and Ace, from a photo of each side and what you find on its surface.
 
 It is one web page, `docs/index.html`. There is no server and nothing to install. The photo stays on the device.
 
@@ -17,8 +18,9 @@ elsewhere, which does away with the notice.
 
 ## What it does, and how well
 
-The figures below are measured, but on *simulated* photos: official and sellers' pictures of real cards, put through blur, glare, warm and cool
-light, noise, bends, tilt, sleeves and foil. No set of real photos with known answers was available. Expect real photos to be somewhat harder.
+The figures below are measured, but mostly on *simulated* photos: official and sellers' pictures of real cards, put through blur, glare, warm and
+cool light, noise, bends, tilt, sleeves and foil. No set of real phone photos with known answers was available. Expect real photos to be somewhat
+harder. The grades were measured on scans of real cards that PSA had graded.
 
 ### What is it
 
@@ -61,7 +63,8 @@ Two things on old cards decide most of the price, and it reads both:
   is given. Of those worth $5 or more, one in 12 has not moved in two months. A link opens the copies that actually sold, on eBay.
 - **A pile of photos** is ranked by worth. Tapping a card opens its full report, and what is chosen there is kept in the pile.
 
-No graded prices: no free source publishes them. A card in a grading holder is recognised and the page says its price is for the card alone.
+No graded prices: no free source publishes them. Beside the grade there is a link to copies sold with that grade on eBay. A card in a grading holder
+is recognised, and the page says its price is for the card alone.
 
 ### Is it real
 
@@ -93,12 +96,56 @@ outranks everything the photo says.
 It can also compare the back of the card, before the front or after it, check a foil surface from a few seconds of video, and, with a key of your
 own, have an AI model read the fine print. That last one is off until you turn it on, and it is the only thing that sends the photo anywhere.
 
-### Centering and wear
+### What grade would it get
 
-Under "How this was worked out" the page measures the printed border: how far off centre it is, and where its ink stops short of the cut edge. It
-gives the best PSA grade the centering still allows, never a predicted grade. Wear was validated on modelled wear only: undamaged cards read at most
-0.09 mm, worn ones within about 0.1 mm of the truth, and 0.15 mm is where it starts to say so. Scratches, dents and creases are changes in shape,
-which one photo cannot see.
+All six companies score the same four things. The page measures three of them and asks you about the fourth.
+
+- **Centering.** The photo is laid over the official picture, which says where the printed border ends; the card's cut edge is found outside it. The
+  borders are measured at three places along each side and held against each company's own limits, front and back.
+- **Corners and edges.** Where the ink is gone, paper shows. The page counts it: square millimetres at each corner, tenths of a millimetre in along
+  each edge. The back says the most, because its border is dark blue on every English card, so it asks for a photo of that too.
+- **Surface.** Scratches, dents and creases are changes in shape, which a photo does not show. You look for them under a lamp and tap what you find;
+  each company's own words say how far that takes a card down.
+
+No company prints how much white makes an 8. So it was measured, on scans of real cards that PSA had graded: the odds of each grade were fitted to
+1,142 of them, and 538 others were kept aside to test the estimate on.
+
+| 538 cards kept aside | exactly PSA's grade | within one | within two |
+|---|---|---|---|
+| from the back | 46% | 88% | 95% |
+| from the back, counting as many cards of each grade | 41% | 81% | 91% |
+| from the front alone, where its border shows white | 43% | 81% | 91% |
+| from the front alone, as many of each | 26% | 61% | 76% |
+
+The first and third rows count the grades the way they fall among cards people send in, mostly 9s and 10s. The range shown beside the grade, three
+grades wide on average, held PSA's for 9 cards in 10. Adding the front's corners to the back's did not make it better, so the back decides and the front
+adds its centering. It is weakest on the worst cards: what PSA gave a 3 or less it mostly calls a 4 to 6, most likely because creases put those cards
+there, and a scan hides them.
+
+Those are flat scans. The backs of 59 of these cards were also photographed again in simulation: tilted, lit unevenly, blurred and grained, on four kinds
+of table. On dark wood, a wooden desk and pale linen the estimate came within a grade of PSA's for 75 to 77 in 100, beside 80 from the scans of the
+same cards; on grey cloth, whose colour is close to worn paper's, for 72. The photos read about a third of a grade kinder than the scans.
+
+What to know before you rely on it:
+
+- **It is an estimate with a range, not a grade.** Most of its misses are cards that look perfect and have a dent or a faint crease no scan shows.
+- **Only PSA's grades were measured.** The other five are taken to see the same wear the same way. Their centering limits, their steps, what they say
+  of each flaw, and Beckett's way of making one grade of four sub-grades are their own.
+- **Lay the card on something dark and plain.** Against a table as pale as paper a worn corner looks like a rounder one; the page then widens the
+  range and says so.
+- **White is read on coloured borders only**: the yellow of older fronts and the blue of the back. On silver frames, foil and full-art cards the back
+  decides.
+- **Centering agrees with PSA.** Of 206 fronts that got a 10, 96% measured inside what it lets through for one (55/45, and 5 points more for a card that
+  pleases the eye); so did all 222 backs. Of 201 fronts that got a 9, 96% were inside its 60/40.
+
+The rules are in `GRADERS` and `FLAWS` in the template, read in October and December 2026: [PSA](https://www.psacard.com/gradingstandards),
+[CGC](https://www.cgcgrading.com/grading-scales/), [SGC](https://gosgc.com/card-grading/scale), [TAG](https://taggrading.com/en-ca/pages/rubric),
+[Ace](https://acegrading.com/grading-scale), and [Beckett](https://www.beckett.com/grading) from a copy of May 2026 and
+[a guide to its words](https://rarecandy.com/blog/collectors-guide-grading-with-beckett), because its own site was offline.
+
+The graded cards are a public collection of scans on Hugging Face,
+[jyesr/pokemon-tcg-grading](https://huggingface.co/datasets/jyesr/pokemon-tcg-grading). It states no licence, so it was only used to measure with:
+no picture, or part of one, is in this repository, only the few dozen numbers fitted to them (`GRADE_ODDS`).
 
 ---
 

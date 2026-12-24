@@ -217,10 +217,10 @@ try {
     s.section('a settled card: the sections, and what is folded away');
     const first = await report(page, await photo('swsh45-18'));
     const at = await layout(page);
-    s.check('the answers come first, then the worth, then whether it is real, then the working',
-      at.order.join() === 'sec-summary,sec-price,sec-verdict,report-details' && at.tops.every((y, i) => !i || y > at.tops[i - 1]), at.order.join(' ') + ' at ' + at.tops.join(' '));
+    s.check('the answers come first, then the worth, whether it is real and what grade it would get, then the working',
+      at.order.join() === 'sec-summary,sec-price,sec-verdict,sec-grade,report-details' && at.tops.every((y, i) => !i || y > at.tops[i - 1]), at.order.join(' ') + ' at ' + at.tops.join(' '));
     s.check('every fold is closed when the report opens', first.outcome === 'report' && at.open.length === 0, at.open.join() || 'none open');
-    const inWorking = ['sec-quality', 'sec-identify', 'sec-centering', 'sec-signals', 'sec-limits'].filter((id) => at.folded[id] !== 'report-details');
+    const inWorking = ['sec-quality', 'sec-identify', 'sec-signals', 'sec-limits'].filter((id) => at.folded[id] !== 'report-details');
     s.check('the working is in its fold, the list of cards with it, and the foil and the fine print in theirs',
       inWorking.length === 0 && at.folded['sec-surface'] === 'deeper' && at.folded['sec-vision'] === 'deeper', JSON.stringify(at.folded));
 

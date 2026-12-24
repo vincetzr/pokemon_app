@@ -224,22 +224,68 @@ export const WEAR_GRADES = {
 };
 
 /**
+ * Where the frame lies on a picture, in its own pixels: [left, top, right,
+ * bottom]; what the two borders of such a card add up to, [across, down], in mm;
+ * and how far in from its edge the picture is plain border, in mm. Official
+ * pictures of old cards are cropped inside the cut, so a card as wide as its
+ * picture has narrower borders than any real one.
+ */
+const CUTS = {
+  'base1-4': { frame: [20, 18.7, 582.6, 806.7], borders: [6.55, 7.5], plain: 0.4 },
+  'base1-58': { frame: [19.1, 18.7, 582.1, 806.9], borders: [6.55, 7.5], plain: 0.4 },
+  back: { frame: [29.7, 33.4, 568.9, 802.4], borders: [6.35, 7.33], plain: 1.3 },
+};
+/**
+ * A card as it was cut: 63 by 88 mm, with the borders a real one has, its print
+ * `off` = [right, down] mm of dead centre. id is a fixture card or 'back'.
+ * A flattened, square-cornered card for wornCard's `source`, which rounds it.
+ */
+export async function cutCard(id, { off = [0, 0], width = 1500 } = {}) {
+  const c = CUTS[id];
+  if (!c) throw new Error('no cut known for ' + id);
+  return cached(keyOf('cut-' + id, { off, width, v: 1 }) + '.png', async (out) => {
+    const src = id === 'back' ? join(DOCS, 'pictures', 'back-1.webp') : cardImage(id);
+    const { data, info } = await sharp(src).flatten({ background: '#888' }).raw().toBuffer({ resolveWithObject: true });
+    const W = width, H = Math.round(width * 88 / 63), px = Buffer.alloc(W * H * 3), n = info.channels;
+    // From mm on the card to the picture's pixels, by the frame: it is as wide on every card of its kind.
+    const axis = (from, to, size, borders, shift, pixels) => {
+      const k = (to - from) / (size - borders), edge = c.plain * k;
+      return (mm) => Math.max(edge, Math.min(pixels - 1 - edge, from + (mm - borders / 2 - shift) * k));
+    };
+    const X = axis(c.frame[0], c.frame[2], 63, c.borders[0], off[0], info.width), Y = axis(c.frame[1], c.frame[3], 88, c.borders[1], off[1], info.height);
+    for (let y = 0; y < H; y++) {
+      const v = Y((y + 0.5) / H * 88), y0 = Math.min(info.height - 2, v | 0), fy = v - y0;
+      for (let x = 0; x < W; x++) {
+        const u = X((x + 0.5) / W * 63), x0 = Math.min(info.width - 2, u | 0), fx = u - x0, i = (y0 * info.width + x0) * n, j = i + info.width * n;
+        for (let k = 0; k < 3; k++) px[(y * W + x) * 3 + k] = Math.round((data[i + k] * (1 - fx) + data[i + n + k] * fx) * (1 - fy) + (data[j + k] * (1 - fx) + data[j + n + k] * fx) * fy);
+      }
+    }
+    await sharp(px, { raw: { width: W, height: H, channels: 3 } }).png().toFile(out);
+  });
+}
+
+/**
  * A flattened card 1500 px wide with rounded (transparent) corners and the
  * given wear: grade null for an undamaged card. Returns { path, truth } where
  * truth records what was done: per side the nick count, the share of the edge
- * nicked and the deepest nick, and per corner the depth of fray, in mm.
+ * nicked, the deepest nick (mm) and the white along it (mm, on average); per
+ * corner the depth of fray (mm) and the white there (mm2).
  * Pass the path as photo(id, { source }) to photograph it on a surface.
+ *
+ *   source   a flattened card to wear instead of the card's own picture (cutCard)
+ *   radius   of its corners, in mm: 2.93 on the official scans, 3.12 on real cards
  */
 export async function wornCard(id, { grade = null, seed = 1, sides = ['top', 'bottom', 'left', 'right'],
-  corners = ['tl', 'tr', 'bl', 'br'], width = 1500 } = {}) {
-  const params = { grade, seed, sides, corners, width, v: 1 };
+  corners = ['tl', 'tr', 'bl', 'br'], width = 1500, source = null, radius = 2.93 } = {}) {
+  const params = { grade, seed, sides, corners, width, v: 2, ...(source ? { source: relative(GENERATED_DIR, source) } : {}), radius };
   let truth = null;
   const path = await cached(keyOf('worn-' + id + '-' + (grade || 'clean'), params) + '.png', async (out) => {
     const r = rng(seed * 7919 + 13);
-    const CW = 63, CH = 88, RAD = 2.93;
+    const CW = 63, CH = 88, RAD = radius;
     const H0 = Math.round(width * CH / CW);
-    const { data } = await sharp(cardImage(id)).removeAlpha().resize({ width, height: H0, fit: 'fill' })
+    const { data } = await sharp(source || cardImage(id)).removeAlpha().resize({ width, height: H0, fit: 'fill' })
       .raw().toBuffer({ resolveWithObject: true });
+    const white = { tl: 0, tr: 0, bl: 0, br: 0, top: 0, bottom: 0, left: 0, right: 0 };
     const W = width, H = H0, pxmm = W / CW, R = RAD * pxmm;
     const g = grade ? WEAR_GRADES[grade] : null;
     if (grade && !g) throw new Error('unknown wear grade ' + grade);
@@ -304,6 +350,7 @@ export async function wornCard(id, { grade = null, seed = 1, sides = ['top', 'bo
           }
           if (depth > 0) {
             const t = Math.max(0, Math.min(1, depth - d + 0.5));
+            white[qx > 0 && qy > 0 ? key : qx > qy ? (fx < hw ? 'left' : 'right') : fy < hh ? 'top' : 'bottom'] += t;
             if (t > 0) {
               const n = (r() - 0.5) * 8;
               cr = cr * (1 - t) + (tone + n) * t; cg = cg * (1 - t) + (tone - 1 + n) * t; cb = cb * (1 - t) + (tone - 5 + n) * t;
@@ -319,8 +366,10 @@ export async function wornCard(id, { grade = null, seed = 1, sides = ['top', 'bo
         nicks: v.length,
         coverage: v.reduce((s2, c) => s2 + 2 * c.half, 0) / (((k === 'top' || k === 'bottom') ? W : H) - 2 * R),
         deepestMm: v.reduce((m, c) => Math.max(m, c.depth), 0) / pxmm,
+        white: white[k] / (((k === 'top' || k === 'bottom') ? W : H) - 2 * R) / pxmm,
       }])),
       corners: Object.fromEntries(['tl', 'tr', 'bl', 'br'].map((k) => [k, fray[k] ? +(fray[k].depth / pxmm).toFixed(3) : 0])),
+      white: Object.fromEntries(['tl', 'tr', 'bl', 'br'].map((k) => [k, white[k] / pxmm / pxmm])),
     };
     await sharp(px, { raw: { width: W, height: H, channels: 4 } }).png().toFile(out);
     writeFileSync(out.replace(/\.part$/, '') + '.truth.json', JSON.stringify(truth));
