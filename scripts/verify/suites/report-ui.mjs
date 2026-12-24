@@ -467,8 +467,12 @@ try {
     // A small card in a big photo, whose edges nothing found: the frame is only a guess.
     await page.evaluate(() => { window.detectCard = () => null; window.frameByCard = async () => null; });
     const guess = await report(page, await photo('sm12-241', { fill: 0.3 })), blind = await sides(page);
-    s.check('where no edges were found it says that instead, and still points to the list', guess.asked && blind.shown && !blind.edges && /not found/i.test(blind.says) &&
-      !/found automatically/i.test(blind.says) && points(blind.says, 'matches') === blind.list, blind.says);
+    s.check('where no edges were found, and nothing like a card between them, it says so and asks for the frame', guess.asked && blind.shown && !blind.edges && /nothing with the edges of a card/i.test(blind.says) &&
+      /put the frame/i.test(blind.says) && !/found automatically|matches/i.test(blind.says) && await page.locator('#candidates .cand').count() === 0, blind.says);
+    // The same, had the guess landed near enough to the card for the list to be worth reading.
+    await page.evaluate(() => { LAST_RESULT.empty = false; writeReframeNote(LAST_RESULT); });
+    const near = await sides(page);
+    s.check('where the guess found something, it says that it was a guess, and points to the list', /not found/i.test(near.says) && !/found automatically/i.test(near.says) && points(near.says, 'matches') === near.list, near.says);
     errors.push(...app.errors);
     await app.close();
   }
