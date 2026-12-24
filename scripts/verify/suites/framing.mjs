@@ -74,13 +74,16 @@ try {
   s.check('a back cut to its edges is known for a back, without a question', backs.every((said) => said === 'The back of a card'), backs.join(' | '));
   await scan(page, await cutOut('sv3pt5-6'));
   const joined = [];
+  let edgeless = '';
   for (const bars of [false, true]) {
     await page.evaluate(() => { LAST_RESULT.back = null; });
     await page.setInputFiles('#file-back', await cutOut('back', { bars }));
     await page.waitForFunction(() => LAST_RESULT.back && !document.getElementById('btn-back').disabled, null, { timeout: 60000 });
     joined.push(await page.evaluate(() => LAST_RESULT.back.state));
+    if (!bars) edgeless = await page.evaluate(() => document.getElementById('grade-none').textContent);
   }
   s.check('and is read through "Check the back too"', joined.every((state) => state === 'match'), joined.join(' | '));
+  s.check('that no edge shows on either is said once, with what to do about it', /^Front and back alike: the photo ends at the card's edges/.test(edgeless) && edgeless.split('some of the table').length === 2, edgeless);
 
   s.section('the pile reads an off-centre card the way the library button does');
   /** The pile's own pipeline on one photo, read directly. */

@@ -36,11 +36,12 @@ harder. The grades were measured on scans of real cards that PSA had graded.
 | 101 cards in 18 kinds of trouble, 606 photos | 606 | 603 | 0 |
 | one card from each of 201 sets, from sellers' pictures | 195 | 193 | 0 |
 | lying off to one side, small, or tilted, 56 photos | 56 | 56 | 0 |
-| scans of real cards that PSA had graded, laid on a table | 526 of 536 | 464 | 0 |
+| scans of 536 real cards that PSA had graded, laid on a table | 526 | 464 | 0 |
+| 268 of these scans as they are, the card filling the picture to its edges | 266 | 234 | 0 |
 
 Five of the misses in the second row are Trainer Kit cards that share one picture with others of the kit; there the page asks instead of guessing, as
-it did for all ten in the last. Without a network it matches by artwork alone, and settles only cards whose artwork was never reprinted. Where no card
-can be made out it says so.
+it did for all twelve in the last two. Without a network it matches by artwork alone, and settles only cards whose artwork was never reprinted. Where
+no card can be made out it says so.
 
 Some small things decide most of the price, and it looks for them:
 

@@ -8050,9 +8050,16 @@ function rimOf(source, corners, laid, borders) {
   const read = rimFigures(frame, rim, card.sure, on);
   read.side = borders === BORDERS.back ? 'back' : 'front';
   if (!read.centre && !read.corners.length && !read.edges.length) {
-    read.why = 'The card\'s cut edges could not be made out against what it lies on. Put it on something plain, of another colour than its border.';
+    read.why = endsAtCard(source, corners) ? 'The photo ends at the card\'s edges, so nothing sets them off. For its grade, take it with some of the table showing all round.'
+      : 'The card\'s cut edges could not be made out against what it lies on. Put it on something plain, of another colour than its border.';
   }
   return read;
+}
+
+/** Is a photo cut off where the card is, on two sides or more: a scan, a seller's picture? */
+function endsAtCard({ width: w, height: h }, [a, b, c, d]) {
+  const near = 0.012;
+  return [Math.max(a.x, d.x) < w * near, Math.min(b.x, c.x) > w * (1 - near), Math.max(a.y, b.y) < h * near, Math.min(c.y, d.y) > h * (1 - near)].filter(Boolean).length >= 2;
 }
 
 /** The front's, for the card the official picture was laid over. */
@@ -8301,7 +8308,7 @@ function backFault(back) {
   const rim = back.rim;
   if (!rim) return back.say;
   // Said of the back by name: the front's photo is on the same page.
-  if (rim.why) return rim.why.replace(/^The photo is too soft/, 'The photo of its back is too soft').replace(/^The card is too small in the photo/, 'The card is too small in the photo of its back');
+  if (rim.why) return rim.why.replace(/^The photo (?=is too soft|ends)/, 'The photo of its back ').replace(/^The card is too small in the photo/, 'The card is too small in the photo of its back');
   return rim.corners.length > 1 ? '' : (rim.corners.length ? 'Only one corner of its back could be read: a lamp shone on the others' : 'No corner of its back could be read: a lamp shone on them') +
     ', or something lay over them. Take it again for a closer reading.';
 }
@@ -8432,6 +8439,7 @@ function renderGrade(result) {
       : result.slab ? 'It is graded already: the number is on its label.'
         : result.shownBack ? backWhy(result) || 'Scan its front, and then its back, for a grade.'
         : otherBack(result) ? ['Japanese cards have a back of their own, which this page cannot read, so it has no grade for them.', front && !front.why && frontSaid(result, true)].filter(Boolean).join(' ')
+          : front && front.why && back && back.why === front.why ? 'Front and back alike: ' + front.why.charAt(0).toLowerCase() + front.why.slice(1)
           : [front && front.why ? front.why : frontSaid(result, true), backWhy(result) || 'The grade is read off its back, where wear shows first on every card. Scan that next.'].filter(Boolean).join(' ');
     renderGradeParts(result, null, front2, back2);
     return;
