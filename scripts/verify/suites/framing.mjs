@@ -25,9 +25,12 @@
  *    wherever the right one came up, for the other three agree and it went by the
  *    mean. A black card on a black cloth was "Not identified" in a pile, and known
  *    when scanned alone.
+ *  - A graded card was found by its own rim inside the holder, and the holder was
+ *    forgotten: it was asked for its back, called worn for the holder's white
+ *    inside, and priced as a card that is not in one (holderRound).
  */
 import { CARDS_DIR, RESULTS_DIR, launch, openApp, scan, serve, setAside, suite } from '../lib.mjs';
-import { background, cardBack, cardImage, cutOut, inToploader, photo } from '../fixtures.mjs';
+import { background, cardBack, cardImage, cutOut, graded, inToploader, photo } from '../fixtures.mjs';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -100,6 +103,21 @@ try {
   }
   s.check('a front or a back in one is known for what it is, without a question', cased.every((r) => !r.asked && r.name === r.want), cased.map((r) => (r.asked ? 'asked, ' : '') + r.name).join(' | '));
   s.check('and is not graded by the edges of the case: the page asks for it to be taken out', cased.every((r) => !r.graded && /in a sleeve or a case/.test(r.said)), cased.map((r) => (r.graded ? 'graded' : r.said.slice(0, 45))).join(' | '));
+
+  s.section('a graded card, found by its own rim inside the holder');
+  const held = [];
+  for (const [id, name, opts] of [['xy7-54', 'Gardevoir', { bg: 'dark', fill: 0.72 }], ['base1-4', 'Charizard', { bg: 'desk', fill: 0.62, dx: 0.06 }]]) {
+    const file = await photo(id, { source: await graded(id), ...opts }), r = await scan(page, file);
+    held.push({ want: name, asked: r.asked, ...(await page.evaluate(() => ({ name: document.getElementById('sum-name').textContent, slab: LAST_RESULT.slab, settled: settledMatch(LAST_RESULT), graded: !!gradeOf(LAST_RESULT), said: document.getElementById('sum-grade').textContent }))),
+      piled: await page.evaluate(async (u) => { const b = await (await fetch(u)).blob(), q = await analyzePhoto(new File([b], 'p.jpg', { type: b.type }), undefined, { skipVision: true }); return q.slab; }, server.fixtureUrl(file)) });
+  }
+  s.check('is named, without a question, and is still known to be in one, scanned by itself or in a pile', held.every((r) => !r.asked && r.name === r.want && r.settled && r.slab && r.piled), JSON.stringify(held).slice(0, 260));
+  s.check('so that no grade is worked out for it: the number is on its label', held.every((r) => !r.graded && /Graded already: the number is on its label/.test(r.said)), held.map((r) => r.said).join(' | '));
+  const rooms = await page.evaluate(() => {
+    const O = [[0, 0], [830, 0], [830, 1335], [0, 1335]].map(([x, y]) => ({ x, y })), at = (x, y, w = 630, h = 880) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(([a, b]) => ({ x: a, y: b }));
+    return { label: holderRound(O, at(100, 240)), top: holderRound(O, at(100, 20)), side: holderRound(O, at(10, 240)), itself: holderRound(O, O), card: holderRound(at(0, 0, 700, 980), at(35, 50)) };
+  });
+  s.check('a holder is known by where the card lies in it, under the label and in the middle: not a card at the top or to one side of something of that shape', rooms.label && !rooms.top && !rooms.side && !rooms.itself && !rooms.card, JSON.stringify(rooms));
 
   // The blue border round a back is a card's shape round a card's shape, which is what a case looks like too.
   s.section('a frame cut along the border of a back');

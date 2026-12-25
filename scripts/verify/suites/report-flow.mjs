@@ -338,6 +338,14 @@ try {
   same('however many cards have been scanned, one Back is the scanner and the next leaves it', await backOut(page), 'report > scanner > left');
   const kept = [await step(page, 1), await step(page, 1)].join(' > ');
   s.check('and Forward brings the last report back, whole', kept === 'scanner > report' && JSON.stringify(await read(page)) === JSON.stringify(settled), kept);
+  // A swipe from the edge is Back, and many a one is not meant.
+  await scrollRest(page);
+  const placeWas = await page.evaluate(() => { window.scrollTo({ top: document.getElementById('sec-price').getBoundingClientRect().top + scrollY - 60, behavior: 'instant' }); return new Promise((ok) => setTimeout(() => ok(scrollY), 300)); });
+  await step(page, -1);
+  await step(page, 1);
+  await page.waitForTimeout(2000);
+  const placeNow = await page.evaluate(() => scrollY);
+  s.check('and the reader where they were in it', placeWas > 500 && Math.abs(placeNow - placeWas) < 3, 'at ' + placeWas + ', then ' + placeNow);
 
   s.check('a report has a button for the next card', await isVisible(page, '#btn-reset'), await textOf(page, '#btn-reset'));
   const cleared = await another(page), ways = [await isVisible(page, '#btn-library'), await isVisible(page, '#btn-bulk')];

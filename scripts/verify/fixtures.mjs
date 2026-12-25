@@ -634,6 +634,13 @@ export async function cardBack({ hue = 0, covered: over = null, size = [0.32, 0.
   });
 }
 
+/** A card's back that is not the English one, as a Japanese card has. Not the real design, only what matters here. */
+export async function strangeBack() {
+  return cached(keyOf('strange-back', { v: 1 }) + '.png', (out) => sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="945" height="1320"><rect width="945" height="1320" rx="45" fill="#15306e"/>' +
+    '<rect x="40" y="40" width="865" height="1240" rx="20" fill="#2f59b4"/><ellipse cx="472" cy="300" rx="380" ry="170" fill="#c9a43a"/><circle cx="472" cy="780" r="270" fill="#f4f4f4"/>' +
+    '<path d="M202 780a270 270 0 0 1 540 0z" fill="#d5312c"/><rect x="200" y="762" width="544" height="36" fill="#1b1b1b"/><circle cx="472" cy="780" r="70" fill="#fff" stroke="#1b1b1b" stroke-width="22"/></svg>')).png().toFile(out));
+}
+
 /** The wear of cardBack({ worn }): scuffed white in small places everywhere, and in none over an area. */
 async function played(card, W, H, seed, svg) {
   const r = rng(seed * 6151), mm = W / 63, n = (v) => v.toFixed(1), marks = [];

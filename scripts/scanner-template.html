@@ -12286,9 +12286,10 @@ function takeOver(result, named) {
   // A photo with no card in it says nothing about whose side comes next.
   if (result.shownBack) {
     // After the front of a card that is not graded (in a holder, say) comes that card's own back: it is not kept for the next one. But a Japanese card
-    // has no back this page can read, and in a stack gone through back first the next one's comes after it.
-    const last = so.find((w) => !blankScan(w)), nextOnes = !!last && otherBack(last.result) && (CAME_FIRST === 'back' || (!CAME_FIRST && last.result.afterStranger));
-    const its = last && !last.result.shownBack && !last.result.back && !gradeable(last.result) && !nextOnes && Date.now() - last.result.shownAt < FRONT_KEPT_MS;
+    // has no back this page can read, and in a stack gone through back first the next one's comes after it. After one in some other language, with
+    // nothing yet to say which side comes first, it may be either's, and is given to neither.
+    const last = so.find((w) => !blankScan(w)), r = last && last.result, bare = !!r && !r.shownBack && !r.back && Date.now() - r.shownAt < FRONT_KEPT_MS;
+    const its = bare && (otherBack(r) ? CAME_FIRST === 'front' || (!CAME_FIRST && !r.afterStranger) : !gradeable(r) || (!!r.foreign && r.afterStranger && !CAME_FIRST));
     BACK_BEFORE = its ? null : { result, at: Date.now() };
   } else if (!result.empty) {
     // Was the photo before this one of something with the outline of a card that this page does not know, front or back, and not of this very picture?

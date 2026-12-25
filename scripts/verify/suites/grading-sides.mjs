@@ -64,6 +64,16 @@ try {
   s.check('each front gets the back scanned before it, and each back starts the next card', order.map((r) => (/back of a card/i.test(r.name) ? 'back' : r.name + ' ' + r.from)).join(', ') === 'back, Charizard before, back, Pikachu before' &&
     order[1].est.level < 5 && order[3].est.level > order[1].est.level + 3, order.map((r) => r.name + ' ' + level(r)).join(', '));
 
+  s.section('on a small screen, the back scanned as the next card would be');
+  await page.setViewportSize({ width: 390, height: 664 });
+  await look(zard);
+  await page.click('#btn-reset');
+  await look(worn);
+  await page.waitForTimeout(2600);
+  const gradeAt = await page.evaluate(() => { const g = document.getElementById('sum-grade').getBoundingClientRect(); return { top: Math.round(g.top), foot: Math.round(g.bottom), screen: innerHeight }; });
+  s.check('the page ends at the grade it brought, and does not slide away from it to the top of the report', gradeAt.top >= 0 && gradeAt.foot <= gradeAt.screen, JSON.stringify(gradeAt));
+  await page.setViewportSize({ width: 834, height: 1194 });
+
   s.section('a front left alone for a while');
   await look(zard);
   await page.evaluate(() => { LAST_RESULT.shownAt -= 25 * 60 * 1000; });

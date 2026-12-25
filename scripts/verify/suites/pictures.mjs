@@ -295,6 +295,15 @@ try {
   s.check('Charizard 4/130 is Base Set 2, and 4/102 is Base Set, at more than its price', is(zard2, 'base4-4', 'Base Set 2', '4/130') && is(zard, 'base1-4', 'Base Set ·', '4/102') &&
     dollars(zard) > 1.5 * dollars(zard2), zard2.set + ' ' + zard2.figure + '; ' + zard.set + ' ' + zard.figure);
 
+  // Six Holon Energies are one picture but for two letters, the text and the number. With a lamp on the text its soft edge below agreed with a line of another's, and two were settled as a third.
+  const lampOn = async (id, product) => photo(id + '-text', { source: await lit(id + '-text-lamp', await productPicture(product), spot('text')), bg: 'dark', fill: 0.62, width: 2688, height: 2016 });
+  const holon = [await report(page, 'ex11-104', await lampOn('ex11-104', 86136)), await report(page, 'ex11-106', await lampOn('ex11-106', 86140))];
+  s.check('with a lamp on the text of an Energy, whose picture two others have, the number says which it is, and not the lamp\'s edge', is(holon[0], 'ex11-104', 'Delta Species', '104/113') && is(holon[1], 'ex11-106', 'Delta Species', '106/113'),
+    holon.map((r) => r.name + ' ' + r.set + (r.settled ? '' : ', open')).join('; '));
+  const charm = await report(page, 'sm8-175', await lampOn('sm8-175', 179004));
+  s.check('two cards of different names with one picture, and nothing to tell them apart: both are named, both are in the list, and neither name is given as the card\'s', !charm.settled && /^Fairy Charm \w+, or another$/.test(charm.name) && /other cards have the same one/.test(charm.what) &&
+    ['Fairy Charm Psychic', 'Fairy Charm Dragon'].every((n) => charm.what.includes(n) && charm.rows.some((r) => r.name === n)) && charm.onTop.length === charm.rows.length, charm.name + ': ' + charm.what + ' | ' + charm.rows.map((r) => r.name).join(', '));
+
   const twins = await askTwins, right = (r) => r.settled && r.top === r.card && r.named === r.card && !r.foreign;
   s.check(TWINS.length + ' photos of reprinted cards, dim, tilted and under lamps: each is settled as the printing it is', twins.length === TWINS.length && twins.every(right),
     not(twins, right) || twins.length + ' of ' + twins.length + ', by as little as ' + fx(Math.min(...twins.flatMap((r) => r.look.rivals.map((x) => x.margin)))));

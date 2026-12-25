@@ -130,8 +130,9 @@ Some small things decide most of the price, and it looks for them:
 - **A pile of photos** is ranked by worth. Tapping a card opens its full report, and what is chosen there is kept in the pile. A card in another
   language is named in it and has no price.
 
-No graded prices: no free source publishes them. Beside the grade there is a link to copies sold with that grade on eBay. A card in a grading holder
-is recognised, and the page says its price is for the card alone.
+No graded prices: no free source publishes them. Beside the grade there is a link to copies sold with that grade on eBay. Where a grading holder stands
+out from the table the page says that the card is in one, and that its price is for the card alone. It did on 17 of 28 simulated photos; a clear holder
+it mostly does not see.
 
 ### Is it real
 
@@ -231,9 +232,11 @@ What to know before you rely on it:
   grades are left out: it gives few. So is the tier above a plain 10 at Beckett, CGC, SGC and TAG, which is decided under a magnifier.
 - **Front and back go together by the order they are scanned in**, whichever comes first. The report says which photo it took for the back and offers to
   scan another. A photo without a card in it changes nothing, and one of the same front taken again, because it was soft or a lamp lay on it, keeps the
-  back, your answers and the condition you chose. The next card starts afresh. Dealt 390 stacks of cards in random order, with photos that failed in
-  between, it never gave one card another's back. Only a second copy of the same card can look like the first taken again: the report then says it was
-  taken for that one, and a tap on "It is another card" starts it afresh.
+  back, your answers and the condition you chose. The next card starts afresh. Dealt 650 stacks of cards in random order, French and Japanese ones among
+  them, with photos that failed in between, it never gave one card another's back. Two things it cannot know. A second copy of the same card can look like
+  the first taken again: the report then says it was taken for that one, and a tap on "It is another card" starts it afresh. And in a stack that is
+  scanned back first and starts with a Japanese card, whose back it cannot read, the cards after that one may get the next one's: the report says which
+  photo it took for the back.
 - **Lay the card on something dark and plain.** Against a table as pale as paper a worn corner looks like a rounder one; the page then widens the
   range and says so. A seller's picture cut to the card's very edges is recognised and checked, but not graded: nothing sets the edges off.
 - **PSA's centering limits show in what it gives, but loosely.** Of 288 fronts that got a 10, 74% measured inside the 55/45 it prints for one and 95%

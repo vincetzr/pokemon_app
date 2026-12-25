@@ -12,7 +12,7 @@
  * retakes.mjs a photo that is taken again.)
  */
 import { launch, openApp, openDetails, scan, serve, setAside, suite } from '../lib.mjs';
-import { bareTable, cachedPicture, cardBack, photo } from '../fixtures.mjs';
+import { bareTable, cachedPicture, cardBack, lamp, lit, photo, scanOf } from '../fixtures.mjs';
 import { grades, made } from '../grades.mjs';
 
 const s = suite('pairing');
@@ -64,6 +64,20 @@ try {
   await look(worn);
   const after = await look(pika);
   s.check('and the back scanned after it is not passed on to the next card', !after.back && !after.est, after.sum);
+
+  s.section('cards in other languages');
+  await fresh();
+  const FRENCH = await cachedPicture('https://assets.tcgdex.net/fr/base/base1/33/high.png'), frOne = await photo('fr-base1-33', { source: FRENCH, bg: 'dark', fill: 0.62 }), frTwo = await photo('fr-base1-33', { source: FRENCH, bg: 'desk', fill: 0.7, angle: 3 });
+  // The English one, with a lamp on its text: its name and its number are read, and its text could be read on a better photo.
+  const kakuna = await look(await photo('base1-33', { source: await lit('base1-33-text-lamp', await scanOf('base1-33'), lamp('text')), bg: 'dark', fill: 0.62 })), its = await turned(mint), abroad = await look(frOne);
+  s.check('a French copy scanned after the English card is not that card photographed again: it has neither its name, nor its price, nor its back', kakuna.name === 'Kakuna' && !!its.est && /in another language/.test(abroad.name) && /^No price/.test(abroad.worth) && !abroad.back && !abroad.est && abroad.ask === 'Scan its back',
+    kakuna.name + ' ' + psa(its) + ' then ' + abroad.name + ': ' + abroad.worth.slice(0, 40) + ' ' + abroad.sum);
+  const openThen = await page.evaluate(() => leftOpen(LAST_RESULT)), frWorn = await turned(worn), copy = await look(frTwo);
+  s.check('and a second French copy does not get the back of the first, whose photo had left nothing open', !openThen && !!frWorn.est && frWorn.est.level < 5 && /in another language/.test(copy.name) && !copy.back && !copy.est && copy.ask === 'Scan its back', psa(frWorn) + ' then ' + psa(copy) + ': ' + copy.sum);
+  await look(await photo('fr-base1-33', { source: FRENCH, bg: 'dark', fill: 0.62, blur: 5 }));
+  await turned(worn);
+  const softly = await page.evaluate(() => ({ open: leftOpen(LAST_RESULT), foreign: !!LAST_RESULT.foreign, blurry: LAST_RESULT.quality.tooBlurry })), clearly = await look(frOne);
+  s.check('while one that was out of focus keeps its back when it is photographed again', softly.open && softly.blurry && /in another language/.test(clearly.name) && !!clearly.est && clearly.from === 'kept', JSON.stringify(softly) + ' then ' + clearly.name + ' ' + psa(clearly) + ' ' + clearly.from);
 
   s.section('a photo of the front taken again');
   await fresh();
