@@ -161,7 +161,7 @@ try {
   for (const off of [2.1, 2.5]) {
     const far = await made('base1-4', { off: [off, 0] }), r = await look(far);
     s.check('a print ' + off + ' mm to the right is measured, not given up on', near(r.front, far.share), said(r.front, far.share));
-    if (off === 2.5) s.check('and before its back is seen, that alone says how high it can get', /^Most likely no better than a [1-6](\.5)? at PSA: its front is centred (8\d|9\d)\//.test(r.sum) && /allows, at best, PSA \d/.test(r.none), r.sum);
+    if (off === 2.5) s.check('and before its back is seen, that alone says how high it can get', /^Most likely no better than a [1-6](\.5)? at PSA, or a better number with OC, off centre, beside it: its front is centred (8\d|9\d)\//.test(r.sum) && /allows, at best, PSA \d/.test(r.none), r.sum);
   }
   await look(front, back);
   const cropped = await page.evaluate(() => {
@@ -241,7 +241,7 @@ try {
 
   s.section('a card only its centering holds back');
   const crooked = await made('base1-4', { off: [1.6, 0] }), first = await look(crooked), askew = await turned(await made('back'));
-  s.check('its front alone says how high it can get, at each company, and that the grade is read off its back', !first.est && /^Most likely no better than a 7 at PSA: its front is centred 7[3-6]\/2[4-7]\. Its back decides/.test(first.sum) &&
+  s.check('its front alone says how high it can get, at each company, and that the grade is read off its back', !first.est && /^Most likely no better than a 7 at PSA, or a better number with OC, off centre, beside it: its front is centred 7[3-6]\/2[4-7]\. Its back decides/.test(first.sum) &&
     /allows, at best, PSA 7, Beckett [56](\.5)?, CGC \d(\.5)?, SGC \d(\.5)?, TAG 6 and Ace 9 OC\. OC stands for off centre\./.test(first.none) && first.backAsked, first.sum + ' | ' + first.none);
   s.check('74/26 on the front: PSA\'s figures allow a 6, with its leeway a 7, and that is what it gets', Math.abs(askew.front.centre.across - crooked.share.across) <= 1.5 && askew.est.grades.psa === 7 && /Held back by its centering: 7[3-6]\/2[4-7] on the front/.test(askew.side),
     askew.front.centre.across.toFixed(1) + ' for ' + crooked.share.across.toFixed(1) + ', ' + askew.now + ', ' + askew.side);
@@ -249,7 +249,7 @@ try {
   s.check('its price stays that of a near mint card: a seller marks nothing down for being off centre', /^(≈ )?\$[\d,.]+Near Mint/.test(askew.worth) && !/as worn as/.test(askew.worth), askew.now + ', ' + askew.worth.slice(0, 60));
   s.check('centering is the part marked, and corners and edges are not', askew.parts.Centering.state !== 'good' && askew.parts.Corners.state === 'good' && askew.parts.Edges.state === 'good', Object.entries(askew.parts).map(([k, v]) => k + ' ' + v.state).join(', '));
   s.check('each company is held to its own figures', askew.est.grades.tag === 6 && askew.est.grades.bgs <= 6 && askew.est.grades.ace === 8 && /^Ace 8 OC /.test(askew.tiles[5]), row(askew.est.grades) + ' | ' + askew.tiles[5]);
-  s.check('and PSA is said to have another way with such a card', /“OC”/.test(askew.company), askew.company.slice(-160));
+  s.check('and PSA is said to have another way with such a card, at the top too', /“OC”/.test(askew.company) && [askew.side, askew.sum].every((t) => /PSA may give it a better number instead, with OC, off centre, beside it\./.test(t)), askew.company.slice(-160));
   // A clean card a tenth of a millimetre past 90/10 was a 1, and a 9 before it. PSA: "will either be designated OC or will have a numerical grade that reflects the minimum centering allowed".
   const outside = await look(await made('base1-4'), await made('back', { off: [2.65, 0] })), outsideSaid = (outside.side.match(/back is centred (\d+\/\d+)/) || [])[1];
   s.check('a back past 90/10, with no wear on the card: OC beside the number it has without that, not a 1', outside.est.grades.psa === Math.min(9, mint.est.grades.psa) && outside.est.psa.beside === 'OC' && outside.est.psa.high <= 9 && /^PSA \d OC$/.test(outside.now) && /^PSA \d OC/.test(outside.sum) && /^PSA \d OC /.test(outside.tiles[0]) &&
@@ -258,8 +258,34 @@ try {
   await page.click('#grade-flaws [data-key="writing-1"]');
   const pastInk = await state();
   s.check('written on as well, it has both beside it', /^PSA \d OC MK$/.test(pastInk.now) && /OC, for off centre/.test(pastInk.side) && /MK is what PSA writes beside it for the ink/.test(pastInk.side) && /“OC”.*“MK”/.test(pastInk.company), pastInk.now + ' ' + pastInk.side);
+  // What makes the number is said all the same: a crease took such a card to a 3, "held back by its centering".
+  await page.click('#grade-flaws [data-key="creases-2"]');
+  const pastCrease = await state();
+  s.check('and creased, the crease is what holds it there, at best, and the centering what stands beside it', pastCrease.now === 'PSA 3 OC MK' && pastCrease.est.psa.held === 'flaw' && /^At bestHeld there by a crease you found\. Its back is centred \d+\/\d+, past every figure/.test(pastCrease.side) &&
+    /^PSA 3 OC MKat best/.test(pastCrease.sum) && /^PSA 3 OC MK, Very Good\. Held there by a crease you found\./.test(pastCrease.company) && !/Held back by its centering/.test(pastCrease.company) && !/centering most likely costs/.test(pastCrease.oddsSay), pastCrease.now + ' ' + pastCrease.side);
+  const pastWorn = await look(await made('base1-4', { off: [2.8, 0], grade: 'lp', seed: 11 }), await made('back', { grade: 'lp', seed: 12 }));
+  s.check('one that is worn is held back by its white, and that is said before the centering', /^PSA [3-6] OC$/.test(pastWorn.now) && !pastWorn.est.psa.held && /Held back by white at \w+ (\w+ )?corners? of its back\. Its front is centred 9\d\/\d, past every figure/.test(pastWorn.side), pastWorn.now + ' ' + pastWorn.side);
   const pastFront = await look(await made('base1-4', { off: [2.9, 0] }));
   s.check('a front so far off says it before the back is seen', !pastFront.est && /^Its front is centred 9\d\/\d, past every figure PSA prints: at best a 9 with OC, off centre, beside it\. Its back decides/.test(pastFront.sum) && /at best, PSA 9 OC, Beckett/.test(pastFront.none), pastFront.sum);
+  const bothSaid = await page.evaluate(() => {
+    const R = LAST_RESULT, front = { ...R.rim.front, corners: R.rim.front.corners.map((c, i) => (i ? c : { ...c, white: 0.6 })) }, r = { ...R, rim: { front }, back: null };
+    return [frontSaid(r), frontSaid(r, true)];
+  });
+  s.check('and where it is worn too, what that leaves it is said first', bothSaid.every((t) => /^So much white shows at a corner of its front that hardly any card like it got better than a 7 at PSA\. /.test(t)) && /And its front is centred 9\d\/\d, past every figure PSA prints: OC, off centre, goes beside the number\.$/.test(bothSaid[0]) && /at best, PSA 7 OC, /.test(bothSaid[1]), bothSaid[0]);
+
+  // 1. A print more than three millimetres off was not read, and what was read the other way was a 10's.
+  const farDown = await made('base1-4', { off: [0, 3.2] }), down = await look(farDown), cornersShown = await page.evaluate(() => LAST_RESULT.rim.front.shots.map(({ shot }) => {
+    let card = 0;
+    for (let i = 0; i < shot.data.length; i += 4) if (shot.data[i] + shot.data[i + 1] > 260) card++;
+    return card / (shot.width * shot.height);
+  }));
+  s.check('a print 3.2 mm down on its card is read, and is not a 10\'s', !!down.front.centre && Math.abs(down.front.centre.down - farDown.share.down) <= 1.5 && /past every figure PSA prints: at best a 9 with OC/.test(down.sum), (down.front.centre && down.front.centre.down.toFixed(1)) + ' for ' + farDown.share.down.toFixed(1) + ' | ' + down.sum);
+  s.check('and the pictures of its corners show its corners, not the table beside them', cornersShown.length === 4 && cornersShown.every((v) => v > 0.45 && v < 0.75), cornersShown.map((v) => v.toFixed(2)).join(', ') + ' of each is card');
+  const hair = await look(await made('base1-4', { off: [3.15, 0] })), hairBack = await turned(await made('back'));
+  s.check('where a border is too thin to find its cut, nothing is promised from the other way alone', /^Its centering from top to bottom leaves a 10 open\. How its front is centred from left to right could not be read\. Its back decides/.test(hair.sum) && /^Its front is centred 5\d\/\d\d from top to bottom: by the companies' own limits that alone allows, at best, PSA 10, /.test(hair.none) &&
+    /could not be read, and may allow less\./.test(hair.none) && !/at the worst place/.test(hair.none), hair.sum + ' | ' + hair.none);
+  s.check('nor with its back: the chance of a 10 goes as far as the reading does, and the company\'s own words say which way that was', /cards like it got a 10, as far as its centering could be read\./.test(hairBack.side) && /How its front is centred from left to right could not be read\./.test(hairBack.side) &&
+    /Yours, at the worst place: 5\d\/\d\d from top to bottom on the front, 5\d\/\d\d on the back\./.test(hairBack.company), hairBack.now + ' ' + hairBack.side);
 
   /* ---------- what the reader finds -------------------------------------------- */
   s.section('what the reader finds by looking');
@@ -315,7 +341,7 @@ try {
   const theirs = await state();
   await page.click('#price-conditions .chip:has-text("Near Mint")');
   const asNew = await state();
-  s.check('taken back, it is near mint again; and a shape the reader has chosen for the price is left as it is, with what the finding makes of it said', healed.worth === fine.worth && /^≈ \$[\d,.]+Lightly Played/.test(theirs.worth) && /^(≈ )?\$[\d,.]+Near Mint/.test(asNew.worth) && /With the crease you found, \$[\d,.]+ is nearer\./.test(asNew.worth), healed.worth.slice(0, 60) + ' | ' + theirs.worth.slice(0, 60) + ' | ' + asNew.worth.slice(0, 140));
+  s.check('taken back, it is near mint again; and a shape the reader has chosen for the price is left as it is, with what the finding makes of it said', healed.worth === fine.worth && /^≈ \$[\d,.]+Lightly Played/.test(theirs.worth) && /An estimate: near mint it is (≈ )?\$[\d,.]+\. With the crease you found, \$[\d,.]+ is nearer\./.test(theirs.worth) && /^(≈ )?\$[\d,.]+Near Mint/.test(asNew.worth) && /With the crease you found, \$[\d,.]+ is nearer\./.test(asNew.worth), healed.worth.slice(0, 60) + ' | ' + theirs.worth.slice(0, 200) + ' | ' + asNew.worth.slice(0, 140));
   await tap('creases', 0);
   // An answer changes what stands above it, by a line or two. Safari does not make up for that.
   const still = await page.evaluate(async () => {
@@ -388,8 +414,8 @@ try {
     const est = gradeOf(fake);
     out.all = est.all.map((q) => { renderGrader(fake, est, q); return q.grader.name + ' ' + q.grade + ': ' + document.getElementById('grade-company').textContent; });
     renderGradeWorking(fake, est); out.bars = bars(); out.ten = est.odds[9];
-    out.over = [90.7, 92.2].map((worst) => {
-      const off = { ...fake, back: { rim: { ...side('back'), centre: { across: { first: worst, worst, mm: [3, 3] }, down: { first: 50, worst: 50, mm: [3, 3] }, worst } } } }, e = gradeOf(off);
+    out.over = [['back', 90.7], ['back', 92.2], ['front', 65.6], ['front', 63.6]].map(([which, worst]) => {
+      const rim = { ...side(which), centre: { across: { first: worst, worst, mm: [3, 3] }, down: { first: 50, worst: 50, mm: [3, 3] }, worst } }, off = which === 'back' ? { ...fake, back: { rim } } : { ...fake, rim: { front: rim } }, e = gradeOf(off);
       renderGrader(off, e, e.all[0]);
       return e.all[0].grader.name + ' ' + numberSaid(e.all[0]) + ': ' + document.getElementById('grade-company').textContent;
     });
@@ -399,6 +425,7 @@ try {
   });
   s.check('PSA\'s half grades, which this page leaves out, are named beside its whole ones, and not beside its 10', /half grades/.test(worn.company) && !/half grades/.test(best.all[0]) && /^PSA 10:/.test(best.all[0]), worn.company.slice(-120));
   s.check('half a point past a figure is let through, and it is said why: 91/9 stood beside "up to 90/10" without a word', /90\/10 on the back/.test(best.over[0]) && /91\/9 on the back\. So little over is within what a photo can measure, and is let through\./.test(best.over[0]) && /^PSA 9:/.test(best.over[0]) && !/So little over/.test(best.over[1]) && /^PSA 9 OC:/.test(best.over[1]), best.over[0].slice(-330));
+  s.check('and so it is at 66/34, which is over PSA\'s 60/40 and the 5 points it adds', /^PSA 9:.*66\/34 on the front.*up to 5 points more on the front\. What little it is over even that is within what a photo can measure\./.test(best.over[2]) && /^PSA 9:.*64\/36 on the front.*up to 5 points more on the front\./.test(best.over[3]) && !/over even that/.test(best.over[3]) && best.over.slice(2).every((t) => !/So little over/.test(t)), best.over[2].slice(0, 420));
   s.check('where a card gets as far as this page goes, the tier above that is named, at the four that have one', ['Beckett 9.5', 'CGC 10', 'SGC 10', 'TAG 10'].every((n) => best.all.some((t) => t.startsWith(n + ':') && /Above it (is|are) its Pristine/.test(t))) && best.all.filter((t) => /Above it/.test(t)).length === 4, best.all[1].slice(0, 260));
   s.check('no chance is put higher than was ever put to the test, in the figures behind it neither', best.ten > 0.75 && best.bars[0] === 'PSA 10: over 75%' && ![...best.bars, ...best.found].some((b) => /: (7[6-9]|[89]\d|100)%/.test(b)), best.bars.join(' ') + ' for ' + Math.round(100 * best.ten) + '%');
   s.check('and what was found takes the bars above it away', !best.found.some((b) => /^PSA 10/.test(b)) && /^PSA 9/.test(best.found[0]), best.found.join(' '));
@@ -424,8 +451,9 @@ try {
     /^(≈ )?\$[\d,.]+Near Mint/.test(insist.worth) && /As worn as your photos show, \$[\d,.]+ is nearer\./.test(insist.worth), [frontWorn, backWorn, insist].map((r) => r.worth.replace(/A rough figure.*?2026\. /, '').slice(0, 110)).join(' | '));
   const soft = await look(await made('base1-4', { blur: 3 }));
   s.check('a soft photo is refused, with what to do', !soft.est && /too soft/.test(soft.none) && /in focus/.test(soft.none), soft.none);
-  const small = await look(await made('base1-4', { fill: 0.22 }));
-  s.check('and so is a card too small in it', !small.est && /too small/.test(small.none) && /closer/.test(small.none), small.none);
+  // Large enough to compare its print, that is, and the words about the photo said "for every check".
+  const small = await look(await made('base1-4', { fill: 0.24 })), smallSaid = await page.evaluate(() => [LAST_RESULT.cardWidthPx, document.getElementById('quality-intro').textContent, document.getElementById('quality-advice').textContent]);
+  s.check('and so is a card too small in it, which the words about the photo say as well', !small.est && /too small/.test(small.none) && /closer/.test(small.none) && smallSaid[0] >= 500 && /card width fell short\.$/.test(smallSaid[1]) && /to compare its print, but white at its corners and edges shows from 534\./.test(smallSaid[2]), small.none + ' | ' + smallSaid.join(' | '));
   const slab = await look(await photo('base1-4', { source: await graded('base1-4'), fill: 0.8 }));
   s.check('a card in a graded holder has its number on the label', !slab.est && /graded already/i.test(slab.none) && /graded already/i.test(slab.sum) && !slab.backAsked, slab.none + ' | ' + slab.sum);
   const backOnly = await look(await made('back'));
@@ -440,6 +468,11 @@ try {
   const frenchBack = await turned(await made('back')), frenchNot = await turned(await made('base1-58'));
   s.check('a card in another language is asked for its back, and why: the usual blue one can be read, a Japanese one cannot', /in another language/.test(french.name) && !french.est && french.graded && french.backAsked && /^Scan its back: with the usual blue one it is graded like any other\. A Japanese back this page cannot read\.$/.test(french.sum), french.name + ': ' + french.sum);
   s.check('and with that it is graded like any other, while it still has no price', !!frenchBack.est && frenchBack.est.fit === 'back' && frenchBack.est.level > 8 && /^PSA \d+/.test(frenchBack.now) && /^No price/.test(frenchBack.worth), frenchBack.now + ' ' + frenchBack.side);
+  await page.click('#grade-flaws [data-key="creases-2"]');
+  await page.locator('#candidates .cand').first().click();
+  await page.waitForFunction(() => !WORTH.pending && !!worthOffer(), null, { timeout: 30000 });
+  const beside = await state();
+  s.check('the English one tapped, its price is for a card with the crease that was found, and says so', /^≈ \$[\d,.]+Heavily Played/.test(beside.worth) && /An estimate, for a card with the crease you found: near mint it is/.test(beside.worth) && /That is the English card, for comparison/.test(beside.worth) && /With the crease you found it is Heavily Played at best/.test(beside.wear), beside.worth + ' | ' + beside.wear);
   s.check('a photo of something else is not taken for its back', frenchNot.now === frenchBack.now && /does not look like the back of an English Pokémon card/.test(frenchNot.backSay), frenchNot.backSay);
 
   /* ---------- light ------------------------------------------------------------------ */

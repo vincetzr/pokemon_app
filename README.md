@@ -80,15 +80,15 @@ harder. The grades were measured on scans of real cards that PSA had graded.
 
 | | right card and printing | settled without asking | settled wrongly |
 |---|---|---|---|
-| 101 cards in 18 kinds of trouble, 606 photos | 606 | 603 | 0 |
-| one card from each of 201 sets, from sellers' pictures | 195 | 193 | 0 |
+| 101 cards in 18 kinds of trouble, 1,818 photos | 1,817 | 1,809 | 0 |
+| one card from each of 201 sets, from sellers' pictures | 198 | 195 | 0 |
 | lying off to one side, small, or tilted, 56 photos | 56 | 56 | 0 |
-| scans of 536 real cards that PSA had graded, laid on a table | 526 | 464 | 0 |
-| 268 of these scans as they are, the card filling the picture to its edges | 266 | 234 | 0 |
+| scans of 536 real cards that PSA had graded, laid on a table | 530 | 480 | 0 |
+| 268 of these scans as they are, the card filling the picture to its edges | @RAWR | @RAWS | 0 |
 
-Five of the misses in the second row are Trainer Kit cards that share one picture with others of the kit; there the page asks instead of guessing, as
-it did for all twelve in the last two. Without a network it matches by artwork alone, and settles only cards whose artwork was never reprinted. Where
-no card can be made out it says so.
+The misses in the second row are two Energy cards of Trainer Kits, which share one picture with others, and a Trainer reprinted for the 30th
+anniversary. There the page asks instead of guessing, as it did for the other misses. Without a network it matches by artwork alone, and settles only
+cards whose artwork was never reprinted. Where no card can be made out it says so.
 
 Some small things decide most of the price, and it looks for them:
 
@@ -97,7 +97,9 @@ Some small things decide most of the price, and it looks for them:
   picture of the common one. 40 of 40 common, 24 of 24 Shadowless and 16 of 16 Base Set 2 cards came out right. So did 11 common and 4 Shadowless
   copies of the Machamp that came with the starter deck, which everybody had: the one sells for $24, the other for $100.
 - **Holo or not.** Jungle to Skyridge print the same picture twice, as a holo and as a plain card under another number. The number decides. Where it
-  cannot be read, foil in plain sight does; no foil in sight does not, and the page asks. Of 80 real cards with such a twin 72 were settled, all rightly.
+  cannot be read, foil in plain sight does; no foil in sight does not, and the page asks. Of 80 real cards with such a twin 74 were settled, all rightly.
+- **Which printing of the same artwork.** 69 cards whose picture was printed again in another set, each with a lamp on its number, out of focus, and
+  small in the photo: 187 of the 207 photos were settled, all rightly, and for the other 20 the page asked.
 - **Reverse holo or plain, from 2023 on.** The reverse holo has the set's code, at the bottom left, dark on a white box; the plain card and every
   published picture have it white on black. Seen on 12 of 12 real ones and never claimed on 197 others, and that printing's price then comes first.
   Reverse holos of 2004 to 2007 have the set's logo on the artwork: seen on 23 of 28, never claimed on 83 others. For the years between, you say.
@@ -125,7 +127,8 @@ Some small things decide most of the price, and it looks for them:
   $0.53 overnight). Then the middle of its last five readings is shown, and the page says so.
 - **A rough price is marked "≈", with the reason beside it.** One printing in 23 has swung by a factor of 1.8 or more within three months; its range
   is given. Of those worth $5 or more, one in 12 has not moved in two months. A link opens the copies that actually sold, on eBay.
-- **A pile of photos** is ranked by worth. Tapping a card opens its full report, and what is chosen there is kept in the pile.
+- **A pile of photos** is ranked by worth. Tapping a card opens its full report, and what is chosen there is kept in the pile. A card in another
+  language is named in it and has no price.
 
 No graded prices: no free source publishes them. Beside the grade there is a link to copies sold with that grade on eBay. A card in a grading holder
 is recognised, and the page says its price is for the card alone.
@@ -149,11 +152,11 @@ Then altered ones: simulated photos of official and sellers' pictures of 101 car
 | nothing, under five foil patterns (1,010 photos) | 1 | |
 | nothing, with dust, hairs, scratches, glints or creases (606 photos) | 0 | |
 | nothing, with a rainbow of light over all of it (202 photos) | 5 | |
-| nothing, with a finger over the edge (303 photos) | 8 | |
-| another Pokémon's name | 95% | 76% |
-| attack text moved by 0.7 mm, or squeezed by 4% | 91% | 87% |
-| another card's number line | 90% | 27% |
-| another card's HP | 56% | |
+| nothing, with a finger over the edge (303 photos) | 7 | |
+| another Pokémon's name | 97% | @NAME |
+| attack text moved by 0.7 mm, or squeezed by 4% | 90% | @MOVED |
+| another card's number line | 86% | @STRIP |
+| another card's HP | 64% | |
 | one word of the text replaced / three or four letters | 70% / 63% | 39% |
 | another card's artwork over two fifths / a quarter of its width | | 60% / 29% |
 | printed in black and white, or with 15% of its colour | | 100% |
@@ -224,7 +227,8 @@ What to know before you rely on it:
 - **Only PSA's grades were measured.** The other five are taken to see the same wear the same way. Their centering limits, their steps, what they say
   of each flaw, Beckett's way of making one grade of four sub-grades, and the "OC" that Ace writes beside a card that is only off centre are their own.
   PSA writes "OC" too, and so does the page where a card is centred worse than the 90/10 of PSA's last figure: the number beside it is for the rest of
-  the card, a 9 at best. PSA's half grades are left out: it gives few. So is the tier above a plain 10 at Beckett, CGC, SGC and TAG, which is decided under a magnifier.
+  the card, a 9 at best. Inside that figure it gives the number the centering allows, and says that PSA may give a better one with "OC". PSA's half
+  grades are left out: it gives few. So is the tier above a plain 10 at Beckett, CGC, SGC and TAG, which is decided under a magnifier.
 - **Front and back go together by the order they are scanned in**, whichever comes first. The report says which photo it took for the back and offers to
   scan another. A photo without a card in it changes nothing, and one of the same front taken again, because it was soft or a lamp lay on it, keeps the
   back, your answers and the condition you chose. The next card starts afresh. Dealt 390 stacks of cards in random order, with photos that failed in
@@ -290,8 +294,9 @@ does not have.
   does, the page says so and concludes nothing.
 - **The odd wrong picture.** About one catalogue card in 200 is shown by its publisher with another printing's picture. Those are asked about, or
   not found.
-- **Japanese cards** are covered in part: 1,652 of them, from ten sets, and without a grade. A card in any other language is recognised by its
-  artwork, called "in another language", and not priced.
+- **Japanese cards** are covered in part: 1,652 of them, from ten sets, and without a grade.
+- **Cards in other languages** are recognised by their artwork, called "in another language", and not priced. Of 201 simulated photos of German, French,
+  Italian, Spanish and Portuguese ones 169 came out so; 20 were told to look closer, 9 were left open, and 3 were taken for the English card.
 - **Double cards** such as LEGEND halves are photographed sideways by their publishers and are not matched.
 - **A card cut off by the edge of the photo** by more than a few percent is not recognised. The page asks for the whole card.
 - **Holding a card too close.** Past about nine tenths of the frame nothing of the table is left to tell the card from, and the viewfinder asks for

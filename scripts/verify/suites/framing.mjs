@@ -21,6 +21,10 @@
  *  - An outline a few percent out cut the card's edge off, and what was missing
  *    was reported as printed differently. The official picture, once it lies on
  *    the photo, says where the card's corners are (snapFrame).
+ *  - An outline with one corner a fifth of a card out counted as tried already
+ *    wherever the right one came up, for the other three agree and it went by the
+ *    mean. A black card on a black cloth was "Not identified" in a pile, and known
+ *    when scanned alone.
  */
 import { CARDS_DIR, RESULTS_DIR, launch, openApp, scan, serve, setAside, suite } from '../lib.mjs';
 import { background, cardBack, cardImage, cutOut, inToploader, photo } from '../fixtures.mjs';
@@ -116,7 +120,7 @@ try {
     const blob = await (await fetch(u)).blob();
     const r = await analyzePhoto(new File([blob], 'p.jpg', { type: blob.type }));
     return { id: r.candidates[0] && r.candidates[0].card.id, score: r.candidates[0] && r.candidates[0].score,
-      method: r.detection && r.detection.method };
+      method: r.detection && r.detection.method, settled: settledMatch(r) };
   }, url);
   for (const [label, opts] of [['a quarter of the frame to the right', { dx: 0.25 }], ['up and to the left', { dx: -0.22, dy: -0.18 }]]) {
     const file = await photo('base1-4', { fill: 0.5, ...opts });
@@ -128,6 +132,15 @@ try {
   }
   const centred = await pile(server.fixtureUrl(await photo('base1-2')));
   s.check('a centred card is unchanged on the pile path', centred.id === 'base1-2', centred.id + ' ' + (centred.score || 0).toFixed(3));
+  const black = server.fixtureUrl(await photo('sm12-241', { bg: 'dark', fill: 0.62 })), piled = await pile(black);
+  s.check('and so is a black one on a black cloth, whose outline is a fifth of a card out at one corner', piled.id === 'sm12-241' && piled.settled, piled.id + ' ' + (piled.score || 0).toFixed(3));
+  const saved = await page.evaluate(async (url) => {
+    const source = imageDataFromImg(await loadImage(await (await fetch(url)).blob())), region = photoRegion(source), det = detectCard(source, { roi: region.roi, expect: region.expect });
+    const first = await analyzeSource(source, null, { corners: det.corners, measured: det, skipVision: true }), q = [[0, 0], [100, 0], [100, 140], [0, 140]].map(([x, y]) => ({ x, y })), one = q.map((c, i) => (i === 2 ? { x: c.x + 18, y: c.y - 18 } : c));
+    const better = await rescueFrame(source, first);
+    return { sure: sureOutline(det), was: first.candidates[0].score, now: better && better.score, mean: cornersApart(q, one), same: [sameFrame(q, one, 10), sameFrame(q, q.map((c) => ({ x: c.x + 6, y: c.y - 6 })), 10)] };
+  }, black);
+  s.check('it is not gone ahead with as sure, and where such an outline was, the right one is not passed over as tried already', !saved.sure && saved.was < 0.5 && saved.now > 0.85 && saved.mean < 10 && saved.same.join() === 'false,true', JSON.stringify(saved));
 
   /* ---------- the outline put in front of the reader ---------------------- */
 

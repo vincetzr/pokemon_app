@@ -13,7 +13,7 @@
  *  - a second photo that came out worse took away what the first had shown.
  */
 import { launch, openApp, serve, suite } from '../lib.mjs';
-import { graded, photo } from '../fixtures.mjs';
+import { cachedPicture, graded, photo } from '../fixtures.mjs';
 import { grades, made, whites } from '../grades.mjs';
 
 const s = suite('grading-sides');
@@ -148,7 +148,8 @@ try {
 
   /* ---------- the pile ---------------------------------------------------------------------------- */
   s.section('a card of a pile, left and looked at again');
-  await page.setInputFiles('#file-bulk', [zard.file, pika.file]);
+  const french = await photo('fr-base1-16', { source: await cachedPicture('https://assets.tcgdex.net/fr/base/base1/16/high.png'), bg: 'dark', fill: 0.62 });
+  await page.setInputFiles('#file-bulk', [zard.file, pika.file, french]);
   await until(() => !document.getElementById('sec-bulk').hidden, null, 120000);
   const open = async (name) => {
     await page.evaluate(() => { window.__prev = LAST_RESULT; });
@@ -171,6 +172,17 @@ try {
   const back = await open('Charizard'), pressed = await page.evaluate(() => [...document.querySelectorAll('#grade-flaws [aria-pressed=true], #hands [aria-pressed=true]')].map((b) => b.dataset.key).join());
   s.check('and it has its back, its grade and the answers given', !!back.est && back.now === left.now && back.side === left.side && pressed === 'light-good,creases-1', back.now + ' for ' + left.now + ', ' + pressed);
   await page.click('#btn-pile');
+  await until(() => !document.getElementById('sec-bulk').hidden);
+  // The English card's price came with it, and into the total, once that had been tapped to compare.
+  const pile = () => page.evaluate(() => ({ rows: [...document.querySelectorAll('#bulk-list li')].map((li) => [li.querySelector('.nm').textContent, li.querySelector('.val').textContent]), foot: document.getElementById('bulk-foot').textContent, intro: document.getElementById('bulk-intro').textContent })), was = await pile();
+  await open('Zapdos, in another language');
+  await page.locator('#candidates .cand').first().click();
+  await until(() => !WORTH.pending && !!worthOffer());
+  const compared = await state();
+  await page.click('#btn-pile');
+  await until(() => !document.getElementById('sec-bulk').hidden);
+  const now = await pile();
+  s.check('a card in another language is called that in the pile, and keeps no price there, though the English one was tapped beside it', /for comparison/.test(compared.worth) && now.rows.length === 3 && now.rows[2][0] === 'Zapdos, in another language' && now.rows[2][1] === '—' && JSON.stringify(now) === JSON.stringify(was), now.rows.map((r) => r.join(' ')).join(' | ') + ' | ' + now.foot.slice(0, 40));
 
   s.check('no page errors', app.errors.length === 0, app.errors[0]);
 } finally {

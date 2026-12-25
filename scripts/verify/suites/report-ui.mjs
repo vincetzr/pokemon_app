@@ -232,7 +232,7 @@ try {
     });
     s.check('the two checks that want something of the reader say where to find them, by the names that stand there', [led.surface, led.vision].every((t) => /open \\"Go deeper\\" under \\"Is it real\?\\"/.test(t)) && led.fold.startsWith('Go deeper') && led.under === 'Is it real?' &&
       led.surface.includes(led.button) && led.vision.includes(led.title), led.fold + ' | ' + led.under + ' | ' + led.surface.slice(0, 80));
-    s.check('and the photo is said to be good enough for the checks that go by it, not that nothing was limited by it', /^The photo is sharp, free of glare and large enough for every check that goes by it\.$/.test(led.quality), led.quality);
+    s.check('and the photo is said to be good enough for the checks that go by it, not that nothing was limited by it', /^As a whole the photo is sharp, free of glare and large enough\. Where a part of the card could not be read all the same, its check says so\.$/.test(led.quality), led.quality);
 
     s.section('the chart: its ranges, its readings and its table');
     const c = await chart(page);
