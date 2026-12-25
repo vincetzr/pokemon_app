@@ -105,7 +105,7 @@ try {
   s.section('the price, for the shape the photos show');
   await until(() => !document.getElementById('sec-price').hidden && document.getElementById('sec-price').dataset.state !== 'pending');
   const seen = await state();
-  s.check('a worn card: white is said to show, where, and what it is at best', /^Your photo shows white at (one corner|two corners|three corners|all four corners)/.test(seen.wear) && /at best\./.test(seen.wear), seen.wear);
+  s.check('a worn card: white is said to show, where, and what that makes it, which is the shape the price is for', /^Your photos show white at (one corner|two corners|three corners|all four corners)/.test(seen.wear) && /That makes it (Lightly|Moderately|Heavily) Played\./.test(seen.wear) && seen.worth.includes((seen.wear.match(/makes it (\w+ Played)/) || [])[1]), seen.wear + ' | ' + seen.worth.slice(0, 50));
   await look(zard);
   const fine = await turned(mint);
   s.check('an untouched one: none', /^No white shows at its edges/.test(fine.wear), fine.wear);

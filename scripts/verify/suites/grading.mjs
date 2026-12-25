@@ -210,7 +210,17 @@ try {
   const three = [mint, worn, heavy];
   s.check('more wear, a lower grade: untouched, lightly and heavily played', mint.est.level > worn.est.level + 2 && worn.est.level > heavy.est.level + 1 && heavy.est.level < 4, three.map((r) => r.est.level.toFixed(1)).join(' > '));
   s.check('an untouched card of 1999 is put at an 8 or better, with a 10 in reach', mint.est.grades.psa >= 8 && mint.est.high === 10, mint.now + ', ' + mint.side);
-  s.check('and beside the price it says what that wear makes of it, at the best: Lightly or Moderately Played, and Heavily where no better than a 2 is in reach', heavy.est.high <= 2 && /it is Heavily Played at best/.test(heavy.wear) && /If the card has it too, \$[\d,.]+ at best\./.test(heavy.worth) && /it is (Lightly|Moderately) Played at best/.test(worn.wear), heavy.wear + ' | ' + worn.wear);
+  // Grade and price of one card: "PSA 4" stood beside "$209, Near Mint" in the same large figures.
+  const shapes = { mint: 'Near Mint', worn: 'Moderately Played|Lightly Played', heavy: 'Heavily Played' }, seenAs = { mint, worn, heavy };
+  s.check('the price is for the condition both photos show: near mint untouched, played where it is worn, heavily where hardly a 2 is in reach, with the reason and the near mint price beside it',
+    Object.entries(seenAs).every(([k, r]) => new RegExp('^(≈ )?\\$[\\d,.]+(' + shapes[k] + ')').test(r.worth)) && [worn, heavy].every((r) => /An estimate, for a card as worn as your photos show: near mint it is (≈ )?\$[\d,.]+\./.test(r.worth)) && !/as worn as/.test(mint.worth), Object.values(seenAs).map((r) => r.now + ': ' + r.worth.slice(0, 40)).join(' | '));
+  s.check('and beside the choice of shape it says what it goes by, and how to undo it', /^Your photos show white at .* of its back\. That makes it Heavily Played\. If the card itself does not have it, tap Near Mint\.$/.test(heavy.wear) && /That makes it (Lightly|Moderately) Played\. If/.test(worn.wear) && /^No white shows/.test(mint.wear), heavy.wear);
+  const byGrade = await page.evaluate(() => {
+    const was = gradeOf, out = {};
+    try { for (const level of [9.4, 7.2, 6.4, 5.1, 4.2, 3, 2.1, 1]) { gradeOf = () => ({ level }); out[level] = shapeShown({}); } gradeOf = () => null; out.none = String(shapeShown({})); } finally { gradeOf = was; }
+    return out;
+  });
+  s.check('it is the grade in the words the two scales share: from a 7 Near Mint, Excellent is Lightly Played, Very Good Moderately, and below that Heavily; without its back there is none', JSON.stringify(byGrade) === JSON.stringify({ 1: 'HP', 3: 'MP', 9.4: 'NM', 7.2: 'NM', 6.4: 'LP', 5.1: 'LP', 4.2: 'MP', 2.1: 'HP', none: 'null' }), JSON.stringify(byGrade));
   s.check('the six companies agree to within a grade on the same wear', three.every((r) => { const v = Object.values(r.est.grades); return Math.max(...v) - Math.min(...v) <= 1; }), three.map((r) => row(r.est.grades)).join(' | '));
   s.check('the odds add up to all of it, and the grade shown is the middle of them', three.every((r) => {
     let run = 0;
@@ -236,6 +246,7 @@ try {
   s.check('74/26 on the front: PSA\'s figures allow a 6, with its leeway a 7, and that is what it gets', Math.abs(askew.front.centre.across - crooked.share.across) <= 1.5 && askew.est.grades.psa === 7 && /Held back by its centering: 7[3-6]\/2[4-7] on the front/.test(askew.side),
     askew.front.centre.across.toFixed(1) + ' for ' + crooked.share.across.toFixed(1) + ', ' + askew.now + ', ' + askew.side);
   s.check('and a grade either way is in its range, as cards so far off centre have had', askew.est.psa.held === 'centre' && askew.est.psa.low === 6 && askew.est.psa.high === 8 && /most likely 6 to 8/i.test(askew.side), askew.side);
+  s.check('its price stays that of a near mint card: a seller marks nothing down for being off centre', /^(≈ )?\$[\d,.]+Near Mint/.test(askew.worth) && !/as worn as/.test(askew.worth), askew.now + ', ' + askew.worth.slice(0, 60));
   s.check('centering is the part marked, and corners and edges are not', askew.parts.Centering.state !== 'good' && askew.parts.Corners.state === 'good' && askew.parts.Edges.state === 'good', Object.entries(askew.parts).map(([k, v]) => k + ' ' + v.state).join(', '));
   s.check('each company is held to its own figures', askew.est.grades.tag === 6 && askew.est.grades.bgs <= 6 && askew.est.grades.ace === 8 && /^Ace 8 OC /.test(askew.tiles[5]), row(askew.est.grades) + ' | ' + askew.tiles[5]);
   s.check('and PSA is said to have another way with such a card', /“OC”/.test(askew.company), askew.company.slice(-160));
@@ -406,6 +417,11 @@ try {
     /Front \d\d\/\d\d/.test(foil.parts.Centering.say), foil.none + ' | ' + foil.parts.Corners.say);
   const both = await turned(await made('back'));
   s.check('and its back gives one', !!both.est && both.est.fit === 'back' && both.est.grades.psa >= 9 && !both.backAsked, both.now + ' ' + both.side);
+  const frontWorn = await look(await made('base1-4', { grade: 'lp', seed: 1 })), backWorn = await turned(await made('back', { grade: 'lp', seed: 2 }));
+  await page.click('#price-conditions .chip:has-text("Near Mint")');
+  const insist = await state();
+  s.check('a worn front alone only says what it would come to; its back settles the price; and a tap on Near Mint has it as the reader says, with the other figure beside it', /Near Mint/.test(frontWorn.worth) && /If the card has it too, \$[\d,.]+ (is nearer|at best)\./.test(frontWorn.worth) && /(Lightly|Moderately|Heavily) Played/.test(backWorn.worth) && /for a card as worn as your photos show/.test(backWorn.worth) &&
+    /^(≈ )?\$[\d,.]+Near Mint/.test(insist.worth) && /As worn as your photos show, \$[\d,.]+ is nearer\./.test(insist.worth), [frontWorn, backWorn, insist].map((r) => r.worth.replace(/A rough figure.*?2026\. /, '').slice(0, 110)).join(' | '));
   const soft = await look(await made('base1-4', { blur: 3 }));
   s.check('a soft photo is refused, with what to do', !soft.est && /too soft/.test(soft.none) && /in focus/.test(soft.none), soft.none);
   const small = await look(await made('base1-4', { fill: 0.22 }));

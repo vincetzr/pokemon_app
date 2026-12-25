@@ -18,6 +18,7 @@
     "backfill:history": "node scripts/backfill-tcgcsv-history.mjs",
     "rebuild:scanner": "node scripts/rebuild-scanner.mjs",
     "verify:scanner": "node scripts/verify/run.mjs",
+    "showcase": "node scripts/showcase.mjs",
     "verify:fixtures": "node scripts/verify/fixtures.mjs"
   },
   "dependencies": {

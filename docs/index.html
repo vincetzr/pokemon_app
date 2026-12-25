@@ -5135,6 +5135,29 @@ const COLOUR_OFF = { turn: 12, weak: 0.58, hues: 0.2, change: 0.45, strong: 1.45
 /** Up to this much of the card, 14 mm by 7, a difference is one place and not a part that is wrong. */
 const SMALL = { w: 0.22, h: 0.08 };
 
+/**
+ * How well the poor tiles of a part agree, its worst small place left out.
+ *
+ * A name line has some fifty tiles, and a wrong figure on it takes four or five.
+ * So the tenth percentile was one of them, the line passed for too poor to look
+ * at closely, and "120 HP" on a Pikachu went through as nothing wrong: the
+ * figure kept itself from being looked for. `BESIDE` is as large as a figure can
+ * be with the sign beside it.
+ */
+const BESIDE = { w: 0.3, h: 0.1 };
+function lowBeside(check, part) {
+  const tiles = check.tiles.filter((t) => partAt(t.down) === part), poor = tiles.filter((t) => t.v < SLIP.low);
+  let worst = [];
+  while (poor.length) {
+    const patch = [poor.pop()];
+    for (const t of patch) for (let i = poor.length - 1; i >= 0; i--) if (Math.abs(poor[i].x - t.x) <= LAY_TILE && Math.abs(poor[i].y - t.y) <= LAY_TILE) patch.push(...poor.splice(i, 1));
+    const wide = (k) => Math.max(...patch.map((t) => t[k])) - Math.min(...patch.map((t) => t[k])) + LAY_TILE;
+    if (patch.length > worst.length && wide('x') <= BESIDE.w * LAY_W && wide('y') <= BESIDE.h * LAY_H) worst = patch;
+  }
+  const rest = tiles.filter((t) => !worst.includes(t)).map((t) => t.v).sort((a, b) => a - b);
+  return rest.length ? rest[Math.floor(rest.length * 0.1)] : 0;
+}
+
 /** One photo laid over one official picture and read part by part; null when the picture does not lie on it. */
 function comparePrint(photo, picture, laid, marks, matte) {
   const layer = laid ? laid.layer : layOver(photo, picture);
@@ -5148,7 +5171,7 @@ function comparePrint(photo, picture, laid, marks, matte) {
   const differences = all.filter((d) => !d.covered && (words || partAt(d.down) === 'art'));
   // With nothing large the matter in the words, a wrong one is looked for.
   if (words) {
-    const sound = ['name', 'text'].filter((part) => check[part].median >= SLIP.sharp && check[part].low >= SLIP.low && !differences.some((d) => partAt(d.down) === part));
+    const sound = ['name', 'text'].filter((part) => check[part].median >= SLIP.sharp && lowBeside(check, part) >= SLIP.low && !differences.some((d) => partAt(d.down) === part));
     differences.push(...smallDifferences(photo, layer, check, sound, marks));
   }
   const parts = Object.keys(PARTS).map((part) => {
@@ -8041,20 +8064,20 @@ let GLIDES = 0;
  * is shorter for a moment, the next one's comes. Browsers cut a scroll short for
  * that, and the name of the card just tapped was left 28 to 241 pixels off the
  * screen. So where it ended is looked at, and put right, unless the reader has
- * taken over meanwhile.
+ * taken over meanwhile. Cut short three times, on a phone with a lot to do, it
+ * goes there at once.
  */
 function glideTo(el) {
   const run = ++GLIDES, end = new AbortController(), { signal } = end;
   let tries = 3, late = 0;
   const go = () => {
-    tries--;
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el.scrollIntoView({ behavior: tries-- ? 'smooth' : 'instant', block: 'start' });
     late = setTimeout(look, 1500);      // for browsers that do not say when it is over
   };
   const look = () => {
     clearTimeout(late);
     if (signal.aborted) return;
-    if (run !== GLIDES || !tries || Math.abs(el.getBoundingClientRect().top) < 2) end.abort(); else go();
+    if (run !== GLIDES || tries < 0 || Math.abs(el.getBoundingClientRect().top) < 2) end.abort(); else go();
   };
   for (const hand of ['wheel', 'touchstart', 'pointerdown', 'keydown']) window.addEventListener(hand, () => end.abort(), { passive: true, signal });
   window.addEventListener('scrollend', look, { signal });
@@ -8658,14 +8681,13 @@ async function showGrade(result) {
     result.rim = { laid, front };
   }
   if (LAST_RESULT !== result) return;
-  renderGrade(result);
-  // What the rim shows is said beside the price too.
-  renderWear(result);
-  renderSummary(result, chosenCard(result));
+  redrawGrade(result);
 }
 
 function redrawGrade(result) {
   renderGrade(result);
+  // What the rim shows is said beside the price too, and says which price it is.
+  reshapeWorth(result);
   renderWear(result);
   renderSummary(result, chosenCard(result));
 }
@@ -9010,11 +9032,8 @@ function inPlace(list, key, work) {
 function renderFlaws(result, est) {
   const list = $('grade-flaws'), had = document.activeElement && list.contains(document.activeElement) ? document.activeElement.dataset.key : null, answers = FLAWS.map((f) => (result.flaws || {})[f.id]);
   const answer = (flaws, key) => {
-    const was = WORTH.condition;
     result.flaws = flaws;
-    if (LAST_RESULT !== result) return;
-    shapeWorth(result);
-    inPlace(list, key, () => { if (WORTH.condition !== was) renderWorth(result); redrawGrade(result); });
+    if (LAST_RESULT === result) inPlace(list, key, () => redrawGrade(result));
   };
   list.innerHTML = '';
   for (const f of FLAWS) {
@@ -9587,10 +9606,10 @@ function wornShares(o) {
  *
  * Only ever evidence against Near Mint. White along an edge rules that out; no
  * white does not rule it in, because a photo cannot see scratches and dents.
- * One speck does not count: Near Mint is allowed one. Two places that show
- * plain white are Lightly Played at best, and Moderately Played with more of it
- * at the corners of a side than PSA's 4s show, in mm2; and Heavily Played where
- * that wear makes it a 2 at PSA at the most.
+ * One speck does not count: Near Mint is allowed one. Before its back is seen,
+ * two places that show plain white are Lightly Played at best, and Moderately
+ * Played with more of it at the corners than PSA's 4s show, in mm2. After that
+ * its grade says it (shapeShown).
  */
 const WORN_MORE = 1.8;
 /** The best condition left with something faint or small on the surface, and with something plain to see, by CONDITION_LOOKS. */
@@ -9609,6 +9628,23 @@ function shapeBy(result, wear) {
   const found = shapeFound(result);
   return found && (!wear || !wear.at || CONDITIONS.indexOf(found.at) >= CONDITIONS.indexOf(wear.at)) ? found : null;
 }
+/**
+ * The condition its photos show, once its back has been seen: null before that.
+ *
+ * It is the grade its wear gets, by the words the two scales share. PSA calls
+ * its 7 Near Mint, its 6 and 5 Excellent, its 4 and 3 Very Good; and Lightly
+ * Played is Excellent, Moderately Played Very Good, in eBay's words for them. Of
+ * the wear alone: a seller does not mark a card down for being off centre.
+ *
+ * Held against PSA's own grades of 534 cards kept aside it is right for 78 in
+ * 100, and within a step for 97; of 1,672, more of them worn, for 70 and 95. Of
+ * those PSA gave an 8 or better 1 in 100 is put lower than Near Mint: by the
+ * white alone it was 12. When it is out it is too kind, four times in five.
+ */
+function shapeShown(result) {
+  const est = gradeOf(result), psa = est && stepNear(GRADERS[0], est.level, 10);
+  return !est ? null : psa >= 7 ? 'NM' : psa >= 5 ? 'LP' : psa >= 3 ? 'MP' : 'HP';
+}
 function wearSeen(result) {
   const sides = [[result && result.rim && result.rim.front, 'front'], [result && result.back && result.back.rim, 'back']].filter(([r]) => r && !r.why && (r.corners.length || r.edges.length)), where = [];
   if (!sides.length) return null;
@@ -9624,8 +9660,9 @@ function wearSeen(result) {
     most = Math.max(most, r.corners.reduce((n, q) => n + q.white, 0));
   }
   // Where the grade says that nothing holds it back, so does this: thirteen real 10s in 358 were "Lightly Played at best" beside "No wear shows".
-  const est = gradeOf(result), fine = !!est && Math.min(est.attributes.corners ?? 10, est.attributes.edges ?? 10) >= 8.75, worn = plain >= 2 && !fine;
-  return { worn, little: any > 0 && !worn, at: !worn ? null : est && est.high <= 2 ? 'HP' : most >= WORN_MORE ? 'MP' : 'LP', where: where.join(', and at '), places: !edges ? 'at its corners' : any > edges ? 'at its corners and edges' : 'along its edges' };
+  const est = gradeOf(result), fine = !!est && Math.min(est.attributes.corners ?? 10, est.attributes.edges ?? 10) >= 8.75, shown = shapeShown(result), graded = !!shown && shown !== 'NM', worn = graded || (plain >= 2 && !fine);
+  // `graded`: so its grade says, and the price goes by it. Without that, or where the grade still allows Near Mint, it is only said what it would come to.
+  return { worn, graded, little: any > 0 && !worn, at: !worn ? null : graded ? shown : !est && most >= WORN_MORE ? 'MP' : 'LP', where: where.join(', and at '), places: !edges ? 'at its corners' : any > edges ? 'at its corners and edges' : 'along its edges' };
 }
 
 /** What this printing is worth in one condition. Near Mint is a price; the rest are estimates, and rounded like estimates. */
@@ -9663,12 +9700,21 @@ function movedOver(o, days) {
 /** What the value panel is showing. One card at a time, so one of these. */
 const WORTH = { card: null, offers: [], europe: null, live: false, pending: false, unread: false, at: 0, tapped: false, condition: 'NM', shaped: false, all: false, why: '' };
 /**
- * The condition the price is for: the one the reader tapped, or else the best
- * that what they found on the card leaves. "$209 Near Mint" stood in large
- * figures over a crease they had just told of, and $55 in small ones.
+ * The condition the price is for: the one the reader tapped, or else the one the
+ * photos of both sides show, or what the reader found on the card if that is
+ * worse. "$209 Near Mint" stood in large figures beside "PSA 4", and over a
+ * crease they had just told of, with $55 in small ones.
  */
 function shapeWorth(result) {
-  if (result && !WORTH.shaped && WORTH.photo === result.sourceImage) WORTH.condition = (shapeFound(result) || { at: 'NM' }).at;
+  if (!result || WORTH.shaped || WORTH.photo !== result.sourceImage) return;
+  const found = shapeFound(result);
+  WORTH.condition = CONDITIONS[Math.max(0, found ? CONDITIONS.indexOf(found.at) : 0, CONDITIONS.indexOf(shapeShown(result)))];
+}
+/** The same after something new is known of the card, and the price drawn again if that changes it. */
+function reshapeWorth(result) {
+  const was = WORTH.condition;
+  shapeWorth(result);
+  if (WORTH.condition !== was) renderWorth(result);
 }
 let WORTH_TOKEN = 0;
 
@@ -9743,7 +9789,9 @@ function renderWear(result) {
   const off = !WORTH.card || priceCaveat(result) || (result && chosenCard(result) !== WORTH.card), wear = off ? null : wearSeen(result), by = off ? null : shapeBy(result, wear), say = $('price-wear');
   const looked = !!(result && result.flaws) && FLAWS.every((f) => result.flaws[f.id] !== undefined) && !shapeFound(result), rest = looked ? ' On its surface you found nothing that counts.' : ' Look for scratches and creases yourself: a photo hides them.';
   say.textContent = by ? 'With ' + by.said + ' you found it is ' + CONDITION_LABELS[by.at] + ' at best.' + (wear && wear.worn ? ' Your photo shows white at ' + wear.where + ', too.' : '')
-    : !wear ? '' : wear.worn
+    : !wear ? '' : wear.graded
+      ? 'Your photos show ' + (wear.where ? 'white at ' + wear.where : 'more wear than Near Mint allows') + '. That makes it ' + CONDITION_LABELS[wear.at] + '.' + (WORTH.condition === 'NM' ? '' : ' If the card itself does not have it, tap Near Mint.')
+      : wear.worn
       ? 'Your photo shows white at ' + wear.where + '. If the card has it too, it is ' + CONDITION_LABELS[wear.at] + ' at best.'
       : wear.little ? 'A little white shows at ' + wear.where + ', no more than Near Mint allows.' + rest
       : 'No white shows at its edges in your photo.' + rest;
@@ -11487,9 +11535,11 @@ function renderSummary(result, chosen) {
           : o.swing ? 'A rough figure: it has been anywhere from ' + swingSaid(o) + '. '
             : o.still ? 'A rough figure: it has not moved since ' + asOf(o.still).label + ', so hardly any sell. ' : '') +
         (by && c === by.at && !WORTH.shaped ? 'An estimate, for a card with ' + by.said + ' you found: near mint it is ' + worthSaid(o, 'NM') + '.'
+          : wear && wear.graded && c === wear.at && !WORTH.shaped ? 'An estimate, for a card as worn as your photos show: near mint it is ' + worthSaid(o, 'NM') + '.'
           : c !== 'NM' ? 'An estimate: near mint it is ' + worthSaid(o, 'NM') + '.'
           : !worn ? 'A lightly played copy is nearer ' + worthSaid(o, 'LP').slice(2) + '.'
             : by ? 'With ' + by.said + ' you found, ' + worthSaid(o, worn).slice(2) + ' is nearer.'
+            : wear.graded ? 'As worn as your photos show, ' + worthSaid(o, worn).slice(2) + ' is nearer.'
             : 'Your photo shows white ' + wear.places + '. If the card has it too, ' + worthSaid(o, worn).slice(2) + (worn === 'LP' ? ' is nearer.' : ' at best.')) +
         (first ? ' With the 1st Edition stamp, about ' + worthSaid(first, 'NM').replace(/^≈ /, '') + '.' : '') +
         (caveat === 'foreign' ? ' That is the English card, for comparison: yours looks like another language\'s.' : '') +
@@ -12101,7 +12151,7 @@ function leftOpen(result) {
  */
 function isRetake(result, last) {
   const was = last.result, now = namedCard(result, null);
-  if (PILE.at || result.shownBack || result.empty || was.shownBack || blankScan(last) || !(was.back || anyAnswer(was.hands) || anyAnswer(was.flaws) || last.condition !== 'NM' || last.printing !== undefined) ||
+  if (PILE.at || result.shownBack || result.empty || was.shownBack || blankScan(last) || !(was.back || anyAnswer(was.hands) || anyAnswer(was.flaws) || last.shaped || last.printing !== undefined) ||
     Date.now() - was.shownAt >= FRONT_KEPT_MS || !gradeable(result) || !leftOpen(was)) return false;
   if (last.priced && now && nameKey(last.priced) !== nameKey(now)) return false;
   // The same picture reprinted in another set is as like as two photos of one card.
@@ -12126,7 +12176,7 @@ function takeOver(result, named) {
   const had = again || retaken ? (again || retaken).result : PILE.at && PILE.at.had;
   if (had) Object.assign(result, { back: result.back || had.back, backLast: result.back ? null : had.backLast, hands: had.hands, flaws: had.flaws });
   if (retaken) {
-    result.takenFor = anyAnswer(had.hands) || anyAnswer(had.flaws) || retaken.condition !== 'NM' || retaken.printing !== undefined;
+    result.takenFor = anyAnswer(had.hands) || anyAnswer(had.flaws) || retaken.shaped || retaken.printing !== undefined;
     if (result.back) result.back = { ...result.back, from: 'kept' };
     Object.assign(WORTH, { photo: result.sourceImage, condition: retaken.condition, shaped: retaken.shaped });
   }
@@ -16078,7 +16128,7 @@ renderVisionState();
 renderSurfaceState();
 
 /** The number this page was built under. The one of the newest stands in version.json beside it (scripts/page-build.mjs). */
-const BUILD = '7d55a8b72b';
+const BUILD = '937918f161';
 let IN_USE = false;
 for (const hand of ['pointerdown', 'keydown']) window.addEventListener(hand, () => { IN_USE = true; }, { capture: true, once: true, passive: true });
 

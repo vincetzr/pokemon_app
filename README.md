@@ -1,19 +1,66 @@
 # Pokémon card scanner
 
-Point a phone or tablet at a Pokémon card and it answers four questions:
+Point a phone or tablet at a Pokémon card. The page finds out which card it is, holds it against the official one, estimates the grade it would get,
+and gives the price for the condition it is in.
 
-- **What is it?** The card, its set, its number and its printing, checked against the official picture.
-- **What is it worth?** Today's market price, for every printing and condition, with a price chart back to 2024.
-- **Is it real?** What on the card does not match the official one, and four quick tests by hand for what no photo can show.
-- **What grade would it get?** An estimate for PSA, Beckett, CGC, SGC, TAG and Ace, from a photo of its back, the centering of both sides and what you
-  find on its surface.
+**[Open the scanner](https://raw.githack.com/vincetzr/pokemon_app/claude/pokemon-card-auth-pricing-rpx6ib/docs/index.html)** – one web page, nothing to
+install, and the photo stays on your device. (The host shows a notice of its own first: tap "Open the page".)
 
-It is one web page, `docs/index.html`. There is no server and nothing to install. The photo stays on the device.
+<img align="right" width="400" src="docs/showcase/tour.gif" alt="A tour of the app on a phone. The viewfinder asks for a card, says move closer, and takes the picture. The page names it: Pikachu, Base Set 58/102. It finds nothing wrong with it, and marks two forged figures on a copy. Its back is scanned, it is graded PSA 4 for white corners, and priced at about $80 instead of $209.">
 
-**Use it:** open the page over HTTPS in a browser that may use the camera. The copy served from this repository is at
-`https://raw.githack.com/vincetzr/pokemon_app/claude/pokemon-card-auth-pricing-rpx6ib/docs/index.html`. That host shows a notice of its own first:
-tap "Open the page". Add it to the Home Screen to give the viewfinder the whole screen. [docs/README.md](docs/README.md) covers hosting it
-elsewhere, which does away with the notice.
+### One card, five steps
+
+**1. Scan.** Hold a card in the frame. The page says what it still needs and takes the picture by itself.
+
+**2. Know the card.** Its name, set, number and printing, out of 23,147 cards.
+
+**3. Authenticate it.** Every part is laid over the official picture, and what differs is outlined.
+
+**4. Grade its condition.** The white on its corners and edges and its centering, front and back, by the rules of PSA, Beckett, CGC, SGC, TAG and Ace.
+
+**5. Price it as it is.** Today's market price for that condition, with the chart, and for every other condition beside it.
+
+<br clear="right">
+
+## The five steps, close up
+
+### 1. Scan
+
+<img src="docs/showcase/1-scan.webp" alt="Three moments of the viewfinder: Line the card up inside the frame. Move closer, fill the frame. Captured, reading the card.">
+
+The camera's picture is watched until a card fills the frame, lies still and is sharp. A photo you already have works too, and so does a whole pile of
+them: the pile is ranked by worth.
+
+### 2. Know the card
+
+<img src="docs/showcase/2-know.webp" alt="Left, the photo: a Pikachu lying askew on a table. Right, the report: Pikachu, Base Set, 58/102, Common, 1999, beside the official picture.">
+
+The card is matched on the device, and then held against the official pictures, which tells printings of the same artwork apart by their number and
+set symbol. Of 536 real cards that PSA had graded, 530 were named rightly, 480 of them without a question. None was settled wrongly.
+
+### 3. Authenticate it
+
+<img src="docs/showcase/3-authenticate.webp" alt="Left, a forged Pikachu with 120 HP and 100 damage, both outlined, and the words: Look closer. The attack text does not match the official Pikachu. Right, the official card with 40 HP and 30 damage, and what is said of a genuine one: Nothing looks wrong.">
+
+Print, wording and colours are compared part by part. That finds altered cards and poor copies. It does not find a good copy printed from a good scan,
+and the page says so: for those it has four tests by hand that take a minute, and what you find in them outranks the photo.
+
+### 4. Grade its condition
+
+<img src="docs/showcase/4-grade.webp" alt="Left, the back of the card with its four corners enlarged, three of them white. Right, the estimate: PSA 4, most likely 2 to 5, and the same for five other companies, with the centering, corners and edges it was made of.">
+
+The back shows wear first, so the grade is read off it. On 862 graded cards kept aside for the test it came within one grade of PSA's for 88 in 100. What
+no photo shows, scratches, dents and creases, you look for yourself and tap.
+
+### 5. Price it as it is
+
+<img src="docs/showcase/5-price.webp" alt="Left, the price: about $80, Moderately Played, where near mint it is $209, with a chart of the last year. Right, the price in each of five conditions, and why this one was chosen.">
+
+TCGplayer's market price, for the condition the photos show: a card that would get a PSA 7 or better counts as Near Mint, a 5 or 6 as Lightly Played, a 3
+or 4 as Moderately Played, less as Heavily Played. Find a crease, or tap another condition, and the price follows.
+
+<sub>These are screens of the page itself. The card, its wear and the forgery were made for them from official pictures, on a simulated table; the prices
+are those of 22 December 2026. `npm run showcase` makes them again.</sub>
 
 ---
 
@@ -68,8 +115,12 @@ Some small things decide most of the price, and it looks for them:
   February 2024, weekly over the last year.
 - **Condition** is an estimate. Asking prices by condition were read for 5,031 cards in August 2026. Cards up to 2003 lose far more with wear than
   cards since 2015; there was no data in between, so 2004 to 2014 is taken half way. Where a card had enough listings of its own, they count too.
-  Tap a crease, a stain or writing in the questions about the surface and the price is for the condition that leaves, until you choose one yourself.
-  If the photo shows white along the edges, the page says which condition that would make it at best, and what it is worth then.
+  Once its back has been scanned, the price is for the condition both photos show, and a crease, a stain or writing you tap takes it down further. You
+  can always choose another yourself.
+- **From grade to condition.** There is no official table. PSA calls its 7 Near Mint, its 6 and 5 Excellent, its 4 and 3 Very Good; eBay calls a Lightly
+  Played card Excellent and a Moderately Played one Very Good, and that is how they are put together here. Held against PSA's own grades of 534 cards
+  kept aside, the condition was right for 78 in 100 and within a step for 97. Of the 285 good ones, an 8 or better, 4 were put lower than Near Mint.
+  When it is out it is mostly too kind.
 - **A price that looks wrong is not repeated.** One card in 250 has a figure today that is nothing like its last few weeks (one went from $299.95 to
   $0.53 overnight). Then the middle of its last five readings is shown, and the page says so.
 - **A rough price is marked "≈", with the reason beside it.** One printing in 23 has swung by a factor of 1.8 or more within three months; its range

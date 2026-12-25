@@ -256,6 +256,17 @@ try {
   };
   const cut1 = await cutShort('Legendary Collection', false), cut2 = await cutShort('Base Set 2', true);
   s.check('also when the browser cuts that scroll short, as it does where the page gets shorter meanwhile', cut1.cut > 300 && cut1.on && cut1.set.includes('Legendary Collection'), 'cut short at ' + Math.round(cut1.cut) + ', now at ' + cut1.top);
+  // A slow phone, where every one of its scrolls is cut short.
+  await page.click('#btn-not-this');
+  await scrollRest(page);
+  await page.evaluate(() => { window.__cut = setInterval(() => window.scrollTo({ top: scrollY, behavior: 'instant' }), 90); });
+  await inList(page, 'Legendary Collection').click();
+  await page.waitForTimeout(2600);
+  await page.evaluate(() => clearInterval(window.__cut));
+  await priced(page);
+  await compared(page);
+  const cut3 = await answersAt(page);
+  s.check('and when it is cut short every time, it is there all the same', cut3.on, 'now at ' + cut3.top);
   s.check('but not when the reader has taken over: then it is not pulled back there', cut2.cut > 300 && !cut2.on && cut2.top < -100, 'the answers are ' + -cut2.top + ' above the screen');
 
   await (await lookUp(page, 'blastoise 2/102', 'Base Set')).click();
