@@ -4147,23 +4147,32 @@ function layWords(check, plainly) {
  * found nowhere near.
  *
  * Of 292 cards in five languages laid over their English pictures 119 were
- * told by their name. This tells 117 more; and none of the 468 real English
+ * told by their name. This tells 129 more; and none of the 468 real English
  * cards it was tried on, nor of 90 whose text had been moved or squeezed.
  */
 function otherWords(layer, check) {
-  const { off, back, like, loud, reach } = LOOK.other, tiles = check.tiles.filter((t) => partAt(t.down) === 'text' && t.shared.own > LAY_TILE * LAY_TILE * 100), poor = tiles.filter((t) => t.v < 0.6);
-  if (poor.length < 4 || poor.length < off * tiles.length) return false;
+  const tiles = check.tiles.filter((t) => partAt(t.down) === 'text' && t.shared.own > LAY_TILE * LAY_TILE * 100), poor = tiles.filter((t) => t.v < 0.6);
+  if (poor.length < 3) return false;
   let own = 0, mine = 0, found = 0;
   for (const t of tiles) { own += t.shared.own; mine += t.shared.mine; }
-  if (mine > loud * check.gain * check.gain * own) return false;
+  const loud = mine / (check.gain * check.gain * own), rules = LOOK.other.filter((r) => poor.length >= r.off * tiles.length && loud <= r.loud && (!r.line || (check.strip.digits && !layNumber(check))));
+  if (!rules.length) return false;
   const best = [];
   for (const t of poor) {
-    if (!fitTile(layer.luma, layer.photo, LAY_W, LAY_H, t.x, t.y, LAY_TILE, reach, 60)) continue;
+    if (!fitTile(layer.luma, layer.photo, LAY_W, LAY_H, t.x, t.y, LAY_TILE, LOOK.otherReach, 60)) continue;
     best.push(TILE.v);
     if (TILE.v >= 0.8) found++;
   }
-  return best.length > 0 && found <= back * poor.length && best.sort((a, b) => a - b)[best.length >> 1] >= like;
+  const like = best.sort((a, b) => a - b)[best.length >> 1] || 0;
+  return rules.some((r) => found <= r.back * poor.length && like >= r.like);
 }
+
+/**
+ * Are one picture's words on the card where another's are not? Its text has to be
+ * there, or far more of it than of the other's: a German Pikachu has the name of
+ * every English one, and the text of none.
+ */
+const wordsRather = (check, than) => layWords(check) && (layWording(check) || check.text.kept - than.text.kept >= LOOK.textApart);
 
 /** Is the attack text the picture's? False for a printing with other wording, and for a card whose text was set again. */
 function layWording(check) {
@@ -4614,9 +4623,10 @@ const LOOK = {
    * Other words under the same name (see otherWords): the share of the text's
    * places that are off, the most of those that may come back a little further
    * along, how well the usual one does there, and how much more print than the
-   * picture's there may be.
+   * picture's there may be. Where the number line is not the picture's either
+   * (its own words are in it too), a little less will do.
    */
-  other: { off: 0.05, back: 0.15, like: 0.47, loud: 1.5, reach: 12 },
+  other: [{ off: 0.05, back: 0.15, like: 0.47, loud: 1.5 }, { off: 0.02, back: 0.25, like: 0.5, loud: 1.6, line: true }, { off: 0.05, back: 0.1, like: 0.42, loud: 1.3, line: true }], otherReach: 12,
   /**
    * The number: its three worst tiles, and how much of the official print is
    * there under them. Of 1,300 readings none of the right printing was below
@@ -4711,8 +4721,10 @@ function pickLaid(photo, laid, bar) {
   const enough = (p, q) => (!PLAIN_TWINS.test(family(p)) || p.setId !== q.setId || p.number === q.number ? margin : /^ecard/.test(family(p)) || parseInt(p.number, 10) > parseInt(q.number, 10) ? Infinity : Math.max(margin, LOOK.foil));
   let best = laid[0];
   // The artwork is the reprint's too, and under a foil a better picture of it can fit the photo better than the card's own. Where the words of one are on
-  // the card and the other's are not, by a good way, that decides.
-  const reads = (p, q) => layWords(p.check) && !layWords(q.check) && p.check.text.kept - q.check.text.kept >= LOOK.textApart;
+  // the card and the other's are not, by a good way, that decides. Where neither's are, the one that has far more of them is the nearer: of a German card
+  // the English one, not the Japanese.
+  const some = ({ check: { name, text } }) => (name.kept || 0) + (text.kept || 0);
+  const reads = (p, q) => (layWords(p.check) ? !layWords(q.check) && p.check.text.kept - q.check.text.kept >= LOOK.textApart : !layWords(q.check) && some(p) - some(q) >= 2 * LOOK.textApart);
   const apart = (p, q) => { const r = tellApart(photo, p.layer, q.layer, variesOf(p.entry.card, q.entry.card)); return reads(p, q) && r.margin < 0 ? { ...r, margin: margin, byWords: true } : reads(q, p) && r.margin > 0 ? { ...r, margin: -margin, byWords: true } : r; };
   for (const other of laid.slice(1)) if (apart(best, other).margin < 0) best = other;
   // Asked in turn, three can beat each other in a circle, and the last one asked wins: a Base Set Mewtwo lost to its own Shadowless print by a hair, that to
@@ -4722,7 +4734,7 @@ function pickLaid(photo, laid, bar) {
     best = laid[worst.indexOf(Math.max(...worst))];
   }
   // If the words of that one are not on the card and another's are, it is not in another language: which of the two it is, is asked.
-  const fits = layWords(best.check) ? null : laid.filter((x) => layWords(x.check)).sort((x, y) => y.check.text.kept - x.check.text.kept)[0], nearer = fits ? best : null;
+  const fits = layWords(best.check) ? null : laid.filter((x) => laid.every((y) => layWords(y.check) || wordsRather(x.check, y.check))).sort((x, y) => y.check.text.kept - x.check.text.kept)[0], nearer = fits ? best : null;
   best = fits || best;
   const ties = [], sold = productOf(best.entry.card);
   for (const other of laid) {
@@ -4869,7 +4881,8 @@ async function lookCloser(id, limit) {
   // Which print it is, where the card has two and the photo tells them apart.
   const print = printsOf(best.entry.card).length > 1 && laid.every((x) => x === best || family(x.entry.card) !== mine || x.clear) ? best.print : null;
   // The same picture under other words is another language's printing.
-  const words = layWords(c), number = layNumber(c), wording = layWording(c);
+  // Whose text is not there is only taken to be this card, and not a reprint of it or another language's, by a number that leaves no doubt.
+  const words = layWords(c), wording = layWording(c), line = c.strip.digits, number = layNumber(c) && (wording || (!!line && line.v >= LOOK.number && line.kept >= LOOK.numberKept));
   const stamp = words && STAMPED_SETS.test(mine) ? stampSeen(found.photo, best.layer).seen : null, logo = words && LOGO_SETS.test(mine) && logoSeen(c);
 
   // The list again, in the order the pictures put it.
@@ -5232,7 +5245,7 @@ async function referenceSignal(readings, candidate, ctx) {
       const again = comparePrint(found.photo, other, null, marks, matte);
       if (!again) continue;
       opinions++;
-      if (!found.words && again.words) { found = again; continue; }
+      if (!found.words && wordsRather(again.check, found.check)) { found = again; continue; }
       for (const p of found.parts) {
         if (p.state !== 'differs') continue;
         const q = again.parts.find((x) => x.part === p.part);
@@ -10638,7 +10651,9 @@ async function analyzeSource(source, onStep, opts) {
     const again = rectifyCard(source, snapped, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), id2 = identify(again, 5), look2 = await lookCloser(id2, 5);
     // The same card, or the same two printings of one picture, whichever of them comes first this time: with the number under a lamp the other one did, and the
     // frame stayed where it had cut off the name line, which was then doubted.
-    const kin = (l) => [l.card, ...l.ties].map(family), alike = look2 && look2.confirmed && kin(look).includes(family(look2.card)) && kin(look2).includes(family(look.card));
+    // Of a card in another language neither is the right one, and either will do.
+    const kin = (l) => [l.card, ...l.ties].map(family), alike = look2 && look2.confirmed && ((kin(look).includes(family(look2.card)) && kin(look2).includes(family(look.card))) ||
+      (!look.words && !look2.words && nameKey(look.card) === nameKey(look2.card)));
     // Unless less can be made out by it: a number that was read, and no longer is, had settled which of two printings it was.
     const lost = (good) => good(look) && !good(look2);
     if (alike && !(lost((l) => !l.ties.length) || lost((l) => l.words) || lost((l) => l.number) || lost((l) => layAccepted(l.check)))) {

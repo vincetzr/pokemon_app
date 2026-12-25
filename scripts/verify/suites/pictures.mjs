@@ -391,10 +391,22 @@ try {
   const abroad = [];
   for (const [id, where] of [['sv3pt5-25', 'de/sv/sv03.5/025'], ['swsh4-25', 'it/swsh/swsh4/25'], ['sm9-25', 'pt/sm/sm9/25'], ['xy1-25', 'es/xy/xy1/25']]) {
     const r = await report(page, id + ' in ' + where.slice(0, 2), await photo(id + '-' + where.slice(0, 2), { source: await cachedPicture('https://assets.tcgdex.net/' + where + '/high.webp'), bg: 'dark', fill: 0.62 }));
-    abroad.push({ ...r, tongue: where.slice(0, 2), ...await page.evaluate(() => ({ real: document.getElementById('sum-real').textContent, worth: document.getElementById('sum-worth').textContent })) });
+    abroad.push({ ...r, tongue: where.slice(0, 2), ...await page.evaluate(() => ({ real: document.getElementById('sum-real').textContent, worth: document.getElementById('sum-worth').textContent, reframed: LAST_RESULT.reframed })) });
   }
   s.check('a card in German, Italian, Portuguese or Spanish is another language\'s though its name be spelled as in English: neither doubted, nor given the English price', abroad.every((r) => r.foreign && !r.settled && /in another language/.test(r.name) && !/Look closer/.test(r.real) && !/\$\d/.test(r.worth)),
     abroad.map((r) => r.tongue + ' ' + r.top + ': ' + r.real.slice(0, 40)).join('; '));
+  s.check('the frame of one is put right by the English picture as an English card\'s is, whichever printing\'s that is: the German Pikachu had lost its border', abroad[0].reframed && abroad[0].top === 'sv3pt5-25', abroad[0].top + (abroad[0].reframed ? ', put right' : ', as it was found'));
+  // Two Japanese Trainers this build is not to know. TRAINER is all there is in their name line, in English too. One was another language's at the top and doubted
+  // below it, by another publisher's picture; the other was settled as its reprint in Evolutions, by a number half made out where it has none.
+  const trainers = ['tcg-575619', 'tcg-575639'], elsewhere = await openApp(browser, server, { shards: true }), unknown = [];
+  await setAside(elsewhere.page, await elsewhere.page.evaluate(() => CARDS.filter((c) => c.language === 'Japanese').map((c) => c.id)));
+  for (const id of trainers) {
+    const r = await report(elsewhere.page, id + ', not in the build', await photo(id, { source: await cachedPicture('https://tcgplayer-cdn.tcgplayer.com/product/' + id.slice(4) + '_in_1000x1000.jpg'), bg: 'cloth', fill: 0.62 }));
+    unknown.push({ ...r, real: await elsewhere.page.evaluate(() => document.getElementById('sum-real').textContent) });
+  }
+  await elsewhere.page.close();
+  s.check('a Japanese Trainer this page does not have is not settled as an English one; and one that is said to be in another language is not doubted for it', unknown.every((r) => !r.settled && !(r.foreign && /Look closer/.test(r.real))) && unknown[0].foreign,
+    unknown.map((r) => r.top + (r.foreign ? ', another language: ' : r.settled ? ', settled: ' : ', open: ') + r.real.slice(0, 60)).join('; '));
   s.check('and what it means if it is in English after all is said with it', abroad.every((r) => /it is in another language, or, if yours is in English, its text is not this card's\./.test(r.real)), abroad[0].real);
 
   /* ---------- the way up ----------------------------------------------------- */
