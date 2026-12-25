@@ -254,7 +254,8 @@ try {
   const askUnlimited = ask(await Promise.all(products.map(async ([id, product]) => [id, { source: await productPicture(product), note: 'unlimited' }])));
   const askWorn = ask([['base3-13', { source: await wornFoil('base3-13', 'base3-28'), note: 'foil gone' }], ['base5-4', { source: await wornFoil('base5-4', 'base5-21'), note: 'foil gone' }],
     ['base3-13', { source: await wornFoil('base3-13', 'base3-28', { hidden: true }), note: 'foil and number gone' }],
-    ['base3-5', { source: await wornFoil('base3-5', 'base6-11'), note: 'foil like that of its reprint' }]]);
+    ['base3-5', { source: await wornFoil('base3-5', 'base6-11'), note: 'foil like that of its reprint' }],
+    ['base6-15', { source: await wornFoil('base6-15', 'base1-8'), note: 'artwork like the first printing\'s' }]]);
   const askBulbasaur = ask([['ecard1-94', {}], ['ecard1-94', { light: 'number' }]]);
   const askMachamp = ask([['base1-8', { source: await productPicture(42425), note: 'the common print' }], ['base1-8', { note: 'the Shadowless print' }]]);
   const askMisread = ask([['base4-4', { misread: true }], ['sm12-241', { misread: true, turned: true }]]);
@@ -312,10 +313,11 @@ try {
     kin['base1-4'].join() === 'base4-4,base6-3' && kin['base4-4'].includes('base1-4') && kin['base6-3'].includes('base4-4') && kin['swsh45-18'].join() === 'swsh2-35' &&
       kin['swsh2-35'].join() === 'swsh45-18' && kin[ENGLISH].includes(JAPANESE) && kin[JAPANESE].includes(ENGLISH) && kin['sm12-241'].length + kin['xy7-54'].length === 0,
     'Charizard ' + kin['base1-4'].join(' ') + '; Cinderace V ' + kin['swsh45-18'].join(' '));
-  const [muk, charizard, neither, gengar] = await askWorn, asked = (r) => !r.settled && r.look.ties.concat(r.top).includes(r.card);
+  const [muk, charizard, neither, gengar, legendary] = await askWorn, asked = (r) => !r.settled && r.look.ties.concat(r.top).includes(r.card);
   s.check('a holo whose foil is worn away is not taken for its plain copy in the same set: the number tells them apart', right(charizard) && (right(muk) || asked(muk)), [charizard, muk].map(tag).join('; '));
   s.check('and with the number gone as well it is asked for, not guessed: one of the two sells for several times the other', !neither.settled, tag(neither));
   s.check('nor is a holo for its reprint in another set, where the light on its foil hides the picture and its number can be read: Gengar 5/62 of Fossil, not 11/110', right(gengar) && gengar.look.rivals.some((x) => x.id === 'base6-11'), tag(gengar));
+  s.check('nor a reprint for the first printing whose picture its artwork fits better: the words on it are its own, Machamp 15/110 of Legendary Collection', right(legendary), tag(legendary));
   const lit13 = await report(page, 'base3-5, its foil like that of its reprint', await photo('base3-5', { source: await wornFoil('base3-5', 'base6-11'), fill: 0.8, bg: 'dark' }));
   const real13 = await textOf(page, '#sum-real');
   s.check('of that card the report says what it could check and what it could not, once', lit13.settled && lit13.top === 'base3-5' && lit13.hidden.includes('art') && /the number are this card's\. The artwork could not be made out/.test(lit13.what) && /^Not checked\. Light on its foil hides/.test(real13), lit13.what + ' | ' + real13);
@@ -334,6 +336,42 @@ try {
     return out;
   }, { url: server.fixtureUrl(await scanOf('ecard1-40')), v: DEGRADATIONS.find((d) => d.name === 'mild') });
   s.check('a thin lead of the number line does not stand against the whole card, and a clear one does', votes[0.15].margin > 0.5 && !votes[0.15].byStrip && votes[0.15].strip < 0 && votes[0.4].margin < -0.3 && votes[0.4].byStrip, JSON.stringify(votes));
+  // Legendary Collection's reverse holos have their foil over the words. Of fourteen real ones six were called another language's. And an English card of 151 was held
+  // against its Japanese twin alone, because the two pictures are too unlike for the build to have found them alike.
+  const spoken = await page.evaluate(async ({ url, v, abroad }) => {
+    const card = (id) => CARDS.find((c) => c.id === id), lc = await officialPicture(card('base6-15')), base = await officialPicture(card('base4-4')), few = { name: { kept: 0.6 }, text: { kept: 0.72 } };
+    const out = { flags: [lc.foiled, base.foiled], bar: [layWords({ ...few, foiled: true }), layWords(few), layWords({ ...few, foiled: true }, true), layWords({ name: { kept: 0.3 }, text: { kept: 0.4 }, foiled: true })] };
+    // Two printings laid over a photo; the words of the one the artwork speaks for are not on it, the other's are.
+    const rect = await __degrade(await __verify.image(url), v, 1000), photo = layPhoto(rect), laid = [];
+    for (const id of ['ecard1-40', 'ecard1-6']) { const layer = layOver(photo, await officialPicture(card(id))), check = layCheck(photo, layer); laid.push({ entry: { card: card(id) }, print: card(id), layer, check: { ...check, name: { ...check.name, kept: 0.7 }, text: { ...check.text, kept: id === 'ecard1-40' ? 0.75 : 0.85 } } }); }
+    const r = pickLaid(photo, laid);
+    out.open = [r.best.entry.card.id, r.ties.map((x) => x.entry.card.id).join()];
+    // The English Tangela, with only the Japanese one on the list.
+    const id = identify(await __degrade(await __verify.image(abroad), v, 1000), 5), was = twinsOf, japanese = CARDS.find((c) => c.id === 'tcg-566523');
+    twinsOf = () => [];
+    id.tried = [{ ...id.tried[0], list: [{ card: japanese, score: 0.75, probability: 0.98, nameProbability: 0.99, versions: [japanese] }] }];
+    const look = await lookCloser(id, 5);
+    twinsOf = was;
+    out.english = [look.card.id, look.words];
+    return out;
+  }, { url: server.fixtureUrl(await scanOf('ecard1-40')), abroad: server.fixtureUrl(await scanOf('sv3pt5-178')), v: DEGRADATIONS.find((d) => d.name === 'mild') });
+  s.check('words under the foil of Legendary Collection are not another language\'s for being faint; nobody else\'s get that allowance, and words that are not there are not found', spoken.flags.join() === 'true,false' && spoken.bar.join() === 'true,false,false,false', JSON.stringify(spoken.flags) + ' ' + JSON.stringify(spoken.bar));
+  s.check('where the words of the likeliest printing are not on the card and another\'s are, it is not called foreign: which of the two it is, is asked', spoken.open.join() === 'ecard1-6,ecard1-40', spoken.open.join(' and '));
+  s.check('an English card is not another language\'s because the list had only its Japanese twin', spoken.english.join() === 'sv3pt5-178,true', spoken.english.join());
+  // The page cuts a card out again where its official picture says the frame was out. Here it is told so wrongly, and the new frame loses the number.
+  const recut = await page.evaluate(async (url) => {
+    const im = await __verify.image(url), c = document.createElement('canvas'), x = c.getContext('2d'), was = snapFrame, W = im.naturalWidth, H = im.naturalHeight, out = {};
+    c.width = W + 200; c.height = H + 200; x.fillStyle = '#30261e'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 100, 100);
+    const source = x.getImageData(0, 0, c.width, c.height), at = (l, t, r, b) => [{ x: 100 + l * W, y: 100 + t * H }, { x: 100 + r * W, y: 100 + t * H }, { x: 100 + r * W, y: 100 + b * H }, { x: 100 + l * W, y: 100 + b * H }];
+    for (const [name, frame] of [['worse', at(0, 0, 1, 0.945)], ['as good', at(0, 0, 1, 1)]]) {
+      snapFrame = () => frame;
+      const r = await analyzeSource(source, () => {}, { corners: at(0.004, 0.004, 0.996, 0.996), isCard: true, skipVision: true });
+      out[name] = { settled: settledMatch(r), top: r.candidates[0].card.id, reframed: !!r.reframed, number: r.look.number };
+    }
+    snapFrame = was;
+    return out;
+  }, server.fixtureUrl(await scanOf('swsh45-18')));
+  s.check('a frame put right is only taken when as much can be read by it: one that loses the number does not reopen which printing it is', recut.worse.settled && recut.worse.top === 'swsh45-18' && !recut.worse.reframed && recut['as good'].settled && recut['as good'].reframed, JSON.stringify(recut));
   const [starter, sooner] = await askMachamp;
   s.check('the starter deck\'s Machamp is Base Set 8/102, whichever of its two prints it is, and not another language\'s nor its reprint', right(starter) && right(sooner), [starter, sooner].map(tag).join('; '));
   const machamp = await report(page, 'base1-8, the common print', await photo('base1-8', { source: await productPicture(42425), fill: 0.8, bg: 'dark' })), one8 = await page.evaluate(() => worthOffer().card.id);

@@ -3272,6 +3272,15 @@ function officialPictures(card) {
   return urls;
 }
 
+/**
+ * Legendary Collection: the foil of its reverse holos is fireworks over the whole
+ * card, words and all. Of fourteen real ones six were called another language's,
+ * with 70 to 79% of the official text found on them where 80 is asked for. The set
+ * was never printed in Japanese, and of the text of a Japanese card with the same
+ * artwork next to nothing is found, so for these pictures less will do.
+ */
+const FOIL_OVER_WORDS = /^(?:lc|base6)-/;
+
 /** Pictures already fetched for this page's scans: a rescan, a tap on a candidate and the comparison all want the same few. */
 const PICTURES = new Map();
 const PICTURES_KEPT = 24;
@@ -3289,6 +3298,7 @@ async function officialPicture(card) {
   }
   const img = await PICTURES.get(key);
   if (!img) PICTURES.delete(key);      // a failure is not worth remembering
+  else img.foiled = FOIL_OVER_WORDS.test(family(card));
   return img;
 }
 
@@ -3305,6 +3315,7 @@ async function* otherPictures(card, first) {
   const urls = officialPictures(card), at = urls.indexOf(first && first.getAttribute('src'));
   for (const url of urls.slice(at + 1)) {
     const img = await loadReferenceImage(url);
+    if (img) img.foiled = FOIL_OVER_WORDS.test(family(card));
     if (img) yield img;
   }
 }
@@ -4027,7 +4038,7 @@ function printUnder(photo, layer, tiles, gain, reach) {
  * read (`n` of `of`).
  */
 function layCheck(photo, layer) {
-  const out = {}, tiles = [], of = {};
+  const out = { foiled: !!layer.picture.foiled }, tiles = [], of = {};
   for (const [part] of LAY_REGIONS) of[part] = 0;
   const partOf = (down) => LAY_REGIONS.find(([, from, to]) => down >= from && down < to)[0];
   for (let y = 8; y + LAY_TILE <= LAY_H - 8; y += LAY_TILE) {
@@ -4108,15 +4119,16 @@ function layAccepted(check) {
   return a.n >= LOOK.shineTiles && a.kept !== null && a.kept >= LOOK.shineKept && a.alike >= LOOK.shineAlike;
 }
 
-/** Are the words on the photo the ones on the picture? False for the same card in another language. */
-function layWords(check) {
+const textBar = (check) => (check.foiled ? LOOK.textFoiled : LOOK.textKept);
+/** Are the words on the photo the ones on the picture? False for the same card in another language. (`plainly`: with nothing allowed for the foil.) */
+function layWords(check, plainly) {
   const { name, text } = check;
-  return !(text.kept !== null && text.kept < LOOK.textKept && name.kept !== null && name.kept < LOOK.nameKept);
+  return !(text.kept !== null && text.kept < (plainly ? LOOK.textKept : textBar(check)) && name.kept !== null && name.kept < LOOK.nameKept);
 }
 
 /** Is the attack text the picture's? False for a printing with other wording, and for a card whose text was set again. */
 function layWording(check) {
-  return !(check.text.kept !== null && check.text.kept < LOOK.textKept);
+  return !(check.text.kept !== null && check.text.kept < textBar(check));
 }
 
 /**
@@ -4555,6 +4567,8 @@ const LOOK = {
    * printing against the English picture 98% kept less than 0.8 of the text.
    */
   textKept: 0.8, nameKept: 0.88,
+  /** The text, under foil that lies over it (FOIL_OVER_WORDS). */
+  textFoiled: 0.66,
   /** How much more of its attack text one printing must have on the card than another, to be taken for it whatever the artwork says; and how much of it is worth a second look at all. */
   textApart: 0.2, textNear: 0.6,
   /**
@@ -4661,18 +4675,21 @@ function pickLaid(photo, laid, bar) {
     const worst = laid.map((x) => Math.min(...laid.map((y) => (y === x ? Infinity : apart(x, y).margin))));
     best = laid[worst.indexOf(Math.max(...worst))];
   }
+  // If the words of that one are not on the card and another's are, it is not in another language: which of the two it is, is asked.
+  const fits = layWords(best.check) ? null : laid.filter((x) => layWords(x.check)).sort((x, y) => y.check.text.kept - x.check.text.kept)[0], nearer = fits ? best : null;
+  best = fits || best;
   const ties = [], sold = productOf(best.entry.card);
   for (const other of laid) {
     if (other === best) continue;
     const r = apart(best, other);
     other.lost = r;
-    other.clear = reads(best, other) || (r.margin >= (r.byStrip ? margin : enough(best.entry.card, other.entry.card)) && r.weight >= weight);
+    other.clear = reads(best, other) || (other !== nearer && r.margin >= (r.byStrip ? margin : enough(best.entry.card, other.entry.card)) && r.weight >= weight);
     // Two prints of one card are not two cards: only which print it is stays
     // open. Nor are two numbers sold as one product, as in the Trainer Kits.
     const same = family(other.entry.card) === family(best.entry.card) || (sold && productOf(other.entry.card) === sold);
     if (!other.clear && !same && !ties.some((t) => family(t.entry.card) === family(other.entry.card))) ties.push(other);
   }
-  return { best, ties, laid };
+  return { best, ties, laid, fits: !!fits };
 }
 
 /**
@@ -4753,11 +4770,19 @@ async function lookCloser(id, limit) {
 
     // No picture's words are on the card. The photo's grain is taken from whichever picture leaves least behind (layOver), and under a foil that can be the
     // reprint's: a Legendary Collection Machamp then failed on its own words by a hair, and was another language's. So each is held to the photo by itself.
-    if (!laid.some((x) => layWords(x.check))) {
+    if (!laid.some((x) => layWords(x.check, true))) {
+      // And a card of that name under that number in the other language may be missing from the list: with the light on its foil in one of the two pictures the
+      // build did not find them alike. An English Tangela 178/165 was held against the Japanese one alone.
+      const at = (c) => String(c.number || '').replace(/^0+(?=\d)/, '').toLowerCase(), had = new Set([...laid, ...nearly].map((x) => family(x.entry.card))), own = front.entry.card;
+      const abroad = !at(own) ? [] : CARDS.filter((c) => (c.language || 'English') !== (own.language || 'English') && at(c) === at(own) && nameKey(c) === name && !had.has(family(c))).slice(0, LOOK.printings);
+      if (abroad.length) {
+        const group = spread(abroad.map((card) => reading.list.find((e) => family(e.card) === family(card)) || { card, score: front.entry.score, probability: 0, nameProbability: 0, versions: [card] }));
+        await lay(group, await fetchAll(group));
+      }
       for (const x of laid) {
         if (!(x.check.text.kept >= LOOK.textNear)) continue;
         const alone = layPhoto(reading.rect), layer = layOver(alone, x.layer.picture), check = layer && layCheck(alone, layer);
-        if (check && layAccepted(check) && layWords(check)) Object.assign(x, { layer, check });
+        if (check && layAccepted(check) && layWords(check, true)) Object.assign(x, { layer, check });
         await yieldToPaint();
       }
     }
@@ -4803,7 +4828,9 @@ async function lookCloser(id, limit) {
 
   // The list again, in the order the pictures put it.
   const same = [best, ...ties].map((x) => x.entry);
-  const shares = same.map((e) => Math.max(1e-6, e.probability || 0)), all = shares.reduce((a, b) => a + b, 0);
+  const shares = same.map((e) => Math.max(1e-6, e.probability || 0));
+  if (found.fits) shares[0] = 1.01 * Math.max(...shares);      // its words are the ones on the card, whatever the fingerprint thought
+  const all = shares.reduce((a, b) => a + b, 0);
   // A printing whose picture could not be fetched has not been ruled out.
   const open = unseen.reduce((sum, e) => sum + (nameKey(e.card) === nameKey(best.entry.card) && family(e.card) !== mine ? Math.max(0.12, e.probability || 0) : 0), 0);
   // Nor has one this build does not carry, when the number is not this one's.
