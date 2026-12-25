@@ -80,7 +80,7 @@ try {
     const none = () => {}, later = async () => {};
     renderReport = none; renderSummary = none; renderCandidates = none; renderQuality = none; drawRectified = none; writeReframeNote = none; navPush = none; renderSurfaceState = none; showBack = none;
     showGrade = later; followPick = later; runVisionFor = later;
-    showWorth = async (card, result, kept) => { Object.assign(WORTH, { card, offers: [], condition: kept ? kept.condition : 'NM', photo: result.sourceImage, tapped: false }); };
+    showWorth = async (card, result, kept) => { Object.assign(WORTH, { card, offers: [], condition: kept ? kept.condition : 'NM', photo: result.sourceImage, wish: null }); };
 
     let seed = 20261225, id = 0;
     const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; }, p = (x) => rnd() < x, pick = (a) => a[Math.floor(rnd() * a.length)];

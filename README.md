@@ -81,15 +81,15 @@ harder. The grades were measured on scans of real cards that PSA had graded.
 | | right card and printing | settled without asking | settled wrongly |
 |---|---|---|---|
 | 101 cards in 18 kinds of trouble, 1,818 photos | 1,817 | 1,809 | 0 |
-| one card from each of 201 sets, from sellers' pictures | 198 | 195 | 0 |
+| 249 cards of all 201 sets, from sellers' pictures | 243 | 238 | 0 |
 | lying off to one side, small, or tilted, 56 photos | 56 | 56 | 0 |
 | lying on a notebook, an index card or a sheet of paper, 60 photos | 57 | 57 | 0 |
 | scans of 536 real cards that PSA had graded, laid on a table | 530 | 480 | 0 |
 | 268 of these scans as they are, the card filling the picture to its edges | 268 | 251 | 0 |
 
-The misses in the second row are two Energy cards of Trainer Kits, which share one picture with others, and a Trainer reprinted for the 30th
-anniversary. There the page asks instead of guessing, as it did for the other misses. Without a network it matches by artwork alone, and settles only
-cards whose artwork was never reprinted. Where no card can be made out it says so.
+The misses in the second row are five cards of Trainer Kits, which share one picture with others, and a Trainer reprinted for the 30th anniversary.
+There the page asks instead of guessing, as it did for the other misses. Without a network it matches by artwork alone, and settles only cards whose
+artwork was never reprinted. Where no card can be made out it says so.
 
 Some small things decide most of the price, and it looks for them:
 
@@ -157,10 +157,10 @@ Then altered ones: simulated photos of official and sellers' pictures of 101 car
 | nothing, with dust, hairs, scratches, glints or creases (606 photos) | 0 | |
 | nothing, with a rainbow of light over all of it (202 photos) | 5 | |
 | nothing, with a finger over the edge (303 photos) | 7 | |
-| another Pokémon's name | 97% | 76% |
+| another Pokémon's name | 95% | 76% |
 | attack text moved by 0.7 mm, or squeezed by 4% | 90% | 87% |
-| another card's number line | 86% | 27% |
-| another card's HP | 64% | |
+| another card's number line | 90% | 27% |
+| another card's HP | 69% | |
 | one word of the text replaced / three or four letters | 70% / 63% | 39% |
 | another card's artwork over two fifths / a quarter of its width | | 60% / 29% |
 | printed in black and white, or with 15% of its colour | | 100% |

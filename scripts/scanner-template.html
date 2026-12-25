@@ -9811,7 +9811,7 @@ function movedOver(o, days) {
 /* --- the panel ----------------------------------------------------------- */
 
 /** What the value panel is showing. One card at a time, so one of these. */
-const WORTH = { card: null, offers: [], europe: null, live: false, pending: false, unread: false, at: 0, tapped: false, wish: null, condition: 'NM', shaped: false, all: false, why: '' };
+const WORTH = { card: null, offers: [], europe: null, live: false, pending: false, unread: false, at: 0, wish: null, condition: 'NM', shaped: false, all: false, why: '' };
 /**
  * The condition the price is for: the one the reader tapped, or else the one the
  * photos of both sides show, or what the reader found on the card if that is
@@ -9853,7 +9853,7 @@ function priceCaveat(result) {
 async function showWorth(card, result, kept) {
   // The shape the reader chose is the card's in the photo: another printing picked for it, or its frame adjusted, does not change that.
   const token = ++WORTH_TOKEN, mine = () => token === WORTH_TOKEN && LAST_RESULT === result, photo = (result && result.sourceImage) || null;
-  Object.assign(WORTH, { card, offers: [], europe: null, live: false, pending: true, unread: false, at: 0, tapped: !!kept && kept.printing !== undefined, wish: kept && kept.printing !== undefined ? kept : null,
+  Object.assign(WORTH, { card, offers: [], europe: null, live: false, pending: true, unread: false, at: 0, wish: kept && kept.printing !== undefined ? kept : null,
     condition: kept ? kept.condition : photo && WORTH.photo === photo ? WORTH.condition : 'NM', shaped: kept ? !!kept.shaped : !!photo && WORTH.photo === photo && WORTH.shaped, all: false, photo });
   shapeWorth(result);
   renderWorth(result);
@@ -9961,7 +9961,7 @@ function renderWorth(result) {
   const SHOWN = 5, many = WORTH.offers.length > SHOWN + 1 && !WORTH.all;
   WORTH.offers.forEach((x, i) => {
     if (many && i >= SHOWN && i !== WORTH.at) return;
-    chips.appendChild(chip(x.said || 'This printing', worthSaid(x, 'NM'), i === WORTH.at, () => { Object.assign(WORTH, { at: i, tapped: true, wish: x }); redrawWorth(result); }));
+    chips.appendChild(chip(x.said || 'This printing', worthSaid(x, 'NM'), i === WORTH.at, () => { Object.assign(WORTH, { at: i, wish: x }); redrawWorth(result); }));
   });
   if (many) chips.appendChild(chip((WORTH.offers.length - SHOWN) + ' more', '', false, () => { WORTH.all = true; redrawWorth(result); }));
   $('price-which').hidden = WORTH.offers.length < 2;
@@ -12330,8 +12330,8 @@ function startAfresh() {
 
 /** A report, and what the reader has chosen in it: the card, its printing (undefined, if that was left to the photo) and its shape. */
 function leftAt(result) {
-  const chosen = chosenCard(result), card = namedCard(result, chosen), offer = card && WORTH.card === card && WORTH.tapped ? worthOffer() : null;
-  return { result, card: chosen, auto: CHOSEN.auto, priced: card, printing: offer ? offer.printing : undefined, label: offer ? offer.label : undefined,
+  const chosen = chosenCard(result), card = namedCard(result, chosen), wish = card && WORTH.card === card ? WORTH.wish : null;
+  return { result, card: chosen, auto: CHOSEN.auto, priced: card, printing: wish ? wish.printing : undefined, label: wish ? wish.label : undefined,
     condition: result.sourceImage && WORTH.photo === result.sourceImage ? WORTH.condition : 'NM', shaped: !!result.sourceImage && WORTH.photo === result.sourceImage && WORTH.shaped };
 }
 /** Has the reader answered anything here? What is tapped twice over is taken back, and leaves nothing under its name. */

@@ -751,17 +751,17 @@ try {
       showWorth(card, LAST_RESULT, kept || undefined);
     }, [stamp, kept || null]);
     await page.waitForFunction(() => WORTH.pending && WORTH.offers.length > 0, null, { timeout: 20000 });
-    const half = tap ? await choose('price-printings', tap) : await panel();
+    const half = tap ? await choose('price-printings', tap) : await panel(), left = await page.evaluate(() => leftAt(LAST_RESULT).printing);
     late.letGo();
     await page.waitForFunction(() => !WORTH.pending, null, { timeout: 20000 });
-    return [half, await panel()];
+    return [half, await panel(), left];
   };
   const [half, whole] = await withStamp(), [, tapped] = await withStamp({ tap: 'Unlimited' });
-  const [, reopened] = await withStamp({ stamp: 'no', kept: { printing: '1st Edition', label: 'Shadowless', condition: 'NM' } });
+  const [, reopened, leaving] = await withStamp({ stamp: 'no', kept: { printing: '1st Edition', label: 'Shadowless', condition: 'NM' } });
   await page.evaluate(() => { LAST_RESULT.look = window.__look; });
   s.check('while only half the printings are in, a card with the stamp is said to be shown at the price of one without', on(half.printings) === 'Shadowless' && !half.printings.some((c) => /1st/.test(c.name)) && /That is for one without the 1st Edition stamp yours has\./.test(half.worth), half.worth);
   s.check('and when the rest comes the printing is chosen again, unless the reader has tapped one', on(whole.printings) === '1st Edition' && /1st Edition/.test(whole.worth) && !/without/.test(whole.worth) && on(tapped.printings) === 'Unlimited', whole.worth + ' | tapped: ' + on(tapped.printings));
-  s.check('nor is the one chosen when this card of a pile was open before forgotten because it was not in the first half', on(reopened.printings) === '1st Edition', on(reopened.printings));
+  s.check('nor is the one chosen when this card of a pile was open before forgotten because it was not in the first half, though the card is left by then', on(reopened.printings) === '1st Edition' && leaving === '1st Edition', on(reopened.printings) + ', left with ' + leaving);
   archive = () => null;
 
   /* ---------- the last sale months ago, and versions with names ---------------- */
