@@ -845,6 +845,9 @@
   .shots figure[data-state=warn] canvas { border-color: var(--warn); }
   .shots figure[data-state=warn] figcaption { color: var(--warn); }
   .hand-row.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #grade-flaws .then { display: block; margin-top: 6px; color: var(--ink-100); }
+  #grade-flaws-say { margin: 12px 0; font-size: 14px; line-height: 1.5; color: var(--ink-100); }
+  #grade-flaws-say:empty { display: none; }
   .hand.some[aria-pressed=true] { border-color: var(--warn); color: var(--ink-050); background: var(--ink-800); }
   #sum-grade-box .inline-link { margin-left: 0; margin-top: -4px; font-size: 13px; }
   #sec-grade h3 { font-family: var(--display); font-weight: 600; font-size: 16px; margin: 24px 0 4px; color: var(--ink-100); }
@@ -1186,6 +1189,9 @@
     <section id="sec-grade" hidden>
       <div class="eyebrow">What grade would it get?</div>
       <div class="panel">
+        <p class="note" id="grade-who" style="margin:0 0 12px">Six companies look a card over, give it a number up to 10 and seal it in a case. This is an
+          estimate of what each would say, not a grade. 60/40 is how the print sits: of two facing borders the wider takes 60 parts in 100, and 50/50 is
+          dead centre.</p>
         <p class="note" id="grade-none" aria-live="polite" style="margin:0 0 12px"></p>
         <div id="grade-body" hidden>
           <div class="grade-head"><div id="grade-now"></div><div id="grade-side"></div></div>
@@ -1203,8 +1209,10 @@
           <h3>Its surface: look for yourself</h3>
           <p class="note">Scratches, dents and creases are changes in shape, and one photo does not show shape. One of them can take a perfect-looking card to a 4.</p>
           <ol class="hands" id="grade-flaws"></ol>
-          <p class="note">How far each takes a card down is in the companies’ own words where they have any. Only TAG names dents; the
-            others are held to its limits.</p>
+          <div class="row" style="margin-top:10px"><button class="ghost" id="btn-flaws-none" type="button">I looked: nothing else</button></div>
+          <p id="grade-flaws-say" aria-live="polite"></p>
+          <p class="note">How far each takes a card down follows the companies’ own words where they have any. Only TAG says it of dents, and
+            neither TAG nor Ace says it of writing: there the limits of others are used.</p>
           <details id="grade-working">
             <summary class="note">The figures behind this</summary>
             <div class="ask">How cards like it were graded</div>
@@ -1212,8 +1220,8 @@
             <p class="note" id="grade-odds-say"></p>
             <ul class="facts" id="grade-borders"></ul>
             <p class="note" style="margin-top:12px">
-              The centering limits and the words for each grade are the companies’ own, read in late 2026. How much white makes which
-              grade is not printed anywhere: it was read off cards PSA had graded, and the other five are taken to see the same wear the
+              The centering limits are the companies’ own and the words for each grade are shortened from theirs, read in late 2026. How much
+              white makes which grade is not printed anywhere: it was read off cards PSA had graded, and the other five are taken to see the same wear the
               same way. It is an estimate, not a grade. What a company decides also turns on things no photo shows.
             </p>
           </details>
@@ -7922,19 +7930,23 @@ async function selectCard(card, btn, opts) {
  *   guide    its figures below a 10 are for sports cards; for trading cards it prints none
  *   leeway   PSA's points for a card that pleases the eye, on the front, from a 7 up
  *   apart    what it can do instead with a card that is only off centre
- *   marked   and with one that is only stained or written on
+ *   oc       and from how many grades between its centering and the rest it does
+ *   marked   what it can do with one that is only stained
+ *   inked    what it writes beside the number of one that is written on, which is then the rest of the card's
+ *   above    the tier over its plain 10, said where a card gets so far
  *
  * Read in October and December 2026: PSA's definitions, Beckett's scale as
  * archived in May 2026 (its site was offline) with the words of a guide to it,
  * CGC's and SGC's scales, TAG's rubric for trading cards and Ace's scale. The
- * words are shortened, not quoted. Left out are the extra tier four of them have
- * above a plain 10, which is decided under a magnifier, and PSA's half grades,
- * which it gives to few cards.
+ * words are shortened, not quoted. No card is put in the extra tier four of them
+ * have above a plain 10, which is decided under a magnifier; and PSA's half
+ * grades, which it gives to few cards, are left out.
  */
 const GRADERS = [
-  { id: 'psa', name: 'PSA', url: 'https://www.psacard.com/gradingstandards', leeway: 5, apart: 'PSA can also give a card so far off centre a better number with “OC” beside it.', marked: 'PSA can also give a better number with “MK” beside it for writing, or “ST” for a stain.', steps: [
+  { id: 'psa', name: 'PSA', url: 'https://www.psacard.com/gradingstandards', leeway: 5, apart: 'PSA can also give a card so far off centre a better number with “OC” beside it.', marked: 'PSA can also give a better number with “ST” beside it for a stain.',
+    inked: ['MK', 'PSA puts “MK” beside the number of a card that is written on. The number is for the rest of it, a 9 at best.'], steps: [
     [10, 'Gem Mint', 55, 75, 'Four perfectly sharp corners, full gloss, no stain. One slight printing flaw is allowed.'],
-    [9, 'Mint', 60, 90, 'One small flaw only: a very slight stain on the back, a minor printing flaw or slightly off-white borders.'],
+    [9, 'Mint', 60, 90, 'One small flaw only, such as a very slight stain on the back, a minor printing flaw or slightly off-white borders.'],
     [8, 'NM-MT', 65, 90, 'The slightest fraying at one or two corners, a minor printing flaw, a very slight stain on the back.'],
     [7, 'Near Mint', 70, 90, 'Slight wear on a close look, slight fraying at some corners, most of the gloss.'],
     [6, 'EX-MT', 80, 90, 'Visible wear, a very light scratch, corners fraying a little more, very slight notches in the edges.'],
@@ -7943,10 +7955,11 @@ const GRADERS = [
     [3, 'Very Good', 90, 90, 'Corners rounded, edges clearly worn, perhaps a crease.'],
     [2, 'Good', 90, 90, 'Corners well rounded, scratches and scuffs, several creases.'],
     [1, 'Poor', null, null, 'Heavy creases, or small pieces missing.']] },
-  { id: 'bgs', name: 'Beckett', url: 'https://www.beckett.com/grading', subs: true, between: [8.5, 7.5, 6.5, 5.5, 4.5, 3.5, 2.5], steps: [
+  { id: 'bgs', name: 'Beckett', url: 'https://www.beckett.com/grading', subs: true, between: [8.5, 7.5, 6.5, 5.5, 4.5, 3.5, 2.5],
+    above: 'Above it are its Pristine 10 and, for four 10s, its Black Label. Those are decided under a magnifier, so this page never gives one.', steps: [
     [10, 'Pristine', 50, 60, 'Perfect to the eye and next to flawless under a magnifier.'],
     [9.5, 'Gem Mint', [55, 50], 60, 'A few specks of wear that only a magnifier shows.'],
-    [9, 'Mint', 55, 70, 'Next to flawless on a close look: slight chipping, one or two tiny scratches.'],
+    [9, 'Mint', 55, 70, 'Next to flawless on a close look, with slight chipping and one or two tiny scratches at most.'],
     [8.5, 'NM-MT+', 57.5, 75, null],
     [8, 'NM-MT', 60, 80, 'Corners and edges sharp to the eye, with slight flaws; a few small print spots or scratches.'],
     [7.5, 'Near Mint+', 62.5, 85, null],
@@ -7961,8 +7974,10 @@ const GRADERS = [
     [3, 'Very Good', 85, 100, 'Small creases, corners slightly rounded or notched.'],
     [2.5, 'Good+', 87.5, 100, null],
     [2, 'Good', 90, 100, 'Creases and scuffing, no gloss left, rounded corners.'],
+    [1.5, 'Fair', null, null, null],
     [1, 'Poor', null, null, 'Severe damage.']] },
-  { id: 'cgc', name: 'CGC', url: 'https://www.cgcgrading.com/grading-scales/', guide: true, between: [9.5, 8.5, 6.5, 5.5, 5, 4], steps: [
+  { id: 'cgc', name: 'CGC', url: 'https://www.cgcgrading.com/grading-scales/', guide: true, between: [9.5, 8.5, 6.5, 5.5, 5, 4],
+    above: 'Above it is its Pristine 10, for a flawless card centred 50/50. A photo cannot tell the two apart.', steps: [
     [10, 'Gem Mint', 55, 75, 'Corners perfect to the eye, no print spots, perfect gloss.'],
     [9.5, 'Mint+', 57.5, 90, 'A Mint card that catches the eye.'],
     [9, 'Mint', 60, 90, 'Four sharp corners with only minor wear, slight flaws along the edges, one small spot or surface flaw.'],
@@ -7970,8 +7985,8 @@ const GRADERS = [
     [8, 'NM/Mint', 65, null, 'Edges fairly smooth with only small touches of wear, corners sharp to the eye.'],
     [7.5, 'Near Mint+', 65, null, 'A touch of wear at two or three corners, or slightly rough edges.'],
     [7, 'Near Mint', 70, null, 'A touch of wear at three corners or more, slightly rough edges.'],
-    [6.5, 'Ex/NM+', 72.5, null, 'One slightly dinged corner, or two of these: fuzzy corners, slightly rough edges, plain print spots.'],
-    [6, 'Ex/NM', 75, null, 'One dinged corner, or two of these: fuzzy corners, slightly rough edges, plain print spots.'],
+    [6.5, 'Ex/NM+', 72.5, null, 'One slightly dinged corner at most, or two flaws out of fuzzy corners, slightly rough edges and plain print spots.'],
+    [6, 'Ex/NM', 75, null, 'One dinged corner at most, or two flaws out of fuzzy corners, slightly rough edges and plain print spots.'],
     [5.5, 'Excellent+', 78, null, 'Corners lightly fuzzy and very slightly rounded, one or two of them dinged, chipped edges.'],
     [5, 'Excellent', 82, null, 'Corners fuzzy and very slightly rounded, two or three of them dinged, chipped edges.'],
     [4.5, 'VG/Ex+', 85, null, 'Corners slightly rounded; scuffs, scratches or one light crease.'],
@@ -7980,12 +7995,13 @@ const GRADERS = [
     [3, 'Very Good', null, null, 'Four rounded corners, one plain crease or several light ones, heavier stains.'],
     [2.5, 'Good+', null, null, 'Heavier creases that stop short of crossing the card, or a small pen mark on the back.'],
     [2, 'Good', null, null, 'Heavier creases right across the card, or a little writing.'],
-    [1.5, 'Fair', null, null, 'One very bad flaw: a staple hole, a missing patch, writing.'],
+    [1.5, 'Fair', null, null, 'One very bad flaw, such as a staple hole, a missing patch or writing.'],
     [1, 'Poor', null, null, 'Several very bad flaws; a piece may be torn away.']] },
-  { id: 'sgc', name: 'SGC', url: 'https://gosgc.com/card-grading/scale', between: [9.5, 6.5, 5.5, 4.5, 3.5, 2.5], steps: [
+  { id: 'sgc', name: 'SGC', url: 'https://gosgc.com/card-grading/scale', between: [9.5, 6.5, 5.5, 4.5, 3.5, 2.5],
+    above: 'Above it is its Pristine 10, for a card flawless under a magnifier and centred 50/50. A photo cannot tell the two apart.', steps: [
     [10, 'Gem', 55, null, 'Four sharp corners, no visible wear, no stain; one slight print spot is allowed.'],
     [9.5, 'Mint+', 57.5, null, 'Looks like a 10 until a close look finds a tiny flaw.'],
-    [9, 'Mint', 60, null, 'Four sharp corners and one minor flaw: a slight nick, a small scratch, a print line.'],
+    [9, 'Mint', 60, null, 'Four sharp corners and one minor flaw, such as a slight nick, a small scratch or a print line.'],
     [8.5, 'NM/MT+', 65, null, 'Four sharp corners and a few minor flaws.'],
     [8, 'NM/MT', 65, null, 'Corners sharp to the eye, with slight wear on a closer look.'],
     [7.5, 'NM+', 70, null, 'A few small flaws, such as very minor wear on one corner.'],
@@ -8002,7 +8018,8 @@ const GRADERS = [
     [2, 'Good', 90, null, 'Heavy creases, pinholes, ink or pencil marks.'],
     [1.5, 'Fair', 90, null, 'Several heavy flaws; a small piece may be missing.'],
     [1, 'Poor', null, null, 'Many heavy flaws; small pieces may be missing.']] },
-  { id: 'tag', name: 'TAG', url: 'https://taggrading.com/pages/rubric', steps: [
+  { id: 'tag', name: 'TAG', url: 'https://taggrading.com/pages/scale',
+    above: 'Above it is its Pristine, from 990 of its 1,000 points, which fewer than 1 card in 100 gets. A photo cannot tell the two apart.', steps: [
     [10, 'Gem Mint', 55, 65, 'Four sharp corners, with at most a light touch or two on the back.'],
     [9, 'Mint', 60, 75, 'Up to two very light touches on the front corners, several on the back; wear on one or two edges.'],
     [8.5, 'NM-MT+', 62.5, 85, 'Several light touches on the front corners, light chipping on the front edges.'],
@@ -8021,13 +8038,13 @@ const GRADERS = [
     [2, 'Good', 95, null, 'Extreme rounding and dirt, creases across the whole card, or a pinhole.'],
     [1.5, 'Fair', 98.3, null, null],
     [1, 'Poor', null, null, null]] },
-  { id: 'ace', name: 'Ace', url: 'https://acegrading.com/grading-scale', apart: 'Ace gives a card whose centering is two grades behind the rest a better number with “OC” beside it.', steps: [
+  { id: 'ace', name: 'Ace', url: 'https://acegrading.com/grading-scale', oc: 2, apart: 'Its centering is two grades or more behind the rest. Ace then writes “OC” beside the number, and takes less off it.', steps: [
     [10, 'Gem Mint', 59.9, null, 'Four undamaged corners, sharp edges, a beautiful surface.'],
     [9, 'Mint', 64.9, 69.9, 'One minor imperfection at a corner, an edge or on the surface.'],
     [8, 'NM-MT', 69.9, 74.9, 'A few minor imperfections, such as whitening.'],
     [7, 'Near Mint', 74.9, 79.9, 'More noticeable damage, such as whitening.'],
     [6, 'EX-MT', 79.9, 79.9, 'Whitening in more than one place; corners and edges may not be sharp.'],
-    [5, 'Excellent', 79.9, 79.9, 'Plain damage: misshapen corners, whitening, fraying.'],
+    [5, 'Excellent', 79.9, 79.9, 'Plain damage, such as misshapen corners, whitening or fraying.'],
     [4, 'Very Good', 79.9, 79.9, 'Starting to come apart in one place, moderate scratches.'],
     [3, 'Good', 84.9, 84.9, 'Starting to come apart in several places, moderate scratches.'],
     [2, 'Fair', 84.9, 84.9, 'Coming apart in one place, heavy scratches.'],
@@ -8038,27 +8055,41 @@ const GRADERS = [
  * What only the reader can see, and the best grade each company still allows
  * with it, in the order of GRADERS (10 is no limit).
  *
- * From their own words where they have any. Of a scratch: one or two tiny ones
- * at Beckett's 9, a small one at SGC's 9, one that stays in the gloss at TAG's
- * 10; PSA names a very light one at its 6 and several at 5, but lets one small
- * printing flaw through at 9, and that is what a hairline is taken for. Of a
- * dent: only TAG has places for it, 7.5 and 6, and those are taken for the
- * rest. Of a crease: a light one at PSA's 4 and a plain one at 3, hairline at
- * Beckett's 4, light at CGC's 4.5 and plain at 3.5, very slight at SGC's 5, a
- * small wrinkle at TAG's 5.5 and a crease at 4.5. Of a stain: very slight and
- * on the back at PSA's 9, CGC's 7.5 and Beckett's 7, light at TAG's 6; on the
- * front at PSA's 3; writing at CGC's 2.5 and SGC's 2. Of the last three Ace says only
- * that a 10 has no stain, and is taken to be as strict as PSA.
+ * From their own words where they have any.
+ *   Scratches: one or two tiny ones at Beckett's 9, a small one at SGC's 9, one
+ *     that stays in the gloss at TAG's 10; PSA names a very light one at its 6
+ *     and several at 5, but lets one small flaw through at 9, and that is what a
+ *     hairline is taken for.
+ *   Print lines, which come from the factory: a slight printing flaw is allowed
+ *     at PSA's 10 and a light line at TAG's 10; Ace's 10 may have very minor
+ *     defects; at SGC a minor line is a 9 and a plain one an 8. PSA's 9 allows
+ *     one small flaw and its 8 more than one; several lines are a 9 at TAG.
+ *   Dents: only TAG has places for them, 7.5 and 6; those are taken for the rest.
+ *   Creases: a light one at PSA's 4 and a plain one at 3, hairline at Beckett's 4,
+ *     light at CGC's 4.5 and plain at 3.5, very slight at SGC's 5, a small
+ *     wrinkle at TAG's 5.5 and a crease at 4.5.
+ *   Stains: very slight and on the back at PSA's 9, CGC's 7.5 and Beckett's 7,
+ *     light at TAG's 6; worse at PSA's 3, Beckett's 4, CGC's 3.5, SGC's 3, TAG's 5.
+ *   Writing: PSA grades the rest of the card (GRADERS, `inked`). Ink marks at
+ *     Beckett's 6 and moderate ones at its 4, a small mark on the back at CGC's
+ *     2.5 and a little writing at its 2, pen or pencil at SGC's 2.
+ * Ace says of the last three only that a 10 has no stain, and is taken to be as
+ * strict as PSA; of writing neither it nor TAG says anything, and both are taken
+ * to be as strict as CGC.
  */
 const FLAWS = [
-  { id: 'scratches', title: 'Scratches or print lines', how: 'Tilt the front slowly under a lamp. Foil shows them best.',
-    answers: ['None', 'A hairline', 'Several, or a deep one'], caps: [null, [9, 9, 9, 9, 10, 9], [5, 7, 7.5, 7, 8, 7]], said: ['', 'a hairline scratch or print line', 'scratches'] },
+  { id: 'scratches', title: 'Scratches', how: 'Tilt the front slowly under a lamp. Foil shows them best.',
+    answers: ['None', 'A hairline', 'Several, or a deep one'], caps: [null, [9, 9, 9, 9, 10, 9], [5, 7, 7.5, 7, 8, 7]], said: ['', 'a hairline scratch', 'scratches'] },
+  { id: 'lines', title: 'Print lines', how: 'Same lamp. Dead straight, right across the foil: they come from the factory.',
+    answers: ['None', 'A faint one', 'Several, or a plain one'], caps: [null, [10, 9, 9, 9, 10, 10], [8, 8, 8, 8, 9, 8]], said: ['', 'a faint print line', 'print lines'] },
   { id: 'dents', title: 'Dents or dimples', how: 'Same lamp, held low from one side. Look at the back too.',
     answers: ['None', 'A small one', 'A clear one'], caps: [null, [7, 7.5, 7.5, 7.5, 7.5, 7], [6, 6, 6, 6, 6, 6]], said: ['', 'a small dent', 'a dent'] },
-  { id: 'creases', title: 'Creases or bends', how: 'Look along the card from its edge, front and back.',
+  { id: 'creases', title: 'Creases', how: 'Look for a line where it was folded, front and back. A card that only curls, as foil does, has none.',
     answers: ['None', 'A faint one', 'One you see head-on'], caps: [null, [4, 4, 4.5, 5, 5.5, 4], [3, 3, 3.5, 3, 4.5, 3]], said: ['', 'a faint crease', 'a crease'] },
-  { id: 'stains', title: 'Stains or writing', how: 'Look at both sides in daylight.',
-    answers: ['None', 'Faint, on the back', 'Worse, or writing'], caps: [null, [9, 7, 7.5, 9, 6, 9], [3, 4, 2.5, 2, 5, 3]], said: ['', 'a faint stain', 'a stain or writing'] },
+  { id: 'stains', title: 'Stains', how: 'Look at both sides in daylight.',
+    answers: ['None', 'Faint, on the back', 'Worse'], caps: [null, [9, 7, 7.5, 9, 6, 9], [3, 4, 3.5, 3, 5, 3]], said: ['', 'a faint stain', 'a stain'] },
+  { id: 'writing', title: 'Writing or ink', how: 'A name, a price, a stray pen mark. Look at both sides.',
+    answers: ['None', 'A small mark', 'More'], caps: [null, [9, 6, 2.5, 2, 2.5, 2], [9, 4, 2, 2, 2, 2]], said: ['', 'a pen mark', 'writing'] },
 ];
 
 /**
@@ -8340,6 +8371,9 @@ function beckettOf(four) {
   return Math.min(10, least + (next >= least + 2 ? 1 : next > least ? 0.5 : 0));
 }
 
+/** A company's grade for a card whose centering allows the one and the rest of it the other, and what is written beside it: at Ace, where the two are far apart. */
+const centredTo = (g, centre, rest) => (g.oc && rest - centre >= g.oc ? [stepUnder(g, rest - 1), 'OC'] : [Math.min(centre, rest), '']);
+
 /** Where a card stands on a fit's scale with its age counted, and the grade that is. */
 const gradePlace = (fit, x) => Math.max(fit.least || 0, gradeScale(fit, x) + gradeAge(fit, x));
 const levelOn = (fit, x) => gradeLevel(fit, gradePlace(fit, x));
@@ -8363,8 +8397,8 @@ function frontAtBest(front, card) {
   // A trace of white is no reason to speak of a limit: that starts where a 9 is out of reach.
   const most = name ? levelBy(name, x) + GRADE_FRONT_MOST : 10, worn = Math.min(most < 9 ? most : 10, nickOf(front));
   return { off: x.front.off, all: GRADERS.map((g) => {
-    const centre = centreGrade(g, x, true), best = !g.subs || centre === 10 ? centre : Math.min(9.5, beckettOf([centre, 9.5, 9.5, 9.5])), grade = stepUnder(g, Math.min(best, worn));
-    return { grader: g, grade, by: worn < best ? 'wear' : 'centre' };
+    const centre = centreGrade(g, x, true), [grade, beside] = g.subs ? [stepUnder(g, Math.min(beckettOf([centre, 9.5, 9.5, 9.5]), worn)), ''] : centredTo(g, centre, stepUnder(g, worn));
+    return { grader: g, grade, beside, by: worn < centre ? 'wear' : 'centre' };
   }) };
 }
 
@@ -8400,23 +8434,28 @@ function gradeCard(front, back, card, flaws) {
   const alone = (part, side, aged) => { const f = oddsFor(part + (side === 'back' ? 'Back' : 'Front'), aged ? x.era : 'new'); return gradeLevel(f, aged ? gradePlace(f, x) : gradeScale(f, x)); };
   const worst = (part) => { const at = ['back', 'front'].filter((s) => x[s][part] !== null); return at.length ? Math.min(...at.map((s) => alone(part, s))) : null; };
   const attributes = { corners: worst('corners'), edges: worst('edges') };
+  // An old card has more behind the same white than a new one has; but where no white shows, its age is not laid at its edges.
+  const edgesAlone = () => { const plain = alone('edges', 'back'); return plain + (alone('edges', 'back', true) - plain) * clamp01((x.back.edges - 0.05) / 0.15); };
   const looked = !!flaws && FLAWS.every((f) => flaws[f.id] !== undefined);
   const all = GRADERS.map((g, i) => {
-    const centre = centreGrade(g, x, false), loose = centreGrade(g, x, true), flaw = flawCap(i, flaws), wear = stepNear(g, level, 10);
+    const centre = centreGrade(g, x, false), loose = centreGrade(g, x, true), flaw = flawCap(i, flaws), wear = stepNear(g, level, 10), cap = flaw ? flaw.cap : 10;
     if (!g.subs) {
-      const cap = flaw ? flaw.cap : 10, grade = stepNear(g, level, Math.min(loose, cap)), held = grade === wear ? null : cap <= loose ? 'flaw' : 'centre';
+      const [grade, apart] = centredTo(g, loose, stepNear(g, level, cap)), held = grade === wear ? null : !apart && cap <= loose ? 'flaw' : 'centre';
       const from = held === 'centre' ? Math.min(low, grade - 1) : low, to = held === 'centre' ? Math.min(Math.max(high, grade), grade + 1) : high;
-      return { grader: g, grade, low: stepNear(g, Math.min(from, grade), grade), high: stepUnder(g, Math.min(Math.max(to, grade), cap)), atBest: held === 'flaw', held, centre, loose, flaw };
+      return { grader: g, grade, beside: apart || (g.inked && flaws && flaws.writing ? g.inked[0] : ''), low: stepNear(g, Math.min(from, grade), grade), high: stepUnder(g, Math.min(Math.max(to, grade), cap)), atBest: held === 'flaw', held, centre, loose, flaw };
     }
-    // Beckett scores the four apart. The surface is taken to be like the rest of the card until the reader has looked at it, and
-    // what age does to a card is not laid at its edges when no white shows there.
-    // Beckett gives no 1.5: below its 2 comes its 1.
-    const half = (v) => { const h = Math.min(9.5, Math.max(1, Math.round(v * 2) / 2)); return h === 1.5 ? 1 : h; };
-    const subs = { centering: centre, corners: Math.min(half(x.back.corners === null ? level : alone('corners', 'back', true)), nick), edges: half(x.back.edges === null ? level : alone('edges', 'back')), surface: looked && !flaw ? 9.5 : Math.min(half(level), flaw ? flaw.cap : 10) };
-    const grade = stepUnder(g, beckettOf(Object.values(subs))), least = Math.min(...Object.values(subs)), atBest = !!flaw && subs.surface === flaw.cap && least === flaw.cap && grade < wear;
-    const held = atBest ? 'flaw' : subs.centering === least && grade < wear ? 'centre' : null;
+    // Beckett scores the four apart. Its Gem Mint begins where the others' does, and the four are to come to what the same wear gets elsewhere:
+    // the surface, which no photo shows, is taken to be like the rest of the card, and no better than leaves it at that. Finding nothing on it
+    // is no better news here than at the other five, whose grades it does not raise either.
+    const half = (v) => Math.min(9.5, Math.max(1, Math.round(v * 2) / 2)), whole = level >= 9.5 ? 9.5 : Math.min(9, half(level));
+    const seen = { centering: centre, corners: Math.min(x.back.corners === null ? whole : half(alone('corners', 'back', true)), nick, torn ? whole : 10), edges: x.back.edges === null ? whole : Math.max(whole - 1, half(edgesAlone())) };
+    let surface = whole;
+    while (surface > 1 && beckettOf([...Object.values(seen), surface]) > whole) surface -= 0.5;
+    const subs = { ...seen, surface: Math.min(surface, cap) };
+    const grade = stepUnder(g, Math.min(9.5, beckettOf(Object.values(subs)))), least = Math.min(...Object.values(subs)), atBest = !!flaw && subs.surface === cap && least === cap && grade < whole;
+    const held = atBest ? 'flaw' : subs.centering === least && grade < whole ? 'centre' : null;
     const from = held === 'centre' ? Math.min(low, grade - 1) : low, to = held === 'centre' ? Math.min(high, grade + 1) : Math.min(high, centre + 1);
-    return { grader: g, grade, subs, low: stepUnder(g, Math.min(grade, from)), high: stepUnder(g, Math.max(grade, Math.min(9.5, to, flaw ? flaw.cap + 1 : 10))), atBest, held, centre, loose, flaw };
+    return { grader: g, grade, beside: '', subs, low: stepUnder(g, Math.min(grade, from)), high: stepUnder(g, Math.max(grade, Math.min(9.5, to, flaw ? cap + 1 : 10))), atBest, held, centre, loose, flaw };
   });
   return { x, name, level, odds, low, high, all, attributes, looked, blind, torn };
 }
@@ -8510,6 +8549,8 @@ function takeBack(result, back, notIts) {
 }
 
 const gradeSaid = (g) => String(g).replace(/\.0$/, '');
+/** A company's number, and what it writes beside it: '8 OC'. */
+const numberSaid = (g) => gradeSaid(g.grade) + (g.beside ? ' ' + g.beside : '');
 /** 'a 9', 'an 8'. */
 const aGrade = (g) => (/^8/.test(gradeSaid(g)) ? 'an ' : 'a ') + gradeSaid(g);
 const spanSaid = (low, high) => (low === high ? gradeSaid(low) : gradeSaid(low) + ' to ' + gradeSaid(high));
@@ -8560,7 +8601,8 @@ function frontSaid(result, full) {
   const psa = best.all[0], centred = best.off === null ? '' : centreSaid(50 + best.off);
   if (psa.by === 'wear' && psa.grade < 10) return 'So much white shows ' + (nickOf(front) <= psa.grade ? 'at a corner of its front' : 'on its front') + ' that hardly any card like it got better than ' + aGrade(psa.grade) + ' at PSA.';
   if (!full) return psa.grade < 10 ? 'Most likely no better than ' + aGrade(psa.grade) + ' at PSA: its front is centred ' + centred + '.' : centred ? 'Its centering leaves a 10 open.' : '';
-  return centred ? 'Its front is centred ' + centred + ' at the worst place. By their own figures that allows, at best, ' + listed(best.all.map((g) => g.grader.name + ' ' + gradeSaid(g.grade))) + '.' + oddCentre(best.off) : '';
+  return centred ? 'Its front is centred ' + centred + ' at the worst place. By the companies\' own limits that allows, at best, ' + listed(best.all.map((g) => g.grader.name + ' ' + numberSaid(g))) + '.' +
+    (best.all.some((g) => g.beside) ? ' OC stands for off centre.' : '') + oddCentre(best.off) : '';
 }
 
 /** Of 2,067 fronts PSA had graded 19 were centred 70/30 or worse. A toploader's edge taken for the card's reads 75/25. */
@@ -8569,25 +8611,29 @@ const oddCentre = (off) => (off >= 20 ? ' Fewer than 1 card in 100 is that far o
 /** In a sentence or two, what keeps it from a better grade at PSA. */
 function gradeHeld(result, est) {
   const psa = est.all[0], back = result.back && result.back.rim, front = result.rim.front, a = { corners: est.attributes.corners ?? 10, edges: est.attributes.edges ?? 10 };
-  if (psa.held === 'flaw') return 'Held there by ' + psa.flaw.said + ' you found.';
+  const inked = psa.beside ? ' ' + psa.beside + ' is what PSA writes beside it for the ink.' : '';
+  if (psa.held === 'flaw') return 'Held there by ' + psa.flaw.said + ' you found.' + inked;
   // The side that is out of the figures for better than this grade.
   const offSide = (grade, loose) => (est.x.back.off !== null && centreGrade(GRADERS[0], { front: { off: null }, back: est.x.back }, loose) <= grade ? 'back' : 'front');
-  if (psa.held === 'centre') { const side = offSide(psa.grade, true); return 'Held back by its centering: ' + centreSaid(50 + est.x[side].off) + ' on the ' + side + '.' + oddCentre(est.x[side].off); }
+  if (psa.held === 'centre') { const side = offSide(psa.grade, true); return 'Held back by its centering: ' + centreSaid(50 + est.x[side].off) + ' on the ' + side + '.' + oddCentre(est.x[side].off) + inked; }
   // The back's white first, since that is what the grade was read off; the front's where the back shows none.
   const white = (kind) => [[back, 'back'], [front, 'front']].map(([r, name]) => [whiteAt(r, kind).length, name]).find(([n]) => n), corners = white('corner'), edges = white('edge');
-  if (est.torn) return 'Its front looks far worse than its back, and holds it back.';
+  if (est.torn) return 'Its front looks far worse than its back, and holds it back.' + inked;
   if (Math.min(a.corners, a.edges) < 8.75) {
     const [n, side] = corners || edges || [0];
     return (n && (!corners || (edges && a.edges < a.corners - 0.5)) ? 'Held back by white along the edges of its ' + (edges || corners)[1] + '.' : n ? 'Held back by white at ' + manySaid(n, 'corner') + ' of its ' + side + '.'
-      : 'Held back by small white marks round its rim.') + (est.blind ? ' It lay on something as pale as that, so there may be more.' : '');
+      : 'Held back by small white marks round its rim.') + (est.blind ? ' It lay on something as pale as that, so there may be more.' : '') + inked;
   }
   const more = (est.blind ? ' But it lay on something as pale as worn edges are, so it may be less.' : '') + (est.x.era === 'unknown' ? ' How old the card is changes this: scan its front.'
-    : psa.flaw ? ' You found ' + psa.flaw.said + ': with that, ' + aGrade(psa.flaw.cap) + ' is the best it can get.' : est.looked && !est.blind ? ' You found nothing on its surface, so the better end of that is likelier.' : '');
+    : psa.flaw ? ' You found ' + psa.flaw.said + (psa.flaw.cap < 10 ? ': with that, ' + aGrade(psa.flaw.cap) + ' is the best it can get.' : ', which PSA lets through even at a 10.')
+      : est.looked && !est.blind ? ' You found nothing on its surface, so the better end of that is likelier.' : '') + inked;
   const unread = centreUnread(result), clean = corners || edges ? 'Hardly any wear shows' : 'No wear shows';
-  if (psa.grade >= 9 && psa.centre < 10) {
-    const side = offSide(9, false), [, , most, other] = GRADERS[0].steps[0];
-    return clean + ', but its ' + side + ' is centred ' + centreSaid(50 + est.x[side].off) + ', and for a 10 PSA prints ' + centreSaid(side === 'back' ? other : most) +
-      (side === 'front' && est.x.front.off <= 10 ? ', though it lets up to 60/40 through.' : '.') + more;
+  // Its centering is past what PSA prints for the next grade up: that is said, whatever else may keep it from one.
+  const next = GRADERS[0].steps.find(([grade]) => grade === psa.grade + 1);
+  if (next && psa.centre <= psa.grade) {
+    const side = offSide(psa.grade, false), [up, , most, other] = next;
+    return clean + ', but its ' + side + ' is centred ' + centreSaid(50 + est.x[side].off) + ', and for ' + aGrade(up) + ' PSA prints ' + centreSaid(side === 'back' ? other : most) +
+      (up === 10 && side === 'front' && est.x.front.off <= 10 ? ', though some up to 60/40 have got one.' : '.') + more;
   }
   if (psa.grade >= 9) return (unread ? clean + '. ' + unread : 'Nothing shows on the photo' + (front && !front.why ? 's' : '') + ' that would hold it back.') + more;
   return 'Hardly any white shows.' + (more || (est.x.era === 'old' ? ' Cards this old seldom get more: their print and surface have flaws a photo does not show.' : ' What is left is what a photo cannot see.')) + (unread ? ' ' + unread : '');
@@ -8619,7 +8665,7 @@ function renderGrade(result) {
 
   /* --- the grade, and the same at each company --- */
   const psa = est.all[0];
-  $('grade-now').textContent = 'PSA ' + gradeSaid(psa.grade);
+  $('grade-now').textContent = 'PSA ' + numberSaid(psa);
   const sure = sureSaid(psa);
   $('grade-side').innerHTML = '<b>' + sure.charAt(0).toUpperCase() + sure.slice(1) + '</b><span>' + escapeHtml([tenSaid(est), gradeHeld(result, est)].filter(Boolean).join(' ')) + '</span>';
   const tiles = $('grade-tiles');
@@ -8627,13 +8673,13 @@ function renderGrade(result) {
   est.all.forEach((g, i) => tiles.appendChild(chip(g.grader.name, '', i === GRADER_AT, () => { GRADER_AT = i; renderGrade(result); })));
   est.all.forEach((g, i) => {
     const b = document.createElement('b'), s = document.createElement('small');
-    b.textContent = gradeSaid(g.grade);
+    b.textContent = numberSaid(g);
     s.textContent = g.atBest ? 'at best' : spanSaid(g.low, g.high);
     tiles.children[i].append(b, s);
   });
   renderGrader(result, est, est.all[GRADER_AT]);
   renderGradeParts(result, est, front2, back2);
-  renderFlaws(result);
+  renderFlaws(result, est);
   renderGradeWorking(result, est);
 }
 
@@ -8674,7 +8720,7 @@ function renderGradeParts(result, est, front2, back2) {
   row('Edges', wear('edges'), said('edge', 'edge', 'edges'));
   const told = FLAWS.filter((f) => result.flaws && result.flaws[f.id] !== undefined), found = told.filter((f) => result.flaws[f.id]);
   row('Surface', found.length ? stateOf(Math.min(8, flawCap(0, result.flaws).cap)) : told.length === FLAWS.length ? 'good' : 'none',
-    found.length ? 'You found ' + listed(found.map((f) => f.said[result.flaws[f.id]])) + '.' : told.length === FLAWS.length ? 'You found nothing wrong with it.' : 'A photo does not show it.' + (est ? ' Look for the four things below.' : ''));
+    found.length ? 'You found ' + listed(found.map((f) => f.said[result.flaws[f.id]])) + '.' : told.length === FLAWS.length ? 'You found nothing wrong with it.' : 'A photo does not show it.' + (est ? ' Look for the things below.' : ''));
 
   /* --- the corners themselves --- */
   const strip = $('grade-shots');
@@ -8711,20 +8757,24 @@ function renderGrader(result, est, at) {
   box.innerHTML = '';
   const p = (html, cls) => { const el = document.createElement('p'); el.className = cls || 'note'; el.innerHTML = html; box.appendChild(el); return el; };
   const i = g.steps.indexOf(step), own = (g.between || []).includes(grade), between = (g.between || []).includes(limits[0]);
-  p('<b>' + escapeHtml(g.name + ' ' + gradeSaid(at.grade) + ', ' + name) + '.</b> ' +
-    escapeHtml(words || (own ? 'A card between its ' + gradeSaid(g.steps[i + 1][0]) + ' and its ' + gradeSaid(g.steps[i - 1][0]) + '.' : 'Its words for this grade are on its own page.')), 'lede');
+  // What holds this card there comes first. What the company says of a grade is said of any card with it, and was not found on this one.
+  p('<b>' + escapeHtml(g.name + ' ' + numberSaid(at) + ', ' + name) + '.</b>' + escapeHtml(at.held === 'flaw' ? ' Held there by ' + at.flaw.said + ' you found.' : at.held === 'centre' ? ' Held back by its centering.' : ''), 'lede');
+  p(escapeHtml(words ? 'How ' + g.name + ' describes any ' + gradeSaid(grade) + ', in short: ' + words.charAt(0).toLowerCase() + words.slice(1)
+    : own ? 'A card between its ' + gradeSaid(g.steps[i + 1][0]) + ' and its ' + gradeSaid(g.steps[i - 1][0]) + '.' : 'Its words for this grade are on its own page.'));
+  if (g.above && at.grade >= (g.subs ? 9.5 : 10)) p(escapeHtml(g.above));
   if (at.subs) {
     const facts = document.createElement('ul');
     facts.className = 'facts';
     for (const [k, v] of Object.entries(at.subs)) {
       const li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('b');
-      a.textContent = k.charAt(0).toUpperCase() + k.slice(1) + (k === 'surface' && !est.looked && !at.flaw ? ' (a guess, until you look)' : '');
+      a.textContent = k.charAt(0).toUpperCase() + k.slice(1) + (k === 'surface' && !at.flaw ? ' (a guess)' : '');
       b.textContent = gradeSaid(v);
       li.append(a, b);
       facts.appendChild(li);
     }
     box.appendChild(facts);
-    p('Beckett scores the four apart, and the grade leans on the lowest: that one when two are as low, half a step above it when the rest are better, a whole one when they are far better.');
+    p('Beckett scores the four apart, and the grade follows the lowest: the same when two are that low, half a grade above it when the other three are better, a whole one when they are better by two or more.' +
+      (at.flaw ? '' : ' The surface is a guess: a photo does not show it, so it is put no higher than the same wear gets elsewhere.'));
   }
   const tenth = (v) => Math.round(v * 10) / 10, cap = (v) => (g.id === 'ace' ? Math.ceil(v) + '/' + (100 - Math.ceil(v)) : tenth(v) + '/' + tenth(100 - v)), x = est.x, [worse, better] = Array.isArray(front) ? front : [front, front];
   const asks = front === null ? null : (g.id === 'ace' ? 'better than ' : 'up to ') + cap(worse) + (better === worse ? '' : ' one way and ' + cap(better) + ' the other') + ' on the front' +
@@ -8733,8 +8783,9 @@ function renderGrader(result, est, at) {
   p(escapeHtml((asks ? (at.subs ? 'For ' + gradeSaid(limits[0]) + ' in centering: ' : 'Centering: ') + asks + '.' + (between ? ' It prints no figure for this one; that is between its neighbours\'.'
     : g.guide && grade < 10 && grade !== 3.5 ? ' That is its figure for sports cards: for trading cards it prints one only for its 10 and its 3.5.' : '') : 'It prints no centering figure for this grade.') +
     (yours.length ? ' Yours, at the worst place: ' + yours.join(', ') + '.' : '') +
-    (g.leeway && at.centre < at.grade ? ' PSA lets a good-looking card through with up to 5 more on the front' + (at.grade === 10 ? ', but of today\'s cards those got a 10 little more than half as often as better centred ones.' : '.') : '')));
-  if (g.apart && at.held === 'centre' && est.level - at.loose >= 1.5) p(escapeHtml(g.apart));
+    (g.leeway && at.centre < at.grade ? ' PSA may let a good-looking card through with up to 5 points more on the front' + (at.grade === 10 ? ', but of today\'s cards those got a 10 little more than half as often as better centred ones.' : '.') : '')));
+  if (g.apart && (g.oc ? at.beside : at.held === 'centre' && est.level - at.loose >= 1.5)) p(escapeHtml(g.apart));
+  if (g.inked && at.beside) p(escapeHtml(g.inked[1]));
   if (g.marked && at.held === 'flaw' && result.flaws.stains === 2 && at.flaw.said === FLAWS.find((f) => f.id === 'stains').said[2]) p(escapeHtml(g.marked));
   const links = document.createElement('p');
   links.className = 'note';
@@ -8742,7 +8793,7 @@ function renderGrader(result, est, at) {
   link(g.url, g.name + '\'s own scale');
   const sold = link('', '');
   sold.id = 'grade-sold';
-  sold.dataset.as = g.name + ' ' + gradeSaid(at.grade);
+  sold.dataset.as = g.name + ' ' + numberSaid(at);
   box.appendChild(links);
   renderGradeSold(result);
 }
@@ -8767,37 +8818,49 @@ function inPlace(list, key, work) {
   requestAnimationFrame(() => { root.style.overflowAnchor = ''; });
 }
 
-/** What the reader is asked, with three answers to each. */
-function renderFlaws(result) {
-  const list = $('grade-flaws'), had = document.activeElement && list.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+/** What the reader is asked, with three answers to each: under the one tapped what PSA makes of it, and under them all where that leaves the card. */
+function renderFlaws(result, est) {
+  const list = $('grade-flaws'), had = document.activeElement && list.contains(document.activeElement) ? document.activeElement.dataset.key : null, answers = FLAWS.map((f) => (result.flaws || {})[f.id]);
+  const answer = (flaws, key) => { result.flaws = flaws; if (LAST_RESULT === result) inPlace(list, key, () => redrawGrade(result)); };
   list.innerHTML = '';
   for (const f of FLAWS) {
-    const li = document.createElement('li'), title = document.createElement('b'), how = document.createElement('span'), row = document.createElement('div');
+    const li = document.createElement('li'), title = document.createElement('b'), how = document.createElement('span'), row = document.createElement('div'), at = (result.flaws || {})[f.id];
     title.textContent = f.title;
     how.textContent = f.how;
     row.className = 'hand-row three';
     row.setAttribute('role', 'group');
     row.setAttribute('aria-label', f.title);
-    f.answers.forEach((answer, i) => {
-      const b = document.createElement('button'), on = !!result.flaws && result.flaws[f.id] === i;
+    f.answers.forEach((said, i) => {
+      const b = document.createElement('button'), on = at === i;
       b.type = 'button';
       b.className = 'hand ' + ['good', 'some', 'bad'][i];
       b.dataset.key = f.id + '-' + i;
-      b.textContent = answer;
+      b.textContent = said;
       b.setAttribute('aria-pressed', String(on));
       b.addEventListener('click', () => {
         // Tapping an answer again takes it back.
         const flaws = { ...(result.flaws || {}) };
         if (on) delete flaws[f.id]; else flaws[f.id] = i;
-        result.flaws = flaws;
-        if (LAST_RESULT === result) inPlace(list, b.dataset.key, () => redrawGrade(result));
+        answer(flaws, b.dataset.key);
       });
       row.appendChild(b);
     });
     li.append(title, how, row);
+    if (at) {
+      const say = document.createElement('span'), cap = f.caps[at][0];
+      say.className = 'then';
+      say.textContent = f.id === 'writing' ? 'PSA grades the rest of the card, a 9 at best, and writes MK beside the number.' : cap === 10 ? 'PSA lets that through even at a 10.' : 'With that, PSA gives it ' + aGrade(cap) + ' at best.';
+      li.appendChild(say);
+    }
     list.appendChild(li);
     if (had) { const again = row.querySelector('[data-key="' + had + '"]'); if (again) again.focus({ preventScroll: true }); }
   }
+  const found = answers.some(Boolean), rest = $('btn-flaws-none'), six = listed(est.all.map((g) => g.grader.name + ' ' + numberSaid(g)));
+  rest.hidden = answers.every((a) => a !== undefined);
+  rest.textContent = found ? 'I looked: nothing else' : 'I looked: none of these';
+  rest.onclick = () => answer(Object.fromEntries(FLAWS.map((f, i) => [f.id, answers[i] || 0])), FLAWS[FLAWS.length - 1].id + '-0');
+  // The answers stand far below the six numbers they change.
+  $('grade-flaws-say').textContent = found ? 'With what you found: ' + six + (est.all.some((g) => g.atBest) ? ', at best.' : '.') : answers.every((a) => a === 0) ? 'With nothing found it stays at ' + six + '.' : '';
 }
 
 /** The figures behind it, folded away. */
@@ -8812,16 +8875,18 @@ function renderGradeWorking(result, est) {
     m.className = 'meter';
     i.style.width = Math.max(1, Math.round(p * 100)) + '%';
     m.appendChild(i);
-    v.textContent = Math.round(p * 100) + '%';
+    v.textContent = Math.round(p * 100) > GRADE_TEN_MOST ? 'over ' + GRADE_TEN_MOST + '%' : Math.round(p * 100) + '%';
     row.append(a, m, v);
     odds.appendChild(row);
   };
-  for (let g = 10; g >= 1; g--) { const p = est.odds[g - 1]; if (p >= 0.03) bar('PSA ' + g, p); else rest += p; }
+  // What the reader found takes away everything above its limit: those cards are then at the limit.
+  const most = psa.flaw ? psa.flaw.cap : 10, left = est.odds.map((p, i) => (i + 1 > most ? 0 : i + 1 === most ? est.odds.slice(i).reduce((a, q) => a + q, 0) : p));
+  for (let g = 10; g >= 1; g--) { const p = left[g - 1]; if (p >= 0.03) bar('PSA ' + g, p); else rest += p; }
   if (rest >= 0.005) bar('Any other', rest);
   $('grade-odds-say').textContent = 'What PSA gave cards ' + ({ old: 'of 1999 to 2003 ', mid: 'of 2004 to 2017 ', new: 'printed since 2018 ' }[est.x.era] || '') +
-    'with as much white on their backs as this one shows. ' + (psa.held === 'flaw' ? 'What you found takes away everything above ' + gradeSaid(psa.flaw.cap) + '. ' : psa.held === 'centre' ? 'Its centering most likely costs it some of that. ' : '') +
+    'with as much white on their backs as this one shows. ' + (most < 10 ? 'What you found takes away everything above ' + gradeSaid(most) + '. ' : '') + (psa.held === 'centre' ? 'Its centering most likely costs it some of that. ' : '') +
     (est.torn ? 'Its front looks far worse than its back, so it is put lower than the back alone would be. ' : 'Of the front, the centering moves the chance of a 10; its wear only sets a limit, for it added nothing to the back\'s on the cards this was tested on. ') +
-    'Worked out from 1,793 graded cards and tested on 862 others: where it was out by more than a grade, it was nearly always too kind. People look a card over before they send it in, so look for the four things above.';
+    'Worked out from 1,793 graded cards and tested on 862 others: where it was out by more than a grade, it was nearly always too kind. People look a card over before they send it in, so look for the things above.';
   const facts = $('grade-borders');
   facts.innerHTML = '';
   for (const [r, name] of [[result.rim.front, 'Front'], [result.back && result.back.rim, 'Back']]) {
@@ -9334,7 +9399,7 @@ function wornShares(o) {
  */
 const WORN_MORE = 1.8;
 /** The best condition left with something faint or small on the surface, and with something plain to see, by CONDITION_LOOKS. */
-const FLAW_SHAPE = { scratches: ['NM', 'LP'], dents: ['LP', 'MP'], creases: ['MP', 'HP'], stains: ['LP', 'DMG'] };
+const FLAW_SHAPE = { scratches: ['NM', 'LP'], lines: ['NM', 'NM'], dents: ['LP', 'MP'], creases: ['MP', 'HP'], stains: ['LP', 'DMG'], writing: ['DMG', 'DMG'] };
 /** The worst of what the reader found on the card, as { at, said }; null where Near Mint is still possible. */
 function shapeFound(result) {
   let worst = null;
@@ -9472,7 +9537,7 @@ function priceBasis(o) {
 /** What the photos say of its shape, under the choice of it. By itself: the rim is read after the price is up, and nothing else may move for it. */
 function renderWear(result) {
   const off = !WORTH.card || priceCaveat(result) || (result && chosenCard(result) !== WORTH.card), wear = off ? null : wearSeen(result), by = off ? null : shapeBy(result, wear), say = $('price-wear');
-  const looked = !!(result && result.flaws) && FLAWS.every((f) => result.flaws[f.id] <= (f.id === 'scratches' ? 1 : 0)), rest = looked ? ' On its surface you found nothing that counts.' : ' Look for scratches and creases yourself: a photo hides them.';
+  const looked = !!(result && result.flaws) && FLAWS.every((f) => result.flaws[f.id] !== undefined) && !shapeFound(result), rest = looked ? ' On its surface you found nothing that counts.' : ' Look for scratches and creases yourself: a photo hides them.';
   say.textContent = by ? 'With ' + by.said + ' you found it is ' + CONDITION_LABELS[by.at] + ' at best.' + (wear && wear.worn ? ' Your photo shows white at ' + wear.where + ', too.' : '')
     : !wear ? '' : wear.worn
       ? 'Your photo shows white at ' + wear.where + '. If the card has it too, it is ' + CONDITION_LABELS[wear.at] + ' at best.'
@@ -11175,8 +11240,8 @@ function renderSummary(result, chosen) {
   $('btn-sum-back').hidden = !result.rim || !wanted || copy;
   $('btn-sum-back').textContent = backAsk(result);
   $('sum-grade').innerHTML = copy ? '<span class="say">No company grades a copy: whether it is real comes first.</span>' : est
-    ? '<b class="big">PSA ' + gradeSaid(est.all[0].grade) + '</b><span class="say">' + sureSaid(est.all[0]) + '</span>' +
-      '<span class="say small">' + escapeHtml([tenSaid(est), gradeHeld(result, est), backFrom(result), fault && firstSentence(fault)].filter(Boolean).join(' ')) + '</span>'
+    ? '<b class="big">PSA ' + numberSaid(est.all[0]) + '</b><span class="say">' + sureSaid(est.all[0]) + '</span>' +
+      '<span class="say small">' + escapeHtml(['An estimate.', tenSaid(est), gradeHeld(result, est), backFrom(result), fault && firstSentence(fault)].filter(Boolean).join(' ')) + '</span>'
     : '<span class="say">' + escapeHtml(!result.rim ? 'Reading its corners and edges…' : result.slab ? 'Graded already: the number is on its label.'
       : otherBack(result) ? 'None: Japanese cards have a back this page cannot read.'
       : !card && !result.shownBack ? [backFrom(result), 'Settle which card it is, and its grade opens here.'].filter(Boolean).join(' ')

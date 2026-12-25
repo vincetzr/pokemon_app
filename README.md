@@ -128,8 +128,10 @@ All six companies score the same four things. The page measures three of them an
   borders are measured at three places along each side and held against each company's own limits, front and back.
 - **Corners and edges.** Where the ink is gone, paper shows. The page counts it: square millimetres at each corner, tenths of a millimetre in along
   each edge.
-- **Surface.** Scratches, dents and creases are changes in shape, which a photo does not show. You look for them under a lamp and tap what you find;
-  each company's own words say how far that takes a card down, where it has any. Only TAG names dents, and the others are held to its limits.
+- **Surface.** Scratches, print lines, dents and creases are changes in shape, which a photo does not show. You look for them under a lamp, and for
+  stains and writing in daylight, and tap what you find. How far each takes a card down follows each company's own words, where it has any: one faint
+  print line leaves a 10 open at PSA, TAG and Ace and makes a 9 elsewhere; PSA grades the rest of a card that is written on and puts "MK" beside the
+  number, CGC gives it a 2.5. Only TAG says how far a dent goes, and neither TAG nor Ace speaks of writing: there the limits of others are used.
 
 **The grade is read off the back**, whose border is dark blue on every English card. From a front alone there is no number, only how high its centering
 still lets the card go at each company. That is on purpose: on graded cards a front by itself came within a grade no more often than a guess by the
@@ -169,7 +171,8 @@ What to know before you rely on it:
 
 - **It is an estimate with a range, not a grade**, and this page is no grading company.
 - **Only PSA's grades were measured.** The other five are taken to see the same wear the same way. Their centering limits, their steps, what they say
-  of each flaw, and Beckett's way of making one grade of four sub-grades are their own. PSA's half grades are left out: it gives few.
+  of each flaw, Beckett's way of making one grade of four sub-grades, and the "OC" Ace writes beside a card that is only off centre are their own.
+  PSA's half grades are left out: it gives few. So is the tier above a plain 10 at Beckett, CGC, SGC and TAG, which is decided under a magnifier.
 - **Front and back go together by the order they are scanned in**, whichever comes first. The report says which photo it took for the back and offers to
   scan another. A photo without a card in it changes nothing, and one of the same front taken again, because it was soft or a lamp lay on it, keeps the
   back, your answers and the condition you chose. The next card starts afresh. Dealt 390 stacks of cards in random order, with photos that failed in
@@ -177,11 +180,11 @@ What to know before you rely on it:
 - **Lay the card on something dark and plain.** Against a table as pale as paper a worn corner looks like a rounder one; the page then widens the
   range and says so. A seller's picture cut to the card's very edges is recognised and checked, but not graded: nothing sets the edges off.
 - **PSA's centering limits show in what it gives, but loosely.** Of 288 fronts that got a 10, 74% measured inside the 55/45 it prints for one and 95%
-  inside the 60/40 it lets through; of 331 that got a 9, 55% were inside 55/45. All 364 backs of 10s were inside 75/25.
+  inside the 60/40 it may let through; of 331 that got a 9, 55% were inside 55/45. All 364 backs of 10s were inside 75/25.
 - **No grade for Japanese cards.** They have a back of their own, which this page cannot read.
 
 The rules are in `GRADERS` and `FLAWS` in the template, read in October and December 2026: [PSA](https://www.psacard.com/gradingstandards),
-[CGC](https://www.cgcgrading.com/grading-scales/), [SGC](https://gosgc.com/card-grading/scale), [TAG](https://taggrading.com/en-ca/pages/rubric),
+[CGC](https://www.cgcgrading.com/grading-scales/), [SGC](https://gosgc.com/card-grading/scale), [TAG](https://taggrading.com/pages/scale),
 [Ace](https://acegrading.com/grading-scale), and [Beckett](https://www.beckett.com/grading) from a copy of May 2026 and
 [a guide to its words](https://rarecandy.com/blog/collectors-guide-grading-with-beckett), because its own site was offline.
 

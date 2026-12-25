@@ -390,7 +390,7 @@ export async function wornCard(id, { grade = null, seed = 1, sides = ['top', 'bo
       white: Object.fromEntries(['tl', 'tr', 'bl', 'br'].map((k) => [k, white[k] / pxmm / pxmm])),
     };
     await sharp(px, { raw: { width: W, height: H, channels: 4 } }).png().toFile(out);
-    writeFileSync(out.replace(/\.part$/, '') + '.truth.json', JSON.stringify(truth));
+    writeFileSync(out.replace(/(\.\d+)?\.part$/, '') + '.truth.json', JSON.stringify(truth));      // before the picture gets its name: whoever finds that finds this
   });
   if (!truth) truth = JSON.parse(readFileSync(path + '.truth.json', 'utf8'));
   return { path, truth };
