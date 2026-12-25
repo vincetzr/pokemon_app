@@ -22,7 +22,7 @@
  */
 import { createRequire } from 'node:module';
 import { launch, openApp, scan, serve, setAside, suite, textOf, visionReply, waitForApp } from '../lib.mjs';
-import { altered, cardBack, cardImage, counterfeit, darkBand, dirty, feed, foil, lamp, lit, otherHolo, overprinted, paler, photo, relit, scanOf, setLogo, shopStamp } from '../fixtures.mjs';
+import { altered, cardBack, cardImage, counterfeit, darkBand, dirty, feed, foil, lamp, lit, otherHolo, overprinted, paler, photo, PRICIER, refigured, relit, scanOf, setLogo, shopStamp } from '../fixtures.mjs';
 
 const sharp = createRequire(import.meta.url)('sharp');
 const s = suite('authenticity');
@@ -240,6 +240,14 @@ try {
       s.check('  and its outline lies on it', f.ref.boxes.length > 0 && f.ref.boxes.every(inside) && wide >= 0.3 * (f.at[2] - f.at[0]),
         f.ref.boxes.map((b) => [b.x, b.y, b.x + b.w, b.y + b.h].map((v) => v.toFixed(2)).join(' ')).join('; '));
     }
+    // The top of the report has one sentence for it. It named only the worst of two, and ended at the first full stop: "does not match the official Mr."
+    const both = await scanned(page, photo('base1-58', { ...NEAR, source: await refigured('base1-58', cardImage('base1-58'), cardImage('base1-4'), PRICIER) }));
+    s.check('a Pikachu with Charizard\'s HP and damage: both are named at the top', both.top === 'base1-58' && /^look closer\. The attack text does not match the official Pikachu, nor does one place in the name line\.$/i.test(both.real), both.real);
+    const mime = await scanned(page, photo('base2-22', { ...NEAR, source: await refigured('base2-22', await scanOf('base2-22'), cardImage('base1-4'), [{ box: [0.8, 0.752, 0.15, 0.05], from: [0.815, 0.75] }]) }));
+    s.check('a Mr. Mime with its damage is told so by its whole name', mime.top === 'base2-22' && /the attack text .* the official Mr\. Mime\.$/i.test(mime.real), mime.real);
+    const cut = await page.evaluate(() => ['The photo and the official picture of Mr. Mime do not line up. Either', 'The artwork is the official artwork of Pichu Bros., but not the words. Its', 'The official picture of Mime Jr. could not be made.', 'The name line does not match the official Lt. Surge\'s Raichu. A finger', 'Laid over Pow! Hand Extension, the name line matches. It'].map(firstSentence));
+    s.check('  and no sentence ends at the full stop in a name', cut.join('|') === 'The photo and the official picture of Mr. Mime do not line up.|The artwork is the official artwork of Pichu Bros., but not the words.|The official picture of Mime Jr. could not be made.|The name line does not match the official Lt. Surge\'s Raichu.|Laid over Pow! Hand Extension, the name line matches.' &&
+      await page.evaluate(() => ended('the official Mime Jr.') === 'the official Mime Jr.' && ended('the official Mr. Mime') === 'the official Mr. Mime.'), cut.join(' | '));
     s.check('each of them is somewhere to look: "Look closer", never "Red flags" and never vouched for',
       seen.every((f) => f.verdict === 'look_closer' && /^look closer/i.test(f.pill) && /^look closer/i.test(f.real) && !vouched(f)),
       [...new Set(seen.map((f) => f.verdict + ' / ' + f.pill))].join(', '));

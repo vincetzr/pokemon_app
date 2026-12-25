@@ -730,6 +730,7 @@
   #sum-next { margin: 0; padding: 12px 16px; border-top: 1px solid var(--ink-800); background: var(--ink-850); font-size: 13.5px; color: var(--ink-100); }
 
   .move { white-space: nowrap; color: var(--ink-300); font-size: 13px; }
+  .whole { white-space: nowrap; }
   .move.up { color: var(--good); }
   .move.down { color: var(--bad); }
 
@@ -1768,6 +1769,48 @@ function findInnerCard(source, corners, outerAspect) {
   };
 }
 
+/** How writing is told: rows that go from dark to light and back at least twice (`turns`), by so many levels at the least, and how much of a band they make up. */
+const WRITTEN = { turns: 4, levels: 36, rows: 0.08 };
+
+/**
+ * Is there anything written across this band of an outline, from `v0` to `v1` of its height?
+ *
+ * Counted along each row: a sheet of paper with some of the table at both ends of
+ * it goes from dark to light and back once, ruled lines do not at all, and the
+ * words on a label do it again and again.
+ */
+function writtenAcross(source, outline, v0, v1) {
+  const wide = (i, j) => Math.hypot(outline[i].x - outline[j].x, outline[i].y - outline[j].y);
+  const W = 240, H = Math.max(12, Math.round(W * (v1 - v0) * (wide(0, 3) + wide(1, 2)) / (0.9 * (wide(0, 1) + wide(3, 2)))));
+  const { data } = rectifyCard(source, [quadPoint(outline, 0.05, v0), quadPoint(outline, 0.95, v0), quadPoint(outline, 0.95, v1), quadPoint(outline, 0.05, v1)], W, H), row = new Float32Array(W);
+  let rows = 0;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0, i = y * W * 4; x < W; x++, i += 4) row[x] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    const sorted = Float32Array.from(row).sort(), lo = sorted[Math.floor(W * 0.05)], hi = sorted[Math.floor(W * 0.95)];
+    if (hi - lo < WRITTEN.levels) continue;
+    let light = null, turns = 0;
+    for (const v of row) {
+      const now = v > lo + 0.65 * (hi - lo) ? true : v < lo + 0.35 * (hi - lo) ? false : light;
+      if (light !== null && now !== light) turns++;
+      light = now;
+    }
+    if (turns >= WRITTEN.turns) rows++;
+  }
+  return rows >= WRITTEN.rows * H;
+}
+
+/**
+ * Is this outline, which has a grading holder's proportions, one? Then it has a
+ * label, above the card or, upside down, below it. A pocket notebook, an index
+ * card and a sheet of 4 by 6 inches have the same proportions, and a bare card
+ * lying on one was called graded, with "the number is on its label".
+ */
+function hasLabel(source, outline, card) {
+  // Short of the card itself, whose name is writing as well, and whose frame may be a little inside it. Without a frame, only as far as any label goes for certain.
+  const { top, foot } = card ? roomRound(outline, card) : { top: 0, foot: 0 }, band = (room) => Math.max(0.1, Math.min(0.2, room - 0.04));
+  return writtenAcross(source, outline, 0.02, band(top)) || writtenAcross(source, outline, 1 - band(foot), 0.98);
+}
+
 /**
  * Classify what the outline actually is.
  *
@@ -1782,14 +1825,16 @@ function classifySubject(source, detection) {
   }
 
   const deviation = Math.abs(detection.measuredAspect - CARD_ASPECT) / CARD_ASPECT;
-  const rigid = looksLikeSlab(detection.measuredAspect);
+  const shaped = looksLikeSlab(detection.measuredAspect);
 
   // A bare card, straight on, needs no second look.
-  if (!rigid && deviation <= ASPECT_TOLERANCE.nominal) {
+  if (!shaped && deviation <= ASPECT_TOLERANCE.nominal) {
     return { subject: 'card', inner: null, rigid: false };
   }
 
-  const inner = findInnerCard(source, detection.corners, detection.measuredAspect);
+  const inner = findInnerCard(source, detection.corners, detection.measuredAspect), rigid = shaped && hasLabel(source, detection.corners, inner && inner.corners);
+  // One that lies on a thing of a holder's proportions is a bare card. Not told apart from that, it is looked for in the middle of it, where a holder has it too (`amid`).
+  if (shaped && !rigid) return { subject: inner ? 'card' : 'unknown', inner, rigid: false, amid: !inner };
   if (inner) return { subject: 'holder', inner, rigid };
 
   // Holder-shaped with nothing separable inside it — which is common, because
@@ -5419,18 +5464,21 @@ async function referenceSignal(readings, candidate, ctx) {
       reason: 'Light on the foil.', whyShort: 'could not see the artwork for the light on its foil' };
   }
   if (differs.length || colourOff) {
+    // The top of the report has room for one sentence: it names every part that is wrong.
     const said = [], large = differs.filter((p) => !p.small), small = differs.filter((p) => p.small);
+    let short = null;
     if (large.length) {
       const one = listed(large.map((p) => PARTS[p.part].words));
-      said.push(one.charAt(0).toUpperCase() + one.slice(1) + (large.length > 1 ? ' do' : ' does') + ' not match the official ' + card.name +
-        '. A finger, a sticker or a hard reflection over it reads the same way' + (large.some((p) => p.part === 'text') ? ', and so does a card in another language' : '') +
+      short = one.charAt(0).toUpperCase() + one.slice(1) + (large.length > 1 ? ' do' : ' does') + ' not match the official ' + card.name;
+      said.push(ended(short) + ' A finger, a sticker or a hard reflection over it reads the same way' + (large.some((p) => p.part === 'text') ? ', and so does a card in another language' : '') +
         '; if nothing was covering it, look closely — altered and ' +
         'copied cards go wrong exactly there.');
     }
     if (small.length) {
-      const n = small.reduce((sum, p) => sum + p.where.length, 0);
-      said.push((n > 1 ? 'Some places' : 'One place') + ' in ' + listed(small.map((p) => PARTS[p.part].words)) + (n > 1 ? ' are' : ' is') +
-        ' not printed as on the official ' + card.name + '. ' + (small.some((p) => p.part === 'art') ? '' : 'By the size of it that is a word or a figure. ') +
+      const n = small.reduce((sum, p) => sum + p.where.length, 0), places = (n > 1 ? 'some places' : 'one place') + ' in ' + listed(small.map((p) => PARTS[p.part].words));
+      const lone = places.charAt(0).toUpperCase() + places.slice(1) + (n > 1 ? ' are' : ' is') + ' not printed as on the official ' + card.name;
+      short = short ? short + (n > 1 ? ', nor do ' : ', nor does ') + places : lone;
+      said.push(ended(lone) + ' ' + (small.some((p) => p.part === 'art') ? '' : 'By the size of it that is a word or a figure. ') +
         'A hair, a scratch, a stamp or a hard reflection can read the same way; if there is none, look closely: a small slip in the print is a ' +
         'classic sign of a copy.');
     }
@@ -5439,7 +5487,7 @@ async function referenceSignal(readings, candidate, ctx) {
         ' the official card\'s, more than ordinary light explains. ' +
         'A strongly coloured lamp or a camera filter can do that, so look at it in daylight.');
     }
-    return { ...base, status: 'ok', score: 50, flag: differs.length ? 'print' : 'colour',
+    return { ...base, status: 'ok', score: 50, flag: differs.length ? 'print' : 'colour', short: short && ended(short),
       summary: said.join(' ') + (matched.length && differs.length ? ' The rest — ' + listed(matched.map((p) => PARTS[p.part].words)) + ' — matches.' : '') };
   }
   if (!matched.some((p) => p.part !== 'art')) {
@@ -8021,7 +8069,7 @@ async function followPick(result, card) {
   if (result.referenceCard && result.referenceCard.id === card.id) return;
   result.referenceCard = card;
   replaceSignal(result, { ...abstain('reference', 'Comparison with the official picture', REFERENCE_WEIGHT, 'insufficient_data',
-    'Your photo is being held against the official picture of ' + card.name + '.'), pending: true, whyShort: 'is still being made' });
+    ended('Your photo is being held against the official picture of ' + card.name)), pending: true, whyShort: 'is still being made' });
   let ref;
   try {
     // The reader's pick IS the identification, so it is compared as a sure
@@ -8430,7 +8478,8 @@ function rimFigures(frame, rim, sure, lines) {
   out.pale = midOf(RIM_SIDES.filter((s) => sides[s]).map((s) => sides[s].glow)) > RIM_PALE;
   // On a table as pale as paper a worn corner looks like a rounder one, and real corners differ by as much: what is read there is the least it can be.
   out.blind = RIM_CORNERS.filter(([w]) => corners[w] && !corners[w].told).length >= 2;
-  const size = Math.round(4.8 * pxmm), W = frame.image.width, H = frame.image.height;
+  // As much of the card as counts for a corner, and no more: white further along the edge stood in the picture of one that was called clean.
+  const size = Math.round((RIM.radius + 0.88) * pxmm), W = frame.image.width, H = frame.image.height;
   // From a little outside the cut that was found: a print three millimetres off centre had pictures of the table for corners.
   const pad = (s, end) => Math.max(0, Math.min(Math.round(margin + RIM.deep * pxmm) - size, Math.round((sides[s] ? sides[s].cut.at(end / 2) : margin) - 0.8 * pxmm)));
   out.shots = RIM_CORNERS.map(([where, h, v, sx, sy]) => {
@@ -8719,8 +8768,8 @@ function redrawGrade(result) {
   renderSummary(result, chosenCard(result));
 }
 
-/** Japanese cards have a back of their own, which is not among BACKS. */
-const otherBack = (result) => !!(result.referenceCard && result.referenceCard.language && result.referenceCard.language !== 'English');
+/** Japanese cards have a back of their own, which is not among BACKS. Such a card is known by its front, or by that back. */
+const otherBack = (result) => !!(result.referenceCard && result.referenceCard.language && result.referenceCard.language !== 'English') || !!(result.back && result.back.state === 'other');
 /** Is a grade asked for at all? One in a holder has its grade on the label, and of a Japanese card the back cannot be read. Of one in a language not known its back says: most have the English one's. */
 const gradeable = (result) => !result.slab && !otherBack(result);
 /** What is said of it before its back is seen. */
@@ -8749,7 +8798,7 @@ function backFault(back) {
 const backWorth = (back) => (!back || !back.rim || back.rim.why ? 0 : back.rim.corners.length + (back.rim.edges.length >= 2 ? 1 : 0));
 
 /** Is there a back still to be read for this card's grade, or one that may not be its own? */
-const backWanted = (result) => !result.shownBack && gradeable(result) && (!result.back || !!result.back.from || !!backFault(result.back));
+const backWanted = (result) => !result.shownBack && !result.slab && (gradeable(result) ? !result.back || !!result.back.from || !!backFault(result.back) : !!result.back && !!result.back.from);
 
 /** What is to be said of the photo of its back: what was wrong with the last one, or ''. */
 function backWhy(result) {
@@ -8760,7 +8809,7 @@ function backWhy(result) {
 /** Where the back came from, when it was not scanned from this report. */
 const backFrom = (result) => (result.back && { before: 'Its back is the photo before this one.', after: 'Its back is the photo you just took.', kept: 'Its back is the one you scanned earlier.' }[result.back.from]) || '';
 /** The words on the button that scans it. */
-const backAsk = (result) => (!result.back ? 'Scan its back' : backFrom(result) && !backFault(result.back) ? 'Not its back? Scan it' : 'Scan its back again');
+const backAsk = (result) => (!result.back ? 'Scan its back' : backFrom(result) && (otherBack(result) || !backFault(result.back)) ? 'Not its back? Scan it' : 'Scan its back again');
 
 /**
  * A back just read, for the card in this report. What it says of the print is
@@ -8895,8 +8944,8 @@ function renderGrade(result) {
   if (none) {
     $('grade-none').textContent = !rim ? 'Reading its corners and edges…'
       : result.slab ? 'It is graded already: the number is on its label.'
+        : otherBack(result) ? ['Japanese cards have a back of their own, which this page cannot read, so it has no grade for them.', backFrom(result), front && !front.why && frontSaid(result, true)].filter(Boolean).join(' ')
         : result.shownBack ? backWhy(result) || 'Scan its front, and then its back, for a grade.'
-        : otherBack(result) ? ['Japanese cards have a back of their own, which this page cannot read, so it has no grade for them.', front && !front.why && frontSaid(result, true)].filter(Boolean).join(' ')
           : front && front.why && back && back.why === front.why ? 'Front and back alike: ' + front.why.charAt(0).toLowerCase() + front.why.slice(1)
           : [front && front.why ? front.why : frontSaid(result, true), backWhy(result) || (result.foreign ? FOREIGN_BACK : 'The grade is read off its back, where wear shows first on every card. Scan that next.')].filter(Boolean).join(' ');
     renderGradeParts(result, null, front2, back2);
@@ -9024,13 +9073,14 @@ function renderGrader(result, est, at) {
   // Within a point of a limit counts as inside it, for the page measures no closer; said where it is so, or the two figures side by side look like a mistake.
   // PSA's own points for the front come on top of its figure, and are named below.
   const more = g.leeway && at.grade >= 7 && at.centre < at.grade ? g.leeway : 0;
-  const over = asks && [[x.front.off, worse, more], [x.front.other, better, more], [x.back.off, back, 0]].some(([off, limit, add]) => off !== null && off !== undefined && limit !== null && Math.round(50 + off) > limit + add && centreLets(off, limit + add));
+  const little = (off, limit, add) => off !== null && off !== undefined && limit !== null && Math.round(50 + off) > limit + add && centreLets(off, limit + add);
+  const front2 = asks && (little(x.front.off, worse, more) || little(x.front.other, better, more)), over = (asks && little(x.back.off, back, 0)) || (front2 && !more);
   const yours = [[result.rim.front, 'front'], [result.back && result.back.rim, 'back']].map(([r, name]) => r && r.centre && centredSaid(r) + ' on the ' + name).filter(Boolean);
   p(escapeHtml((asks ? (at.subs ? 'For ' + gradeSaid(limits[0]) + ' in centering: ' : 'Centering: ') + asks + '.' + (between ? ' It prints no figure for this one; that is between its neighbours\'.'
     : g.guide && grade < 10 && grade !== 3.5 ? ' That is its figure for sports cards: for trading cards it prints one only for its 10 and its 3.5.' : '') : 'It prints no centering figure for this grade.') +
-    (yours.length ? ' Yours, at the worst place: ' + yours.join(', ') + '.' + (over && !more ? ' So little over is within what a photo can measure, and is let through.' : '') : '') +
+    (yours.length ? ' Yours, at the worst place: ' + yours.join(', ') + '.' + (over ? ' So little over' + (more ? ' on the back' : '') + ' is within what a photo can measure, and is let through.' : '') : '') +
     (g.leeway && at.centre < at.grade && !/OC/.test(at.beside) ? ' PSA may let a good-looking card through with up to 5 points more on the front' + (at.grade === 10 ? ', but of today\'s cards those got a 10 little more than half as often as better centred ones.' : '.') +
-      (over && more ? ' What little it is over even that is within what a photo can measure.' : '') : '')));
+      (front2 && more ? ' What little it is over even that is within what a photo can measure.' : '') : '')));
   if (g.past && /OC/.test(at.beside)) p(escapeHtml(g.past));
   else if (g.apart && (g.oc ? at.beside : at.held === 'centre' && est.level - at.loose >= GRADE_APART)) p(escapeHtml(g.apart));
   if (g.inked && result.flaws && result.flaws.writing) p(escapeHtml(g.inked[1]));
@@ -9701,7 +9751,7 @@ function wearSeen(result) {
   // Where the grade says that nothing holds it back, so does this: thirteen real 10s in 358 were "Lightly Played at best" beside "No wear shows".
   const est = gradeOf(result), fine = !!est && Math.min(est.attributes.corners ?? 10, est.attributes.edges ?? 10) >= 8.75, shown = shapeShown(result), graded = !!shown && shown !== 'NM', worn = graded || (plain >= 2 && !fine);
   // `graded`: so its grade says, and the price goes by it. Without that, or where the grade still allows Near Mint, it is only said what it would come to.
-  return { worn, graded, little: any > 0 && !worn, at: !worn ? null : graded ? shown : !est && most >= WORN_MORE ? 'MP' : 'LP', where: where.join(', and at '), places: !edges ? 'at its corners' : any > edges ? 'at its corners and edges' : 'along its edges' };
+  return { worn, graded, plain: plain > 0, little: any > 0 && !worn, at: !worn ? null : graded ? shown : !est && most >= WORN_MORE ? 'MP' : 'LP', where: where.join(', and at '), places: !edges ? 'at its corners' : any > edges ? 'at its corners and edges' : 'along its edges' };
 }
 
 /**
@@ -9839,12 +9889,12 @@ function priceBasis(o) {
 function renderWear(result) {
   const off = !WORTH.card || priceCaveat(result) === 'slab' || (result && chosenCard(result) !== WORTH.card), wear = off ? null : wearSeen(result), by = off ? null : shapeBy(result, wear), say = $('price-wear');
   const looked = !!(result && result.flaws) && FLAWS.every((f) => result.flaws[f.id] !== undefined) && !shapeFound(result), rest = looked ? ' On its surface you found nothing that counts.' : ' Look for scratches and creases yourself: a photo hides them.';
-  say.textContent = by ? 'With ' + by.said + ' you found it is ' + CONDITION_LABELS[by.at] + ' at best.' + (wear && wear.worn ? ' Your photo shows white at ' + wear.where + ', too.' : '')
+  say.textContent = by ? 'With ' + by.said + ' you found it is ' + CONDITION_LABELS[by.at] + ' at best.' + (!wear || !wear.worn ? '' : wear.where ? ' Your photo shows white at ' + wear.where + ', too.' : ' Your photos show more wear than Near Mint allows, too.')
     : !wear ? '' : wear.graded
       ? 'Your photos show ' + (wear.where ? 'white at ' + wear.where : 'more wear than Near Mint allows') + '. That makes it ' + CONDITION_LABELS[wear.at] + '.' + (WORTH.condition === 'NM' ? '' : ' If the card itself does not have it, tap Near Mint.')
       : wear.worn
       ? 'Your photo shows white at ' + wear.where + '. If the card has it too, it is ' + CONDITION_LABELS[wear.at] + ' at best.'
-      : wear.little ? 'A little white shows at ' + wear.where + ', no more than Near Mint allows.' + rest
+      : wear.little ? (wear.plain ? 'White' : 'A little white') + ' shows at ' + wear.where + ', no more than Near Mint allows.' + rest
       : 'No white shows at its edges in your photo.' + rest;
   say.className = 'note' + (by || (wear && wear.worn) ? ' warn' : '');
   say.hidden = !say.textContent;
@@ -10618,10 +10668,10 @@ function caseRound(outline, card) {
  * height down, under the label, with 0.16 below it; on 13 photos of holders on four tables, within 0.04 of that. Found by
  * itself inside one, it was graded, off the holder's white inside, and priced as a card that is not in one.
  */
-function holderRound(outline, card) {
+function holderRound(source, outline, card) {
   if (!looksLikeSlab(aspectOf(outline))) return false;
   const { left, right, top, foot } = roomRound(outline, card);
-  return Math.min(left, right) >= 0.06 && Math.max(left, right) <= 0.2 && Math.abs(left - right) <= 0.07 && top >= 0.12 && top <= 0.27 && foot >= 0.09 && foot <= 0.23;
+  return Math.min(left, right) >= 0.06 && Math.max(left, right) <= 0.2 && Math.abs(left - right) <= 0.07 && top >= 0.12 && top <= 0.27 && foot >= 0.09 && foot <= 0.23 && hasLabel(source, outline, card);
 }
 
 /** Does this reading know a card's name? Never mind how good the match is: the official picture has to say so too (lookCloser). */
@@ -10642,7 +10692,7 @@ const nameKnown = (id) => !!id.candidates[0] && (id.candidates[0].nameProbabilit
 async function frameByCard(source, detection) {
   const W = source.width, H = source.height, near = Math.hypot(W, H) * 0.02, filling = fillingFrame(W, H), tried = [], round = outlines(source).map((o) => o.corners);
   if (detection) { tried.push(detection.corners); round.unshift(detection.corners); }
-  const found = (corners) => ({ corners, slab: round.some((o) => holderRound(o, corners)) });
+  const found = (corners) => ({ corners, slab: round.some((o) => holderRound(source, o, corners)) });
   for (const o of round) if (!tried.some((c) => sameFrame(c, o, near))) tried.push(o);
   tried.length = Math.min(tried.length, 5);
   for (const corners of rims(source)) if (!tried.some((c) => sameFrame(c, corners, near))) tried.push(corners);
@@ -10774,6 +10824,13 @@ function rims(source) {
   return found;
 }
 
+/** Outlines inside one that was found: a sheet of paper or a notebook has a stronger edge than the card that lies on it, and beside the table round it the card's own was passed over. */
+function outlinesWithin(source, outline) {
+  const t = 0.02, q = [quadPoint(outline, t, t), quadPoint(outline, 1 - t, t), quadPoint(outline, 1 - t, 1 - t), quadPoint(outline, t, 1 - t)];
+  const W = Math.round(Math.max(400, Math.min(1400, Math.hypot(q[1].x - q[0].x, q[1].y - q[0].y)))), H = Math.round(W / Math.max(0.3, Math.min(3, aspectOf(q)))), crop = rectifyCard(source, q, W, H);
+  return [...outlines(crop).slice(0, 3).map((o) => o.corners), ...rims(crop)].map((c) => c.map((p) => quadPoint(q, p.x / (W - 1), p.y / (H - 1))));
+}
+
 async function rescueFrame(source, result) {
   const top = result && result.candidates && result.candidates[0];
   const confirmed = !!result && (result.report.signals || []).some((x) => x.id === 'reference' && x.status === 'ok');
@@ -10790,28 +10847,38 @@ async function rescueFrame(source, result) {
   const was = result.sourceCorners || [];
   const diag = Math.hypot(W, H), tried = [];
   // An outline that may be a case's is looked inside of. What is found may lie in one either way.
-  const cases = [was, ...quads.map((q) => q.corners)].filter((q) => q.length === 4 && caseShaped(q)).slice(0, 2);
+  const cases = [result.guessed ? [] : was, ...quads.map((q) => q.corners)].filter((q) => q.length === 4 && caseShaped(q)).slice(0, 2);
   const round = [result.detection && result.detection.corners, ...quads.map((q) => q.corners)].filter(Boolean);
-  const found = (q) => (q && round.some((o) => holderRound(o, q.corners)) ? { ...q, slab: true } : q && cases.some((c) => caseRound(c, q.corners)) ? { ...q, inCase: true } : q);
+  const found = (q) => (q && round.some((o) => holderRound(source, o, q.corners)) ? { ...q, slab: true } : q && cases.some((c) => caseRound(c, q.corners)) ? { ...q, inCase: true } : q);
   for (const c of cases) for (const corners of inCase(c)) quads.push({ corners, measured: null, framedBy: 'search', inside: true });
   let best = null, likely = null;
-  for (const q of quads) {
-    if (q.inside && best) break;
-    if ((was.length === 4 ? [was, ...tried] : tried).some((t) => sameFrame(t, q.corners, diag * 0.02))) continue;   // a frame already tried
+  const attempt = (q) => {
+    if ((was.length === 4 ? [was, ...tried] : tried).some((t) => sameFrame(t, q.corners, diag * 0.02))) return;   // a frame already tried
     tried.push(q.corners);
     let id;
-    try { id = identify(rectifyCard(source, q.corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), 3); } catch { continue; }
+    try { id = identify(rectifyCard(source, q.corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), 3); } catch { return; }
     const score = id.candidates[0] ? id.candidates[0].score : 0;
-    if (score <= top.score) continue;
+    if (score <= top.score) return;
     if (score >= CONFIDENT_MATCH) { if (!best || score > best.score) best = { ...q, score }; }
     // A picture with a card's shape is worth asking the official pictures about whatever its match.
     else if ((nameKnown(id) || (q.framedBy === 'image' && cutToCard(W, H))) && (!likely || score > likely.score)) likely = { ...q, score, id };
+  };
+  for (const q of quads) {
+    if (q.inside && best) break;
+    attempt(q);
   }
   if (best) return found(best);
-  if (likely) {
-    const look = await lookCloser(likely.id, 5);
-    if (look && look.confirmed) return found(likely);
+  const borneOut = async () => { const look = likely && await lookCloser(likely.id, 5); return !!look && look.confirmed; };
+  if (await borneOut()) return found(likely);
+  // Nothing yet: then what was found may be what the card lies on.
+  const before = likely;
+  if (result.detection) for (const corners of outlinesWithin(source, result.detection.corners)) {
+    const q = { corners, measured: null, framedBy: 'search' };
+    quads.push(q);
+    attempt(q);
   }
+  if (best) return found(best);
+  if (likely !== before && await borneOut()) return found(likely);
   // No front in any of them, for sure. A back, then? With the table round it, it is a fair match for a Darkness Energy.
   for (const q of quads.filter((q) => tried.includes(q.corners))) {
     await yieldToPaint();
@@ -10903,7 +10970,7 @@ async function analyzeSource(source, onStep, opts) {
   await yieldToPaint();
 
   // A frame the card was recognised on is the card's, whatever its shape: a back's, a little out, had the proportions of a holder, and was looked for inside itself.
-  const { subject: seemed, inner, rigid } = options.isCard ? { subject: options.inCase || options.slab ? 'holder' : 'card', inner: options.slab ? { corners: detection.corners } : null, rigid: !!options.slab }
+  const { subject: seemed, inner, rigid, amid } = options.isCard ? { subject: options.inCase || options.slab ? 'holder' : 'card', inner: options.slab ? { corners: detection.corners } : null, rigid: !!options.slab }
     : classifySubject(source, detection);
   const slab = rigid;
   let subject = seemed;
@@ -10917,7 +10984,7 @@ async function analyzeSource(source, onStep, opts) {
   let cardCorners = detection.corners;
   if (inner) {
     cardCorners = inner.corners;
-  } else if (rigid) {
+  } else if (rigid || amid) {
     // Nothing separable inside a rigid holder: the card's position within one
     // is fixed geometry, so fall back to that rather than hashing the holder.
     cardCorners = slabCardQuad(detection.corners);
@@ -10958,7 +11025,8 @@ async function analyzeSource(source, onStep, opts) {
     : quality.tooBlurry ? blurAbstention()
       : printSignal(rectified, cardWidthPx, source, cardCorners));
   const signals = [
-    geometrySignal({
+    // The proportions measured are those of the outline: where a bare card was found inside it, they are of what it lies on.
+    geometrySignal(inner && subject === 'card' ? { measuredAspect: 0, detectionConfidence: 0, method: 'picture', subject } : {
       measuredAspect: detection.measuredAspect,
       detectionConfidence: detection.confidence,
       method: detection.provenance && detection.provenance !== 'detected' ? detection.provenance : detection.method,
@@ -10983,9 +11051,12 @@ async function analyzeSource(source, onStep, opts) {
   let look = await lookCloser(id, 5);
   // The picture that lies on the photo knows where the card's corners are
   // better than the outline did. Where that was out, the card is cut out again.
-  const snapped = look && look.confirmed ? snapFrame(cardCorners, look, id.halfTurned) : null;
+  // And again until it stays: off a frame far out the first correction was itself
+  // out at one corner, and the number line, askew by that, was called another card's.
   let reframed = false;
-  if (snapped) {
+  for (let round = 0; round < 3; round++) {
+    const snapped = look && look.confirmed ? snapFrame(cardCorners, look, id.halfTurned) : null;
+    if (!snapped) break;
     const again = rectifyCard(source, snapped, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), id2 = identify(again, 5), look2 = await lookCloser(id2, 5);
     // The same card, or the same two printings of one picture, whichever of them comes first this time: with the number under a lamp the other one did, and the
     // frame stayed where it had cut off the name line, which was then doubted.
@@ -10996,16 +11067,17 @@ async function analyzeSource(source, onStep, opts) {
     // had settled, on a worse frame, it had not; and that the words are another language's is seen better on a better one. Settled on the better frame by
     // whatever there is to be seen, nothing is lost: with a lamp on the number the name line had been cut off on the first, and was doubted for it.
     const lost = (good) => good(look) && !good(look2), byLine = (l) => !l.ties.length && l.rivals.every((r) => r.byStrip || r.byWords || family(r.card) === family(l.card));
-    if (alike && !((byLine(look) && look2.ties.length) || lost((l) => l.number) || lost((l) => layAccepted(l.check)))) {
-      cardCorners = snapped;
-      rectified = again;
-      id = id2;
-      look = look2;
-      signals[0] = geometrySignal({ measuredAspect: 0, detectionConfidence: 0, method: 'picture', subject });
-      reframed = true;
-      if (sleeved && !options.isCard && ownOutline(detection.corners, cardCorners)) bare();
-    }
+    if (!alike || (byLine(look) && look2.ties.length) || lost((l) => l.number) || lost((l) => layAccepted(l.check))) break;
+    cardCorners = snapped;
+    rectified = again;
+    id = id2;
+    look = look2;
+    signals[0] = geometrySignal({ measuredAspect: 0, detectionConfidence: 0, method: 'picture', subject });
+    reframed = true;
+    if (sleeved && !options.isCard && ownOutline(detection.corners, cardCorners)) bare();
   }
+  // Found in the middle of a sheet of paper, and known: a bare card.
+  if (amid && look && look.confirmed) bare();
   // Nobody's front: perhaps it is a back. Anyone thinking of fakes may well
   // show that first, and "none of the cards is clearly yours" is no answer.
   let turned = null;
@@ -11119,6 +11191,7 @@ async function analyzeSource(source, onStep, opts) {
     referenceCard: comparable(id.candidates[0]) ? id.candidates[0].card : null,
     visionWanted,
     // The photo was of a card's back, and how that compares with the official one.
+    guessed: !inner && !!(rigid || amid),          // its frame is where a card would lie in the thing that was found, and no outline of anything
     shownBack: !!shownBack,
     back: shownBack,
     candidates: id.candidates,
@@ -11517,7 +11590,7 @@ function renderIdentity(result, chosen) {
 
   let what;
   if (!card && result.shownBack) {
-    what = 'Every English card has this back, so it does not say which card it is. The front does.';
+    what = otherBack(result) ? 'It is the one Japanese cards have, and it does not say which card it is. The front does.' : 'Every English card has this back, so it does not say which card it is. The front does.';
   } else if (!card && result.foreign) {
     what = 'The artwork is ' + result.foreign.name + '\'s, but the words are not the ones on the English card, and this page has no ' +
       'picture of the version you are holding. If it is in the list below, tap it.';
@@ -11574,6 +11647,9 @@ function renderIdentity(result, chosen) {
   }
 }
 
+/** Words for the page in which no line ends between "≈" and its figure. */
+const unbroken = (text) => escapeHtml(text).replace(/≈ \S+/g, '<span class="whole">$&</span>');
+
 /** What settled the match, by what the comparison says of each part: one that it doubts, or could not see, is not called this card's. */
 function matchSaid(ref) {
   const names = { art: 'the artwork', name: 'the name', text: 'the attack text', strip: 'the number' }, parts = ref.parts || [];
@@ -11619,7 +11695,7 @@ function renderSummary(result, chosen) {
       '<span class="say">' + escapeHtml(CONDITION_LABELS[WORTH.condition] + ((several || !/^(Normal|Holofoil|Unlimited)/.test(o.printing || 'Normal')) && o.said
         ? ', ' + (o.label && !/^Shadowless/.test(o.label) ? o.said : o.said.toLowerCase().replace(/^1st edition/, '1st Edition')) : '')) +
       (pct ? ' <span class="move ' + (pct > 0 ? 'up' : 'down') + '">' + (pct > 0 ? '▲ ' : '▼ ') + Math.abs(pct) + '% in 30 days</span>' : '') + '</span>' +
-      '<span class="say small">' + escapeHtml(copy ? 'That is what the genuine card sells for. A copy is worth next to nothing.' :
+      '<span class="say small">' + unbroken(copy ? 'That is what the genuine card sells for. A copy is worth next to nothing.' :
         (o.old ? 'A rough figure: the last one is from ' + asOf(o.old).label + '. '
           : o.swing ? 'A rough figure: it has been anywhere from ' + swingSaid(o) + '. '
             : o.still ? 'A rough figure: it has not moved since ' + asOf(o.still).label + ', so hardly any sell. ' : '') +
@@ -11645,7 +11721,7 @@ function renderSummary(result, chosen) {
     ? '<b class="big">PSA ' + numberSaid(est.all[0]) + '</b><span class="say">' + sureSaid(est.all[0]) + '</span>' +
       '<span class="say small">' + escapeHtml(['An estimate.', tenSaid(est), gradeHeld(result, est), backFrom(result), fault && firstSentence(fault)].filter(Boolean).join(' ')) + '</span>'
     : '<span class="say">' + escapeHtml(!result.rim ? 'Reading its corners and edges…' : result.slab ? 'Graded already: the number is on its label.'
-      : otherBack(result) ? 'None: Japanese cards have a back this page cannot read.'
+      : otherBack(result) ? ['None: Japanese cards have a back this page cannot read.', backFrom(result)].filter(Boolean).join(' ')
       : result.foreign ? fault || FOREIGN_BACK
       : !card && !result.shownBack ? [backFrom(result), 'Settle which card it is, and its grade opens here.'].filter(Boolean).join(' ')
       : [frontSaid(result), fault || 'Its back decides: that is where wear shows first.'].filter(Boolean).join(' ')) + '</span>';
@@ -11714,7 +11790,7 @@ function verdictLine(result) {
   }
   if (report.verdict === 'look_closer' || (back && back.state === 'differs')) {
     const own = ref.flag ? ref.summary : back.say;
-    return say('Look closer', 'warn', firstSentence(own), own);
+    return say('Look closer', 'warn', (ref.flag && ref.short) || firstSentence(own), own);
   }
   // A check that ran and was not happy leads, whatever else agreed: "nothing
   // looks wrong" is not something to say over a doubt.
@@ -11723,6 +11799,9 @@ function verdictLine(result) {
     const unsure = doubt.id === 'vision' && doubt.identityConfirmed === false;
     return say('Look closer', 'warn', firstSentence(doubt.summary), doubt.summary +
       (unsure ? ' It was not told for certain which card this is, which may be all that is behind it: settle the card and it is looked at again.' : ''));
+  }
+  if (result.shownBack && otherBack(result)) {
+    return say('Not checked', 'unknown', 'There is no official picture of a Japanese back here to hold it against.', back.say + ' Nothing is concluded from that. Scan its front, and do the tests by hand below.');
   }
   if (result.shownBack && back && ref.status !== 'ok') {
     return say('Nothing looks wrong', 'unknown', 'This back matches the official one. A good copy can match too, so scan the front and do the tests by hand.',
@@ -11757,12 +11836,15 @@ function verdictLine(result) {
     (ref.summary || 'Not enough of the card could be read to compare it.') + ' Nothing is concluded from that: do the tests by hand below.');
 }
 
-/** A check's summary cut to its first sentence, for places that quote it. */
+/** A check's summary cut to its first sentence, for places that quote it. The full stop in a name does not end it: the official Mr. Mime, or of Mime Jr. do not line up. */
 function firstSentence(text) {
   const s = String(text || '').trim();
-  const m = s.match(/^.*?[.!?](?=\s|$)/);
-  return m ? m[0] : s;
+  for (const m of s.matchAll(/[.?](?=\s+[^\sa-z]|$)/g)) if (!/\b(Mr|Lt|Mt|Dr|St|Prof|Exp|EXP)$/.test(s.slice(0, m.index))) return s.slice(0, m.index + 1);
+  return s;
 }
+
+/** A sentence with its full stop, unless it ends in a name that has one: the official Mime Jr. */
+const ended = (text) => (/[.!?]$/.test(text) ? text : text + '.');
 
 /** One line per thing looked at: what it was, and how it came out. */
 function checkRows(result) {
@@ -11865,6 +11947,64 @@ const BACK_LINES = [{ left: 29.7, right: 568.9, top: 33.4, bottom: 802.4 }, { le
 /** How far the frame of a back may be out, as a share of its width, before the card is cut out again where the official picture says it ends. */
 const BACK_REFRAME = 0.03;
 
+/**
+ * The three backs there are, as ten by fourteen fields of the card: how much red,
+ * green and blue each has, in one digit.
+ *
+ * Japanese cards have a back of their own. The one since 2001 has the two logos of
+ * the English one and a ball between them, so it passed for that, with "something
+ * covers part of it": a doubt cast on every card of today that came from Japan. The
+ * one before has POCKET MONSTERS round the ball.
+ */
+const BACK_FIELDS = Object.fromEntries(Object.entries({
+  english: '123123124134234234134134234123234234345455456455556566667345234553553554653554753554654345234344554554555455344444554345234245556888766655345135234234234456777754543732833456145234234667888655444766755766245234234245777777666877888777666234234134445666665777777777456234234134134245455667777566234234345554344345345556655444234134345654554753554653553553553134345777677666556556456345233134123234234234234234123123123123',
+  now: '543543543433433542543542643543655577146246346555555335667655654665555565565565764555455654654455565665665666555565555655654446667866854865776457346655655667778644655655655688567665655767888888888888778688678665654767878888888888778788568665655456676786888888867768467655654235246577788888856657247655544555555455566665654554345655544455455664555565565455664555654378157345545357247136556655532544443543533433432433543542',
+  old: '545777334334112112112223666223234777777345012013024455445223224234888556333112123667023223234123555765754543754333023223234123433866833833855432023223234223655822822833833544223223224333765744876855833765322223666877877654754764876765444223777455332555754754666876444444224023443632854632632543666766223013023023876223013013013334223023013123888023012012013223223013123323866212112113023223212112112334666112112112112112',
+}).map(([name, digits]) => [name, Float64Array.from(digits, Number)]));
+/**
+ * A back is Japanese when one of those two accounts for so much of the colours of
+ * the photo, and for so much more than the English one. That knew each of 381 real
+ * ones as they were scanned, and 96 in 100 of them under a coloured lamp, with glare
+ * and in a loose frame; it took none of 1,497 English ones and none of 1,500 fronts
+ * for one. `logos`: where the English logos were found, the better of the two will do.
+ */
+const BACK_OTHER = { least: 0.45, more: 0.08, logos: 0.2 };
+
+/** How much of the colours in these fields a design accounts for, whatever the light: each channel may be stronger or weaker, and lifted. */
+function fieldsTold(sum, count, fields, turned) {
+  let left = 0, all = 0;
+  for (let k = 0; k < 3; k++) {
+    let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0;
+    for (let i = 0; i < 140; i++) {
+      if (!count[i]) continue;
+      const x = fields[(turned ? 139 - i : i) * 3 + k], y = sum[i * 3 + k] / count[i];
+      n++; sx += x; sy += y; sxx += x * x; sxy += x * y; syy += y * y;
+    }
+    const vx = sxx - sx * sx / n, vy = syy - sy * sy / n, c = sxy - sx * sy / n;
+    all += vy;
+    left += c > 0 && vx > 0 ? vy - c * c / vx : vy;
+  }
+  return all > 0 ? 1 - left / all : 0;
+}
+
+/** The same of a flattened card for each of the three, either way up and with its frame a few percent out. */
+function backDesigns(image) {
+  const W = 100, H = 140, px = boxResize(image, W, H), best = { english: 0, now: 0, old: 0 }, sum = new Float64Array(420), count = new Float64Array(140);
+  for (const size of [0.95, 1, 1.05]) for (const dx of [-4, -2, 0, 2, 4]) for (const dy of [-4, -2, 0, 2, 4]) {
+    sum.fill(0); count.fill(0);
+    for (let y = 1; y < H; y += 2) for (let x = 1; x < W; x += 2) {
+      const u = Math.floor(((x - W / 2) / size + W / 2 + dx) / 10), v = Math.floor(((y - H / 2) / size + H / 2 + dy) / 10), i = v * 10 + u, o = (y * W + x) * 3;
+      if (u < 0 || v < 0 || u > 9 || v > 13) continue;
+      count[i]++;
+      for (let k = 0; k < 3; k++) sum[i * 3 + k] += px[o + k];
+    }
+    for (const name in best) for (const turned of [false, true]) best[name] = Math.max(best[name], fieldsTold(sum, count, BACK_FIELDS[name], turned));
+  }
+  return best;
+}
+/** What is said of a Japanese back. It is one all the same: `state` is neither of the two that hold it against the official picture. */
+const japaneseBack = (from) => ({ state: 'other', rim: null, frame: from ? from.corners : null, bare: false, say: 'This is the back Japanese cards have. There is no official picture of it here to hold it against.' });
+
 /** Read a photo of the back: { state: 'match' | 'differs' | 'unread', say }. */
 async function checkBack(source) {
   const unread = (say) => ({ state: 'unread', say });
@@ -11930,7 +12070,8 @@ function printCovered(photo, layer, check) {
 
 /** The same, of a card already flattened. `from` is the photo it was flattened from: with it the rim is read too, for the grade. */
 async function compareBack(rect, from) {
-  const unread = (say) => ({ state: 'unread', say });
+  const unread = (say) => ({ state: 'unread', say }), designs = backDesigns(rect), other = Math.max(designs.now, designs.old);
+  if (other >= BACK_OTHER.least && other - designs.english >= BACK_OTHER.more) return japaneseBack(from);
   const pictures = /^https?:$/.test(location.protocol)
     ? (await Promise.all(BACKS.map((f) => loadReferenceImage(new URL(f, location.href).href)))).filter(Boolean) : [];
   if (!pictures.length) return unread('The picture of the official back could not be fetched, so there was nothing to compare with.');
@@ -11956,8 +12097,7 @@ async function compareBack(rect, from) {
   }
   const best = ways[1].kept > ways[0].kept ? ways[1] : ways[0];
   if (best.kept < BACK_KEPT) {
-    return unread('That does not look like the back of an English Pokémon card. Japanese cards have a back of their own; otherwise take the ' +
-      'photo again, flat and filling the frame.');
+    return unread('That does not look like the back of a Pokémon card. Take the photo again, flat and filling the frame.');
   }
   // Where the card really ends, the picture says. A frame well out, the inner edge of the border for one, cuts off a part, which then counts as covered: it is cut out again.
   // And again until it stays: from a frame cut along the border the corners outside it are only guessed at, 4% of the width out on one card, which was graded
@@ -11968,6 +12108,8 @@ async function compareBack(rect, from) {
     const again = await compareBack(rectifyCard(from.source, frame, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), { ...from, corners: frame, round: round + 1 });
     if (again.state !== 'unread') return again;
   }
+  // The logos are where the English one has them, and the rest is not: that is the Japanese one, in a poorer photo.
+  if ((best.covered > BACK_COVERED.tiles || best.differences.length) && designs.now >= BACK_OTHER.logos && designs.now > designs.english) return japaneseBack(from);
   const bare = !!from && from.subject === 'holder' && !!from.outline && ownOutline(from.outline, frame);
   const rim = !from ? null : off >= BACK_REFRAME ? { why: 'Its edges could not be made out for certain in this photo. Lay it on something plain and dark, and take it again.' }
     : rimOfBack(bare ? { ...from, subject: 'card' } : from, best.laid, upside);
@@ -12005,6 +12147,10 @@ async function readBack(file) {
   try {
     await yieldToPaint();
     back = await checkBack(imageDataFromImg(await loadImage(file)));
+    // The reader says that it is this card's own, and an English card has the blue one.
+    if (back.state === 'other' && readEnglish(result) && !otherBack(result)) {
+      back = { ...back, state: 'differs', say: 'This is the back Japanese cards have, and this card is in English. If it is the back of this very card, the two do not belong together: look at both beside a card you trust.' };
+    }
   } catch (err) {
     back = { state: 'unread', say: (err && err.message) || 'That photo could not be read.' };
   }
@@ -12190,9 +12336,10 @@ const lookAlike = (a, b) => !!a.rectified && !!b.rectified && sameCardScore(rank
  * photo of this one's, a single blurred back left every card after it with the
  * back of the next.
  *
- * And so is a card in another language that came right after a photo of something
- * this page does not know, unless the fronts have come first so far: that was its
- * own back, then, a Japanese one, and this is the back of the next card.
+ * A Japanese back is no English card's, nor the blue one a Japanese card's, and
+ * the front of one may have been photographed twice: that a card looks like the
+ * one before, whose back was Japanese, counts too, unless the fronts come first
+ * here. Such a card was graded by the back of the next, and all after it as well.
  *
  * Passed over are a photo with no card in it, and one of this very back that was
  * too blurred to be known for a back.
@@ -12202,9 +12349,9 @@ function whoseBack(result) {
   const last = reportsSoFar().find((w) => w.result !== result && !blankScan(w) && (w.priced || w.result.foreign || w.result.shownBack || !lookAlike(w.result, result)));
   if (!last) return null;
   const r = last.result, back = r.back;
-  if (r.foreign && !back && r.afterStranger && CAME_FIRST !== 'front') return null;
-  return !r.shownBack && gradeable(r) && Date.now() - r.shownAt < FRONT_KEPT_MS &&
-    (!back || (!back.first && (back.from === 'kept' || back.state !== 'match' || !!backFault(back)))) ? last : null;
+  if (r.shownBack || r.slab || Date.now() - r.shownAt >= FRONT_KEPT_MS) return null;
+  if (otherBack(result) ? !(r.foreign || otherBack(r) || !last.priced) : otherBack(r) || (r.likeJapanese && CAME_FIRST !== 'front')) return null;
+  return !back || (!back.first && (back.from === 'kept' || back.state !== 'match' || !!backFault(back))) ? last : null;
 }
 
 /** Put a scan on the page: as a report of its own, or as the back of the card in the report before it. True for a report of its own, to be shown from its top; a back ends at the grade it brought. */
@@ -12233,8 +12380,11 @@ function leftOpen(result) {
     (!result.foreign && (!settledMatch(result) || ref.status !== 'ok' || !!ref.flag || (ref.parts || []).some((p) => p.state !== 'match')));
 }
 
-/** Were English words read on this card? Its name or its text, or the number that settled it. */
-const readEnglish = (result) => !result.foreign && (settledMatch(result) || (referenceOf(result).parts || []).some((p) => (p.part === 'name' || p.part === 'text') && p.state === 'match'));
+/** Were English words read on this card? The number that settled it, its name, or its text: but not where the name was another one, for out of focus a French Zapdos has the English text as well as not. */
+function readEnglish(result) {
+  const state = (part) => ((referenceOf(result).parts || []).find((p) => p.part === part) || {}).state;
+  return !result.foreign && (settledMatch(result) || state('name') === 'match' || (state('text') === 'match' && state('name') !== 'differs'));
+}
 
 /**
  * Is this front the one in that report, photographed again because the photo was
@@ -12285,25 +12435,21 @@ function takeOver(result, named) {
   if (PILE.at) { BACK_BEFORE = null; EARLIER = []; return PILE.at.kept; }
   // A photo with no card in it says nothing about whose side comes next.
   if (result.shownBack) {
-    // After the front of a card that is not graded (in a holder, say) comes that card's own back: it is not kept for the next one. But a Japanese card
-    // has no back this page can read, and in a stack gone through back first the next one's comes after it. After one in some other language, with
-    // nothing yet to say which side comes first, it may be either's, and is given to neither.
+    // After the front of a card that is not graded (in a holder, say) comes that card's own back: it is not kept for the next one. Where the backs
+    // come first it is the next card's, though, but for one in a holder like the front before it.
     const last = so.find((w) => !blankScan(w)), r = last && last.result, bare = !!r && !r.shownBack && !r.back && Date.now() - r.shownAt < FRONT_KEPT_MS;
-    const its = bare && (otherBack(r) ? CAME_FIRST === 'front' || (!CAME_FIRST && !r.afterStranger) : !gradeable(r) || (!!r.foreign && r.afterStranger && !CAME_FIRST));
-    BACK_BEFORE = its ? null : { result, at: Date.now() };
+    BACK_BEFORE = bare && !gradeable(r) && (CAME_FIRST !== 'back' || (!!r.slab && !!result.slab)) ? null : { result, at: Date.now() };
   } else if (!result.empty) {
-    // Was the photo before this one of something with the outline of a card that this page does not know, front or back, and not of this very picture?
-    const w = so[0];
-    result.afterStranger = again || retaken ? !!(again || retaken).result.afterStranger : !!w && !blankScan(w) && !w.priced && !w.result.foreign && !w.result.shownBack && !w.result.back && Date.now() - w.result.shownAt < BACK_KEPT_MS && !lookAlike(w.result, result);
-    // And only a card that is graded is given one, or a holder's front the holder's back.
-    const before = BACK_BEFORE && Date.now() - BACK_BEFORE.at < BACK_KEPT_MS ? BACK_BEFORE.result : null;
+    const last = so.find((w) => !blankScan(w)), before = BACK_BEFORE && Date.now() - BACK_BEFORE.at < BACK_KEPT_MS ? BACK_BEFORE.result : null;
     // One more photo of that back, too blurred to be known for one, is not the front.
     if (before && !named && !result.foreign && lookAlike(before, result)) return null;
-    if (before && !result.back && (before.slab ? result.slab : gradeable(result))) {
+    // Only a card that is graded is given one, a holder's front the holder's back, and a Japanese one to a card that may be Japanese.
+    if (before && !result.back && (before.slab ? result.slab : otherBack(before) ? !result.slab && (result.foreign || otherBack(result) || !named) : gradeable(result))) {
       const say = before.back.say;
       CAME_FIRST = 'back';
       Object.assign(result, { hands: before.hands, flaws: before.flaws, back: { ...before.back, from: 'before', first: true, say: 'From the photo before this one: ' + say.charAt(0).toLowerCase() + say.slice(1) } });
     }
+    result.likeJapanese = !!had && !!had.likeJapanese || (!!result.foreign && !result.back && !!last && !last.result.shownBack && (otherBack(last.result) || !!last.result.likeJapanese) && lookAlike(last.result, result));
     BACK_BEFORE = null;
   }
   const open = named || result.foreign || result.shownBack ? [] : so.filter((w) => !blankScan(w)), end = open.findIndex((w) => w.priced || w.result.foreign || w.result.shownBack);
@@ -16237,7 +16383,7 @@ renderVisionState();
 renderSurfaceState();
 
 /** The number this page was built under. The one of the newest stands in version.json beside it (scripts/page-build.mjs). */
-const BUILD = 'a87746286f';
+const BUILD = '42572c6b72';
 let IN_USE = false;
 for (const hand of ['pointerdown', 'keydown']) window.addEventListener(hand, () => { IN_USE = true; }, { capture: true, once: true, passive: true });
 

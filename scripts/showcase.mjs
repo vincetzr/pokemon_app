@@ -12,16 +12,16 @@
  * say something it does not.
  *
  * The card is cut and worn to order from its official picture, with its
- * fixtures (scripts/verify/fixtures.mjs); the forged copy has another card's
- * figures set into it here. Prices are the frozen ones the suites use, and
- * nothing leaves the machine. Run it on a page that has been rebuilt, and look
+ * fixtures (scripts/verify/fixtures.mjs), and so is the forged copy, which has
+ * another card's figures set into it. Prices are the frozen ones the suites
+ * use, and nothing leaves the machine. Run it on a page that has been rebuilt, and look
  * at the pictures before committing them.
  */
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { DOCS, GENERATED_DIR, launch, openApp, openDetails, scan, serve } from './verify/lib.mjs';
-import { cardImage, cutCard, photo, swapFeed, wornCard } from './verify/fixtures.mjs';
+import { cardImage, cutCard, photo, PRICIER, refigured, swapFeed, wornCard } from './verify/fixtures.mjs';
 import { grades } from './verify/grades.mjs';
 
 const OUT = join(DOCS, 'showcase'), CARD = 'base1-58', OTHER = 'base1-4';
@@ -43,36 +43,8 @@ const far = await (async () => {
   return out;
 })();
 
-/**
- * Figures of another card set into this one, in their own ink on this one's
- * paper, as a forger would. Each move is a box here and where to take it from
- * there, as shares of a card.
- */
-async function forged(moves) {
-  const W = 1200, H = 1650, out = join(GENERATED_DIR, 'showcase-forged.png');
-  const pixels = async (id) => (await sharp(cardImage(id)).flatten({ background: '#e8d040' }).resize(W, H, { fit: 'fill' }).raw().toBuffer());
-  const a = await pixels(CARD), b = await pixels(OTHER);
-  const at = (d, x, y) => [0, 1, 2].map((k) => d[(y * W + x) * 3 + k]), far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
-  for (const { box, from } of moves) {
-    const [x0, y0, w, h] = [box[0] * W, box[1] * H, box[2] * W, box[3] * H].map(Math.round), [sx, sy] = [from[0] * W, from[1] * H].map(Math.round), rim = [];
-    for (let y = 0; y < h; y++) for (const x of [0, 1, w - 2, w - 1]) rim.push(at(b, sx + x, sy + y));
-    const paper = [0, 1, 2].map((k) => rim.map((p) => p[k]).sort((p, q) => p - q)[rim.length >> 1]);
-    let ink = null, most = 0;
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const p = at(b, sx + x, sy + y), d = far(p, paper); if (d > most) { most = d; ink = p; } }
-    for (let y = 0; y < h; y++) {
-      const left = at(a, x0 - 3, y0 + y), right = at(a, x0 + w + 3, y0 + y);
-      for (let x = 0; x < w; x++) {
-        const t = Math.min(1, Math.max(0, (far(at(b, sx + x, sy + y), paper) / most - 0.18) / 0.62));
-        for (let k = 0; k < 3; k++) a[((y0 + y) * W + x0 + x) * 3 + k] = Math.round((left[k] + (right[k] - left[k]) * x / w) * (1 - t) + ink[k] * t);
-      }
-    }
-  }
-  const { width, height } = await sharp(cardImage(CARD)).metadata();
-  const rgb = await sharp(a, { raw: { width: W, height: H, channels: 3 } }).resize(width, height).png().toBuffer();
-  await sharp(rgb).joinChannel(await sharp(cardImage(CARD)).ensureAlpha().extractChannel(3).toBuffer()).png().toFile(out);
-  return out;
-}
-const forgery = await forged([{ box: [0.625, 0.064, 0.2, 0.042], from: [0.645, 0.064] }, { box: [0.79, 0.742, 0.15, 0.05], from: [0.815, 0.75] }]);
+/** The same card with another one's HP and damage on it, as a forger would have it. */
+const forgery = await refigured(CARD, cardImage(CARD), cardImage(OTHER), PRICIER);
 
 /* ------------------------------------------------------------------------ */
 /* Photographing the page                                                     */

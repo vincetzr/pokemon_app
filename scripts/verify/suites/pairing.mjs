@@ -12,7 +12,7 @@
  * retakes.mjs a photo that is taken again.)
  */
 import { launch, openApp, openDetails, scan, serve, setAside, suite } from '../lib.mjs';
-import { bareTable, cachedPicture, cardBack, lamp, lit, photo, scanOf } from '../fixtures.mjs';
+import { bareTable, cachedPicture, cardBack, graded, japaneseBack, lamp, lit, photo, scanOf } from '../fixtures.mjs';
 import { grades, made } from '../grades.mjs';
 
 const s = suite('pairing');
@@ -74,10 +74,53 @@ try {
     kakuna.name + ' ' + psa(its) + ' then ' + abroad.name + ': ' + abroad.worth.slice(0, 40) + ' ' + abroad.sum);
   const openThen = await page.evaluate(() => leftOpen(LAST_RESULT)), frWorn = await turned(worn), copy = await look(frTwo);
   s.check('and a second French copy does not get the back of the first, whose photo had left nothing open', !openThen && !!frWorn.est && frWorn.est.level < 5 && /in another language/.test(copy.name) && !copy.back && !copy.est && copy.ask === 'Scan its back', psa(frWorn) + ' then ' + psa(copy) + ': ' + copy.sum);
-  await look(await photo('fr-base1-33', { source: FRENCH, bg: 'dark', fill: 0.62, blur: 5 }));
+  // Out of focus a French Zapdos is not known to be in another language, and its text is as good as the English one.
+  const frBird = async (blur) => photo('fr-base1-16', { source: await cachedPicture('https://assets.tcgdex.net/fr/base/base1/16/high.png'), bg: 'dark', fill: 0.62, blur });
+  await look(await frBird(5));
   await turned(worn);
-  const softly = await page.evaluate(() => ({ open: leftOpen(LAST_RESULT), foreign: !!LAST_RESULT.foreign, blurry: LAST_RESULT.quality.tooBlurry })), clearly = await look(frOne);
-  s.check('while one that was out of focus keeps its back when it is photographed again', softly.open && softly.blurry && /in another language/.test(clearly.name) && !!clearly.est && clearly.from === 'kept', JSON.stringify(softly) + ' then ' + clearly.name + ' ' + psa(clearly) + ' ' + clearly.from);
+  const softly = await page.evaluate(() => ({ open: leftOpen(LAST_RESULT), foreign: !!LAST_RESULT.foreign, blurry: LAST_RESULT.quality.tooBlurry })), clearly = await look(await frBird(0));
+  s.check('while one that was out of focus keeps its back when it is photographed again', softly.open && softly.blurry && !softly.foreign && /in another language/.test(clearly.name) && !!clearly.est && clearly.from === 'kept', JSON.stringify(softly) + ' then ' + clearly.name + ' ' + psa(clearly) + ' ' + clearly.from);
+
+  // Half the cards of a collector may be Japanese. Their back of today has the logos of the English one, and every one was told "Look closer. Something covers part of the back".
+  s.section('a Japanese back');
+  const theirs = {};
+  for (const era of ['now', 'old']) theirs[era] = await photo('japanese-back-' + era, { source: await japaneseBack(era), bg: 'dark', fill: 0.62 });
+  for (const [era, opts] of [['now', { bg: 'desk', fill: 0.55, angle: 8 }], ['now', { bg: 'pale', fill: 0.6, angle: 180, blur: 2.5 }], ['old', { bg: 'cloth', fill: 0.6, angle: -7 }]]) theirs[era + ' ' + opts.bg] = await photo('japanese-back-' + era, { source: await japaneseBack(era), ...opts });
+  const lone = {};
+  for (const [k, file] of Object.entries(theirs)) { await fresh(); lone[k] = { ...await look(file), what: await page.evaluate(() => document.getElementById('sum-what').textContent) }; }
+  s.check('is known for one, in either design, on any table, askew, soft or upside down, and nothing is held against it', Object.values(lone).every((r) => r.name === 'The back of a card' && /^It is the one Japanese cards have/.test(r.what) && /^Not checked\. There is no official picture of a Japanese back here/.test(r.real) && !/closer/i.test(r.real) && /^None: Japanese cards have a back this page cannot read\./.test(r.sum)),
+    Object.entries(lone).map(([k, r]) => k + ': ' + r.real.slice(0, 40)).join(' | '));
+  await fresh();
+  const own = await look(frOne), theirsAfter = await look(theirs.now), blueNext = await look(worn), pikaNext = await look(pika);
+  s.check('it goes to the card in another language before it, casts no doubt on that, and takes the grade off the list: the blue one scanned next is not its own', own.ask === 'Scan its back' && /in another language/.test(theirsAfter.name) && /^None: Japanese cards have a back this page cannot read\. Its back is the photo you just took\./.test(theirsAfter.sum) &&
+    theirsAfter.ask === 'Not its back? Scan it' && !/closer/i.test(theirsAfter.real) && blueNext.name === 'The back of a card' && pikaNext.name === 'Pikachu' && pikaNext.from === 'before' && pikaNext.est.level < 5, theirsAfter.sum + ' | then ' + blueNext.name + ', ' + pikaNext.name + ' ' + psa(pikaNext));
+  await fresh();
+  const english = await look(pika), stray = await look(theirs.now), stillPika = await look(cinder);
+  s.check('an English card does not take it for its own: it is a report by itself', english.ask === 'Scan its back' && stray.name === 'The back of a card' && !stillPika.back, stray.name + ', then ' + stillPika.name + ' ' + psa(stillPika));
+  await fresh();
+  await look(pika);
+  const claimed = await turned(theirs.now);
+  s.check('unless the reader says that it is: an English card with a Japanese back is a doubt', /^Look closer\. This is the back Japanese cards have, and this card is in English\.$/.test(claimed.real) && !claimed.est && claimed.ask === 'Scan its back again', claimed.real);
+
+  // Back first, with cards among them that are not graded: from there on every card was graded by the back of the next.
+  s.section('a stack gone through back first, with cards in it that are not graded');
+  const tableTop = await bareTable('dark'), slabbed = await photo('base1-4', { source: await graded('base1-4'), fill: 0.8 }), tell = (r) => r.name + ' ' + psa(r);
+  for (const [name, order] of [['a Japanese card whose front is taken twice', [theirs.now, frOne, frTwo]], ['a photo of the bare table between its back and its front', [theirs.old, tableTop, frOne]], ['a graded one of which only the front is scanned', [slabbed]]]) {
+    await fresh();
+    await look(mint); const first = await look(zard), among = [];
+    for (const f of order) { if (f === tableTop) await scan(page, f); else among.push(await look(f)); }
+    const nextBack = await look(worn), next = await look(pika);
+    s.check(name + ': it gets no grade, and the next card has its own back', first.from === 'before' && !among[among.length - 1].est && nextBack.name === 'The back of a card' && next.name === 'Pikachu' && next.from === 'before' && next.est.level < 5, tell(first) + ', ' + among.map(tell).join(', ') + ', ' + tell(next));
+  }
+  // One pair back first, and then a card nobody can name before a French one, front first.
+  await fresh();
+  await look(mint); await look(zard);
+  const unlisted = await setAside(page, ['sm12-241']);
+  await scan(page, await photo('sm12-241', { bg: 'dark', fill: 0.62 }));
+  const nameless = await page.evaluate(() => document.getElementById('sum-name').textContent);
+  await look(frOne);
+  const frBack = await look(worn), afterIt = await look(pika);
+  s.check('a French card after one that nobody could name takes the blue back that follows it, and the next card does not', unlisted > 0 && nameless === 'Not settled' && /in another language/.test(frBack.name) && frBack.est && frBack.est.level < 5 && !afterIt.back && !afterIt.est, tell(frBack) + ', then ' + tell(afterIt));
 
   s.section('a photo of the front taken again');
   await fresh();
@@ -92,7 +135,7 @@ try {
 
   s.section('a front nobody could name, and its back');
   await fresh();
-  const gone = await setAside(page, ['sm12-241']);
+  const gone = unlisted;       // the card is off the page's list already
   await scan(page, await photo('sm12-241', { bg: 'dark', fill: 0.62 }));
   const nobody = await page.evaluate(() => ({ name: document.getElementById('sum-name').textContent, reframe: document.getElementById('sec-reframe').getClientRects().length > 0 }));
   const joined = await look(mint);

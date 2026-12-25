@@ -215,6 +215,21 @@ try {
   s.check('the price is for the condition both photos show: near mint untouched, played where it is worn, heavily where hardly a 2 is in reach, with the reason and the near mint price beside it',
     Object.entries(seenAs).every(([k, r]) => new RegExp('^(≈ )?\\$[\\d,.]+(' + shapes[k] + ')').test(r.worth)) && [worn, heavy].every((r) => /An estimate, for a card as worn as your photos show: near mint it is (≈ )?\$[\d,.]+\./.test(r.worth)) && !/as worn as/.test(mint.worth), Object.values(seenAs).map((r) => r.now + ': ' + r.worth.slice(0, 40)).join(' | '));
   s.check('and beside the choice of shape it says what it goes by, and how to undo it', /^Your photos show white at .* of its back\. That makes it Heavily Played\. If the card itself does not have it, tap Near Mint\.$/.test(heavy.wear) && /That makes it (Lightly|Moderately) Played\. If/.test(worn.wear) && /^No white shows/.test(mint.wear), heavy.wear);
+  const lines = [];
+  for (const width of [320, 360, 375, 390, 412, 430]) {
+    await page.setViewportSize({ width, height: 800 });
+    lines.push(...await page.evaluate(() => {
+      const out = [], words = document.createTreeWalker(document.getElementById('sum-worth'), NodeFilter.SHOW_TEXT);
+      for (let n = words.nextNode(); n; n = words.nextNode()) for (const m of n.data.matchAll(/≈ \S+/g)) {
+        const r = document.createRange();
+        r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length);
+        out.push(new Set([...r.getClientRects()].map((q) => Math.round(q.top))).size);
+      }
+      return out;
+    }));
+  }
+  await page.setViewportSize({ width: 834, height: 1194 });
+  s.check('  and on no phone does a line end between "≈" and its figure', lines.length === 12 && lines.every((n) => n === 1), lines.join(' '));
   const byGrade = await page.evaluate(() => {
     const was = gradeOf, out = {};
     try { for (const level of [9.4, 7.2, 6.4, 5.1, 4.2, 3, 2.1, 1]) { gradeOf = () => ({ level }); out[level] = shapeShown({}); } gradeOf = () => null; out.none = String(shapeShown({})); } finally { gradeOf = was; }
@@ -281,6 +296,23 @@ try {
   }));
   s.check('a print 3.2 mm down on its card is read, and is not a 10\'s', !!down.front.centre && Math.abs(down.front.centre.down - farDown.share.down) <= 1.5 && /past every figure PSA prints: at best a 9 with OC/.test(down.sum), (down.front.centre && down.front.centre.down.toFixed(1)) + ' for ' + farDown.share.down.toFixed(1) + ' | ' + down.sum);
   s.check('and the pictures of its corners show its corners, not the table beside them', cornersShown.length === 4 && cornersShown.every((v) => v > 0.45 && v < 0.75), cornersShown.map((v) => v.toFixed(2)).join(', ') + ' of each is card');
+  const strips = [];
+  for (const seed of [1, 2]) {
+    await page.evaluate(() => startAfresh());
+    await look(await made('back', { grade: 'lp', seed }));
+    strips.push(...await page.evaluate(() => {
+      const said = [...document.querySelectorAll('#grade-shots figcaption')].map((c) => c.textContent);
+      return LAST_RESULT.back.rim.shots.map(({ shot: { data, width, height } }, i) => {
+        let white = 0;
+        for (let k = 0; k < data.length; k += 4) if (Math.min(data[k], data[k + 1], data[k + 2]) > 190) white++;
+        return { said: said[i], white: 1000 * white / (width * height) };
+      });
+    }));
+  }
+  await page.evaluate(() => startAfresh());
+  const bare = strips.filter((c) => c.said === 'no white'), whitened = strips.filter((c) => c.said === 'white');
+  s.check('a corner said to have no white has none in its picture, though the edge beside it has', bare.length >= 2 && whitened.length >= 4 && bare.every((c) => c.white < 1.5) && whitened.every((c) => c.white > 10),
+    strips.map((c) => c.said + ' ' + c.white.toFixed(1)).join(', ') + ' in a thousand');
   const hair = await look(await made('base1-4', { off: [3.15, 0] })), hairBack = await turned(await made('back'));
   s.check('where a border is too thin to find its cut, nothing is promised from the other way alone', /^Its centering from top to bottom leaves a 10 open\. How its front is centred from left to right could not be read\. Its back decides/.test(hair.sum) && /^Its front is centred 5\d\/\d\d from top to bottom: by the companies' own limits that alone allows, at best, PSA 10, /.test(hair.none) &&
     /could not be read, and may allow less\./.test(hair.none) && !/at the worst place/.test(hair.none), hair.sum + ' | ' + hair.none);
@@ -419,6 +451,16 @@ try {
       renderGrader(off, e, e.all[0]);
       return e.all[0].grader.name + ' ' + numberSaid(e.all[0]) + ': ' + document.getElementById('grade-company').textContent;
     });
+    const cut = (which, worst) => ({ ...side(which), centre: { across: { first: worst, worst, mm: [3, 3] }, down: { first: 50, worst: 50, mm: [3, 3] }, worst } }), two = { ...fake, rim: { front: cut('front', 57) }, back: { rim: cut('back', 75.6) } }, both = gradeOf(two);
+    renderGrader(two, both, both.all[0]);
+    out.both = both.all[0].grader.name + ' ' + numberSaid(both.all[0]) + ': ' + document.getElementById('grade-company').textContent;
+    // On the page itself: a back with no corner that could be read and a hint of white along it, and a front with one corner that shows plainly.
+    const had = { rim: R.rim, back: R.back, backLast: R.backLast, flaws: R.flaws }, shape = { condition: WORTH.condition, shaped: WORTH.shaped, photo: WORTH.photo }, said = () => { Object.assign(WORTH, { condition: 'NM', shaped: false, photo: R.sourceImage }); redrawGrade(R); return document.getElementById('price-wear').textContent; };
+    Object.assign(R, { rim: { laid: had.rim.laid, front: side('front') }, back: { ...had.back, from: '', rim: { ...side('back'), corners: [], edges: side('back').edges.map((e) => ({ ...e, white: 0.05, deep: 0.092 })) } }, backLast: null, flaws: { scratches: 2 } });
+    out.unnamed = said();
+    Object.assign(R, { rim: { laid: had.rim.laid, front: { ...side('front'), corners: side('front').corners.map((c, i) => (i ? c : { ...c, white: 0.6, deep: 0.4 })) } }, back: null, flaws: undefined });
+    out.corner = said() + ' | ' + document.getElementById('sum-grade').textContent;
+    Object.assign(R, had); Object.assign(WORTH, shape); redrawGrade(R);
     fake.flaws = { stains: 1 }; renderGradeWorking(fake, gradeOf(fake)); out.found = bars();
     renderGrade(R);
     return out;
@@ -426,6 +468,9 @@ try {
   s.check('PSA\'s half grades, which this page leaves out, are named beside its whole ones, and not beside its 10', /half grades/.test(worn.company) && !/half grades/.test(best.all[0]) && /^PSA 10:/.test(best.all[0]), worn.company.slice(-120));
   s.check('half a point past a figure is let through, and it is said why: 91/9 stood beside "up to 90/10" without a word', /90\/10 on the back/.test(best.over[0]) && /91\/9 on the back\. So little over is within what a photo can measure, and is let through\./.test(best.over[0]) && /^PSA 9:/.test(best.over[0]) && !/So little over/.test(best.over[1]) && /^PSA 9 OC:/.test(best.over[1]), best.over[0].slice(-330));
   s.check('and so it is at 66/34, which is over PSA\'s 60/40 and the 5 points it adds', /^PSA 9:.*66\/34 on the front.*up to 5 points more on the front\. What little it is over even that is within what a photo can measure\./.test(best.over[2]) && /^PSA 9:.*64\/36 on the front.*up to 5 points more on the front\./.test(best.over[3]) && !/over even that/.test(best.over[3]) && best.over.slice(2).every((t) => !/So little over/.test(t)), best.over[2].slice(0, 420));
+  s.check('where it is the back that is a little over, that is what is said, and not of the front, which is well inside its points', /^PSA 10:.*57\/43 on the front, 76\/24 on the back\. So little over on the back is within what a photo can measure, and is let through\. PSA may let .*up to 5 points more on the front, but/.test(best.both) && !/over even that/.test(best.both), best.both.slice(0, 520));
+  s.check('white that has no place of its own to be named is told without one', /^With the scratches you found it is Lightly Played at best\. Your photos show more wear than Near Mint allows, too\.$/.test(best.unnamed), best.unnamed);
+  s.check('and a corner whose white costs a card two grades is not called a little white beside the price', /^White shows at one corner of its front, no more than Near Mint allows\./.test(best.corner) && /So much white shows at a corner of its front/.test(best.corner), best.corner.slice(0, 260));
   s.check('where a card gets as far as this page goes, the tier above that is named, at the four that have one', ['Beckett 9.5', 'CGC 10', 'SGC 10', 'TAG 10'].every((n) => best.all.some((t) => t.startsWith(n + ':') && /Above it (is|are) its Pristine/.test(t))) && best.all.filter((t) => /Above it/.test(t)).length === 4, best.all[1].slice(0, 260));
   s.check('no chance is put higher than was ever put to the test, in the figures behind it neither', best.ten > 0.75 && best.bars[0] === 'PSA 10: over 75%' && ![...best.bars, ...best.found].some((b) => /: (7[6-9]|[89]\d|100)%/.test(b)), best.bars.join(' ') + ' for ' + Math.round(100 * best.ten) + '%');
   s.check('and what was found takes the bars above it away', !best.found.some((b) => /^PSA 10/.test(b)) && /^PSA 9/.test(best.found[0]), best.found.join(' '));
@@ -473,7 +518,7 @@ try {
   await page.waitForFunction(() => !WORTH.pending && !!worthOffer(), null, { timeout: 30000 });
   const beside = await state();
   s.check('the English one tapped, its price is for a card with the crease that was found, and says so', /^≈ \$[\d,.]+Heavily Played/.test(beside.worth) && /An estimate, for a card with the crease you found: near mint it is/.test(beside.worth) && /That is the English card, for comparison/.test(beside.worth) && /With the crease you found it is Heavily Played at best/.test(beside.wear), beside.worth + ' | ' + beside.wear);
-  s.check('a photo of something else is not taken for its back', frenchNot.now === frenchBack.now && /does not look like the back of an English Pokémon card/.test(frenchNot.backSay), frenchNot.backSay);
+  s.check('a photo of something else is not taken for its back', frenchNot.now === frenchBack.now && /does not look like the back of a Pokémon card/.test(frenchNot.backSay), frenchNot.backSay);
 
   /* ---------- light ------------------------------------------------------------------ */
   s.section('a lamp is not wear');

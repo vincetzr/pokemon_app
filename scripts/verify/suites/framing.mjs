@@ -30,7 +30,7 @@
  *    inside, and priced as a card that is not in one (holderRound).
  */
 import { CARDS_DIR, RESULTS_DIR, launch, openApp, scan, serve, setAside, suite } from '../lib.mjs';
-import { background, cardBack, cardImage, cutOut, graded, inToploader, photo } from '../fixtures.mjs';
+import { background, cardBack, cardImage, cutOut, graded, inToploader, lyingOn, photo } from '../fixtures.mjs';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -115,9 +115,27 @@ try {
   s.check('so that no grade is worked out for it: the number is on its label', held.every((r) => !r.graded && /Graded already: the number is on its label/.test(r.said)), held.map((r) => r.said).join(' | '));
   const rooms = await page.evaluate(() => {
     const O = [[0, 0], [830, 0], [830, 1335], [0, 1335]].map(([x, y]) => ({ x, y })), at = (x, y, w = 630, h = 880) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(([a, b]) => ({ x: a, y: b }));
-    return { label: holderRound(O, at(100, 240)), top: holderRound(O, at(100, 20)), side: holderRound(O, at(10, 240)), itself: holderRound(O, O), card: holderRound(at(0, 0, 700, 980), at(35, 50)) };
+    const paper = (draw) => { const c = document.createElement('canvas'); c.width = 900; c.height = 1400; const g = c.getContext('2d'); g.fillStyle = '#eee'; g.fillRect(0, 0, 900, 1400); g.fillStyle = '#222'; draw(g); return g.getImageData(0, 0, 900, 1400); };
+    const words = (y) => (g) => { for (const k of [0, 40]) for (let x = 90; x < 740; x += 90) g.fillRect(x, y + k, 50, 22); }, written = paper(words(80)), round = (source, card) => holderRound(source, O, card);
+    return { label: round(written, at(100, 240)), turned: round(paper(words(1190)), at(100, 215)), plain: round(paper(() => {}), at(100, 240)), ruled: round(paper((g) => { for (let y = 60; y < 1335; y += 70) g.fillRect(0, y, 830, 4); }), at(100, 240)),
+      loose: round(paper((g) => { g.fillRect(0, 0, 90, 1400); g.fillRect(740, 0, 160, 1400); }), at(100, 240)), top: round(written, at(100, 20)), side: round(written, at(10, 240)), itself: round(written, O), card: holderRound(written, at(0, 0, 700, 980), at(35, 50)) };
   });
   s.check('a holder is known by where the card lies in it, under the label and in the middle: not a card at the top or to one side of something of that shape', rooms.label && !rooms.top && !rooms.side && !rooms.itself && !rooms.card, JSON.stringify(rooms));
+  s.check('and by the words on its label, either way up: plain paper has none, lines on it are none, nor is the table at both sides of it', rooms.turned && !rooms.plain && !rooms.ruled && !rooms.loose, JSON.stringify(rooms));
+
+  // A pocket notebook, an index card and a sheet of 4 by 6 inches have a holder's proportions. "Graded already: the number is on its label", it said of the card on one.
+  s.section('a bare card on a notebook, an index card or a sheet of paper');
+  const bare = [];
+  for (const [id, name, on, opts] of [['base1-4', 'Charizard', {}, { bg: 'desk', fill: 0.78 }], ['base1-58', 'Pikachu', { w: 76.2, h: 127, fill: '#f6f5f0', lines: true }, { bg: 'dark', fill: 0.8 }], ['base1-2', 'Blastoise', { w: 101.6, h: 152.4, fill: '#f7f7f7', at: [2, -4] }, { bg: 'cloth', fill: 0.8, angle: 3 }],
+    ['xy7-54', 'Gardevoir', { w: 76.2, h: 127, fill: '#f6f5f0' }, { bg: 'dark', fill: 0.8 }], ['base1-58', 'Pikachu', { fill: '#b08d62', at: [-3, 5] }, { bg: 'pale', fill: 0.76 }]]) {
+    const file = await photo(id, { source: await lyingOn(id, on), ...opts }), r = await scan(page, file);
+    await page.waitForFunction(() => LAST_RESULT && LAST_RESULT.rim, null, { timeout: 30000 }).catch(() => {});
+    bare.push({ want: name, on: Object.values(on).slice(0, 3).join(' ') || 'notebook', ...(await page.evaluate(() => { const t = (id) => document.getElementById(id).textContent, R = LAST_RESULT; return { name: t('sum-name'), settled: settledMatch(R), slab: !!R.slab, sleeved: !!R.sleeved, said: t('sum-grade'), worth: /holder/.test(t('sum-worth')), size: (referenceOf(R).id && R.report.signals.find((q) => q.id === 'geometry') || {}).status }; })),
+      piled: await page.evaluate(async (u) => { const b = await (await fetch(u)).blob(), q = await analyzePhoto(new File([b], 'p.jpg', { type: b.type }), undefined, { skipVision: true }); return !!q.slab; }, server.fixtureUrl(file)) });
+  }
+  s.check('is a bare card: named, asked for its back, and not said to be in a holder or a case, scanned by itself or in a pile', bare.every((r) => r.name === r.want && r.settled && !r.slab && !r.sleeved && !r.piled && !r.worth && !/Graded already|sleeve/.test(r.said) && /Its back decides/.test(r.said)),
+    bare.map((r) => r.name + (r.slab || r.piled ? ' graded' : r.sleeved ? ' in a case' : ' bare') + ' on ' + r.on).join(', '));
+  s.check('  and the proportions of the paper are not held against the card', bare.every((r) => r.size !== 'ok'), bare.map((r) => r.size).join());
 
   // The blue border round a back is a card's shape round a card's shape, which is what a case looks like too.
   s.section('a frame cut along the border of a back');

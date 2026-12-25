@@ -608,6 +608,39 @@ export async function altered(id, part, from) {
 }
 
 /**
+ * Figures of another card set into a card, in their own ink on this one's
+ * paper, as a forger would. `source` and `other` are pictures of the two; each
+ * move is a box on the first and where on the second it is taken from, as
+ * shares of a card.
+ */
+export async function refigured(name, source, other, moves) {
+  return cached(keyOf('refigured-' + name, { source: relative(FIXTURES, source), other: relative(FIXTURES, other), moves, v: 1 }) + '.png', async (out) => {
+    const W = 1200, H = 1650, pixels = (file) => sharp(file).flatten({ background: '#e8d040' }).resize(W, H, { fit: 'fill' }).raw().toBuffer();
+    const a = await pixels(source), b = await pixels(other);
+    const at = (d, x, y) => [0, 1, 2].map((k) => d[(y * W + x) * 3 + k]), far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+    for (const { box, from } of moves) {
+      const [x0, y0, w, h] = [box[0] * W, box[1] * H, box[2] * W, box[3] * H].map(Math.round), [sx, sy] = [from[0] * W, from[1] * H].map(Math.round), rim = [];
+      for (let y = 0; y < h; y++) for (const x of [0, 1, w - 2, w - 1]) rim.push(at(b, sx + x, sy + y));
+      const paper = [0, 1, 2].map((k) => rim.map((p) => p[k]).sort((p, q) => p - q)[rim.length >> 1]);
+      let ink = null, most = 0;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const p = at(b, sx + x, sy + y), d = far(p, paper); if (d > most) { most = d; ink = p; } }
+      for (let y = 0; y < h; y++) {
+        const left = at(a, x0 - 3, y0 + y), right = at(a, x0 + w + 3, y0 + y);
+        for (let x = 0; x < w; x++) {
+          const t = Math.min(1, Math.max(0, (far(at(b, sx + x, sy + y), paper) / most - 0.18) / 0.62));
+          for (let k = 0; k < 3; k++) a[((y0 + y) * W + x0 + x) * 3 + k] = Math.round((left[k] + (right[k] - left[k]) * x / w) * (1 - t) + ink[k] * t);
+        }
+      }
+    }
+    const { width, height } = await sharp(source).metadata();
+    const rgb = await sharp(a, { raw: { width: W, height: H, channels: 3 } }).resize(width, height).png().toBuffer();
+    await sharp(rgb).joinChannel(await sharp(source).ensureAlpha().extractChannel(3).toBuffer()).png().toFile(out);
+  });
+}
+/** Base Set's Charizard's HP and the damage of its attack, where the Pikachu of that set has its own. */
+export const PRICIER = [{ box: [0.625, 0.064, 0.2, 0.042], from: [0.645, 0.064] }, { box: [0.79, 0.742, 0.15, 0.05], from: [0.815, 0.75] }];
+
+/**
  * The back of a card as a flattened image, from the first of the page's two
  * official pictures of it, with the corners a card has:
  *
@@ -634,11 +667,45 @@ export async function cardBack({ hue = 0, covered: over = null, size = [0.32, 0.
   });
 }
 
-/** A card's back that is not the English one, as a Japanese card has. Not the real design, only what matters here. */
-export async function strangeBack() {
-  return cached(keyOf('strange-back', { v: 1 }) + '.png', (out) => sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="945" height="1320"><rect width="945" height="1320" rx="45" fill="#15306e"/>' +
-    '<rect x="40" y="40" width="865" height="1240" rx="20" fill="#2f59b4"/><ellipse cx="472" cy="300" rx="380" ry="170" fill="#c9a43a"/><circle cx="472" cy="780" r="270" fill="#f4f4f4"/>' +
-    '<path d="M202 780a270 270 0 0 1 540 0z" fill="#d5312c"/><rect x="200" y="762" width="544" height="36" fill="#1b1b1b"/><circle cx="472" cy="780" r="70" fill="#fff" stroke="#1b1b1b" stroke-width="22"/></svg>')).png().toFile(out));
+/**
+ * The back of a Japanese card, drawn: 'now' the one since 2001, 'old' the one before.
+ *
+ * Nothing in it is a scan. The one of today has the two logos of the English back,
+ * and they are taken from the page's own picture of that; its brown rim, the ball
+ * with half of it red and the coloured rays round it are drawn, and so is all of
+ * the old one, with bars for its letters.
+ */
+export async function japaneseBack(era = 'now') {
+  return cached(keyOf('japanese-back', { era, v: 1 }) + '.png', async (out) => {
+    const W = 945, H = 1320, cx = 0.5 * W, turn = (a, r, y) => [cx + r * W * Math.cos(a * Math.PI / 180), y + r * W * Math.sin(a * Math.PI / 180)].map((v) => v.toFixed(1)).join(' ');
+    const wedge = (from, to, r, y, more) => `<path d="M${cx} ${y}L${turn(from, r, y)}L${turn(to, r, y)}z" ${more}/>`, ball = (x, y, r, fill) => `<circle cx="${x * W}" cy="${y * H}" r="${r * W}" fill="${fill}"/>`;
+    const svg = (inner) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><defs><filter id="soft"><feGaussianBlur stdDeviation="16"/></filter><radialGradient id="glow"><stop offset="0" stop-color="#fff"/><stop offset="0.55" stop-color="#fff" stop-opacity="0.75"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>${inner}</svg>`);
+    if (era === 'old') {
+      const y = 0.43 * H, letters = Array.from({ length: 14 }, (_, i) => 180 + 180 / 13 * i).map((a) => `<rect x="${cx - 17}" y="${y - 0.35 * W}" width="34" height="62" rx="6" fill="#e2902f" transform="rotate(${a - 270} ${cx} ${y})"/>`).join('');
+      await sharp(svg(`<rect width="${W}" height="${H}" rx="45" fill="#142a63"/>` + [[-124, -112], [-107, -102], [-63, -52], [14, 24], [91, 101], [163, 172]].map(([a, b]) => wedge(a, b, 1.3, y, 'fill="#ece6e4"')).join('') +
+        `<rect x="42" y="42" width="${W - 84}" height="${H - 84}" fill="none" stroke="#c22a35" stroke-width="5"/>` + ball(0.5, 0.43, 0.27, '#f2ecea') + ball(0.5, 0.43, 0.235, '#b98f5e') +
+        `<path d="M${turn(180, 0.235, y)}A${0.235 * W} ${0.235 * W} 0 0 1 ${turn(0, 0.235, y)}z" fill="#c9202c"/><rect x="${0.27 * W}" y="${y - 6}" width="${0.46 * W}" height="26" fill="#f2ecea"/>` +
+        ball(0.46, 0.49, 0.085, '#3d2d1a') + ball(0.46, 0.49, 0.05, '#cdb38a') + letters + `<path d="M${0.24 * W} ${0.655 * H}h${0.52 * W}v74h-${0.52 * W}z" fill="#e39a38"/>` +
+        `<rect x="${0.32 * W}" y="${0.67 * H}" width="${0.36 * W}" height="34" fill="#b7302b"/>`)).png().toFile(out);
+      return;
+    }
+    const y = 0.45 * H, ray = (from, to, fill) => wedge(from, to, 0.47, y, `fill="${fill}"`);
+    const official = await sharp(join(DOCS, 'pictures', 'back-1.webp')).removeAlpha().resize(W, H, { fit: 'fill' }).raw().toBuffer(), gold = new Uint8Array(W * H), logos = Buffer.alloc(W * H * 4);
+    for (let i = 0; i < W * H; i++) { const [r, g, b] = [official[i * 3], official[i * 3 + 1], official[i * 3 + 2]], v = Math.floor(i / W) / H; if (r > 170 && g > 120 && b < 0.55 * r && (v < 0.3 || v > 0.7)) gold[i] = 1; }
+    // The letters with the dark line round them, a little closer to the middle than on the English one.
+    for (let v = 0; v < H; v++) for (let u = 0; u < W; u++) {
+      let near = false;
+      for (let q = -10; q <= 10 && !near; q += 2) for (let p = -10; p <= 10 && !near; p += 2) near = v + q >= 0 && v + q < H && u + p >= 0 && u + p < W && !!gold[(v + q) * W + u + p];
+      const at = v < H / 2 ? v + Math.round(0.02 * H) : v - Math.round(0.02 * H);
+      if (near) { const o = (at * W + u) * 4, i = (v * W + u) * 3; logos[o] = official[i]; logos[o + 1] = official[i + 1]; logos[o + 2] = official[i + 2]; logos[o + 3] = 255; }
+    }
+    await sharp(svg(`<rect width="${W}" height="${H}" rx="45" fill="#a9763b"/><rect x="${0.05 * W}" y="${0.036 * H}" width="${0.9 * W}" height="${0.928 * H}" rx="30" fill="#2a66ab" filter="url(#soft)"/>` +
+      `<g filter="url(#soft)">` + ray(28, 78, '#ef6f9d') + ray(100, 152, '#69c077') + ray(-28, 26, '#9fd9f0') + ray(154, 205, '#c08fd0') + ray(206, 262, '#f0c9a4') + ray(-84, -30, '#d9c4ec') + `<circle cx="${cx}" cy="${y}" r="${0.33 * W}" fill="url(#glow)"/></g>` +
+      ball(0.5, 0.45, 0.205, '#eef0f1') + `<path d="M${turn(190, 0.205, y)}A${0.205 * W} ${0.205 * W} 0 0 1 ${turn(-10, 0.205, y)}Q${cx} ${y - 0.16 * W} ${turn(190, 0.205, y)}z" fill="#cf4a35"/>` +
+      `<path d="M${turn(186, 0.2, y)}Q${cx} ${y - 0.19 * W} ${turn(-6, 0.2, y)}L${turn(4, 0.2, y)}Q${cx} ${y - 0.11 * W} ${turn(176, 0.2, y)}z" fill="#1d1d1f"/>` + ball(0.5, 0.385, 0.05, '#1d1d1f') + ball(0.5, 0.385, 0.033, '#f3f4f6') +
+      ball(0.13, 0.07, 0.045, '#a9d6b2') + ball(0.87, 0.07, 0.045, '#d9c27a') + ball(0.13, 0.93, 0.045, '#8fdcec') + ball(0.87, 0.93, 0.045, '#e3a58c') + ball(0.16, 0.5, 0.045, '#e58b8b') + ball(0.84, 0.5, 0.045, '#cbd5ee')))
+      .composite([{ input: logos, raw: { width: W, height: H, channels: 4 } }]).png().toFile(out);
+  });
 }
 
 /** The wear of cardBack({ worn }): scuffed white in small places everywhere, and in none over an area. */
@@ -907,6 +974,21 @@ export async function graded(id, { px = 15 } = {}) {
       rect(5, 4, 73, 17, `fill="#fff" stroke="#b3202a" stroke-width="${1.2 * px}"`) +
       [[8, 8, 30], [8, 12, 16], [56, 8, 18], [66, 12, 8]].map(([x, y, rw]) => rect(x, y, rw, 2, 'fill="#1a1a1a"')).join('') + '</svg>');
     await sharp(svg).composite([{ input: card, left: Math.round((W - w) / 2), top: Math.round(0.18 * H) }]).png().toFile(out);
+  });
+}
+
+/**
+ * A bare card lying on a thing of about a holder's proportions, as a flattened
+ * picture: 4 by 6 inch paper, an index card (with lines or without), a pocket
+ * notebook. `at` is how far from the middle of it, in mm.
+ */
+export async function lyingOn(id, { w = 90, h = 140, fill = '#17181b', lines = false, at = [0, 0], px = 14 } = {}) {
+  return cached(keyOf('lying-' + id, { w, h, fill, lines, at, px, v: 1 }) + '.png', async (out) => {
+    const W = Math.round(w * px), H = Math.round(h * px), cw = 63 * px, ch = 88 * px, left = Math.round((W - cw) / 2 + at[0] * px), top = Math.round((H - ch) / 2 + at[1] * px);
+    const card = await sharp(cardImage(id)).ensureAlpha().resize({ width: cw, height: ch, fit: 'fill' }).png().toBuffer();
+    const ruled = lines ? Array.from({ length: Math.floor((h - 12) / 7) }, (_, k) => `<rect x="0" y="${(12 + 7 * k) * px}" width="${W}" height="${0.35 * px}" fill="${k ? '#8fb4d8' : '#d0606a'}"/>`).join('') : '';
+    const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><rect width="${W}" height="${H}" fill="${fill}"/>${ruled}<rect x="${left + 5}" y="${top + 8}" width="${cw}" height="${ch}" rx="${3 * px}" fill="#000" opacity="0.28"/></svg>`);
+    await sharp(svg).composite([{ input: card, left, top }]).png().toFile(out);
   });
 }
 

@@ -40,7 +40,7 @@ set symbol. Of 536 real cards that PSA had graded, 530 were named rightly, 480 o
 
 ### 3. Authenticate it
 
-<img src="docs/showcase/3-authenticate.webp" alt="Left, a forged Pikachu with 120 HP and 100 damage, both outlined, and the words: Look closer. The attack text does not match the official Pikachu. Right, the official card with 40 HP and 30 damage, and what is said of a genuine one: Nothing looks wrong.">
+<img src="docs/showcase/3-authenticate.webp" alt="Left, a forged Pikachu with 120 HP and 100 damage, both outlined, and the words: Look closer. The attack text does not match the official Pikachu, nor does one place in the name line. Right, the official card with 40 HP and 30 damage, and what is said of a genuine one: Nothing looks wrong.">
 
 Print, wording and colours are compared part by part. That finds altered cards and poor copies. It does not find a good copy printed from a good scan,
 and the page says so: for those it has four tests by hand that take a minute, and what you find in them outranks the photo.
@@ -172,8 +172,11 @@ outranks everything the photo says: a card that fails one is no longer priced or
 
 A card in a toploader is found inside it, front or back, and the page says that it is in one; its edges and so its grade need it taken out.
 
-It can also compare the back of the card, before the front or after it, check a foil surface from a few seconds of video, and, with a key of your
-own, have an AI model read the fine print. That last one is off until you turn it on, and it is the only thing that sends the photo anywhere.
+It can also compare the back of the card, before the front or after it. Japanese cards have a back of their own, and it is told from the English
+one: each of 381 real ones was, in the design of today and in that before 2001, and none of 1,497 English ones was taken for it. There is no
+official picture of it here to compare with, so nothing is held against it, unless you say that it is the back of an English card. The page can also
+check a foil surface from a few seconds of video, and, with a key of your own, have an AI model read the fine print. That last one is off until you
+turn it on, and it is the only thing that sends the photo anywhere.
 
 ### What grade would it get
 
@@ -233,16 +236,14 @@ What to know before you rely on it:
 - **Front and back go together by the order they are scanned in**, whichever comes first. The report says which photo it took for the back and offers to
   scan another. A photo without a card in it changes nothing, and one of the same front taken again, because it was soft or a lamp lay on it, keeps the
   back, your answers and the condition you chose. The next card starts afresh. Dealt 650 stacks of cards in random order, French and Japanese ones among
-  them, with photos that failed in between, it never gave one card another's back. Two things it cannot know. A second copy of the same card can look like
-  the first taken again: the report then says it was taken for that one, and a tap on "It is another card" starts it afresh. And in a stack that is
-  scanned back first and starts with a Japanese card, whose back it cannot read, the cards after that one may get the next one's: the report says which
-  photo it took for the back.
+  them and some in a holder, with photos that failed in between, it never gave one card another's back. One thing it cannot know: a second copy of the same
+  card can look like the first taken again. The report then says it was taken for that one, and a tap on "It is another card" starts it afresh.
 - **Lay the card on something dark and plain.** Against a table as pale as paper a worn corner looks like a rounder one; the page then widens the
   range and says so. A seller's picture cut to the card's very edges is recognised and checked, but not graded: nothing sets the edges off.
 - **PSA's centering limits show in what it gives, but loosely.** Of 288 fronts that got a 10, 74% measured inside the 55/45 it prints for one and 95%
   inside the 60/40 it may let through; of 331 that got a 9, 55% were inside 55/45. All 364 backs of 10s were inside 75/25.
-- **No grade for Japanese cards.** They have a back of their own, which this page cannot read. Cards in the other European languages have the English
-  one, and are graded once it has been scanned.
+- **No grade for Japanese cards.** The page knows their back when it sees it, but has nothing to read its wear by. Cards in the other European languages
+  have the English one, and are graded once it has been scanned.
 
 The rules are in `GRADERS` and `FLAWS` in the template, read in October and December 2026: [PSA](https://www.psacard.com/gradingstandards),
 [CGC](https://www.cgcgrading.com/grading-scales/), [SGC](https://gosgc.com/card-grading/scale), [TAG](https://taggrading.com/pages/scale),
@@ -251,7 +252,8 @@ The rules are in `GRADERS` and `FLAWS` in the template, read in October and Dece
 
 The graded cards are a public collection of scans on Hugging Face,
 [jyesr/pokemon-tcg-grading](https://huggingface.co/datasets/jyesr/pokemon-tcg-grading). It states no licence, so it was only used to measure with:
-no picture, or part of one, is in this repository, only the few dozen numbers fitted to them (`GRADE_ODDS`).
+no picture, or part of one, is in this repository, only the few dozen numbers fitted to them (`GRADE_ODDS`) and the colour layout of the three backs
+there are, in ten by fourteen fields, each the middle of ninety scans or more (`BACK_FIELDS`).
 
 ---
 

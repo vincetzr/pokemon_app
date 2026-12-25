@@ -4,7 +4,7 @@
  * A back says nothing of whose it is, so the page goes by the order of the
  * photos: which one was asked for, which went wrong, which was taken again. The
  * scenes in pairing.mjs and retakes.mjs are the ones somebody thought of. Here
- * sixteen photos are read once by the page itself, good ones and blurred, with
+ * some twenty photos are read once by the page itself, good ones and blurred, with
  * a lamp on them, of a table with nothing on it, of a card nobody can name, and
  * then dealt to it over and over, in stacks of two to five cards: front and then
  * back, back and then front, or the front once more after both, each with
@@ -16,14 +16,15 @@
  * then shows that one's back until its own is scanned.
  *
  * Cards in other languages are dealt among them as well: a French one, whose back
- * is the English one, and a Japanese one this page does not know, whose back it
- * cannot read. Nothing on the front tells it the two apart.
+ * is the English one, and a Japanese one this page does not know, with a back of
+ * its own. Nothing on the front tells it the two apart. And some lie in a grading
+ * holder, of which only the front is taken.
  *
  * Nothing is drawn for these, and the comparison of two photos is looked up in
  * a table the page has filled in: it is the decisions that are tested.
  */
 import { launch, openApp, scan, serve, setAside, suite } from '../lib.mjs';
-import { bareTable, cachedPicture, cardImage, lamp, lit, photo, scanOf, strangeBack } from '../fixtures.mjs';
+import { bareTable, cachedPicture, cardImage, graded, japaneseBack, lamp, lit, photo, scanOf } from '../fixtures.mjs';
 import { grades, made } from '../grades.mjs';
 
 const s = suite('stacks');
@@ -41,7 +42,8 @@ try {
     unknown: await photo('sm12-241', { bg: 'dark', fill: 0.62 }), empty: await bareTable('dark'),
     french: await photo('fr-base1-16', { source: await cachedPicture('https://assets.tcgdex.net/fr/base/base1/16/high.png'), bg: 'dark', fill: 0.62 }),
     japan: await photo('tcg-566351', { source: await cachedPicture('https://tcgplayer-cdn.tcgplayer.com/product/566351_in_1000x1000.jpg'), bg: 'dark', fill: 0.62 }),
-    japanBack: await photo('strange-back', { source: await strangeBack(), bg: 'dark', fill: 0.62 }),
+    japanBack: await photo('japanese-back-now', { source: await japaneseBack('now'), bg: 'dark', fill: 0.62 }), japanOld: await photo('japanese-back-old', { source: await japaneseBack('old'), bg: 'dark', fill: 0.62 }),
+    held: await photo('base1-2', { source: await graded('base1-2'), fill: 0.8 }),
     worn: (await made('back', { grade: 'hp', seed: 3 })).file, mint: (await made('back')).file, soft: (await made('back', { blur: 4.4 })).file, lost: (await made('back', { blur: 26 })).file,
   };
   const app = await openApp(browser, server, { shards: true, device: 'iPad Pro 11' }), { page } = app, { settled } = grades(page);
@@ -61,12 +63,12 @@ try {
     if (o.outcome !== 'report') throw new Error(name + ': the scan ended in "' + o.outcome + '" ' + (o.error || ''));
     // A card with a name, and a back, have their edges read, which says whether the photo left anything open.
     await Promise.race([settled(), new Promise((ok) => setTimeout(ok, 5000))]);
-    read[name] = await page.evaluate((n) => { const c = __cap[n], card = namedCard(c.r, null); c.rim = c.live.rim; return c.live.empty ? 'nothing' : c.r.shownBack ? 'back' + (backFault(c.back) ? ', faulty' : '') : c.live.foreign ? 'another language' : card ? card.id + (leftOpen(c.live) ? ', open' : '') : 'not named'; }, name);
+    read[name] = await page.evaluate((n) => { const c = __cap[n], card = namedCard(c.r, null); c.rim = c.live.rim; return c.live.empty ? 'nothing' : c.r.shownBack ? (c.back.state === 'other' ? 'Japanese back' : 'back' + (backFault(c.back) ? ', faulty' : '')) : c.r.slab ? 'in a holder' : c.live.foreign ? 'another language' : card ? card.id + (leftOpen(c.live) ? ', open' : '') : 'not named'; }, name);
   }
   s.section('the photos they are dealt from');
   s.check('each is what it is meant to be: some name their card, some leave something open, one shows nothing, one back cannot be told for one', read.zard === 'base1-4' && read.zardSoft === 'base1-4, open' && read.zardLamp === 'base1-4, open' &&
     read.pika === 'base1-58' && read.pikaSoft === 'base1-58, open' && read.pika151 === 'sv3pt5-25' && read.cinder === 'swsh45-18' && /^swsh(45-18|2-35), open$/.test(read.cinderLamp) && read.unknown === 'not named' && read.empty === 'nothing' &&
-    read.worn === 'back' && read.mint === 'back' && read.soft === 'back, faulty' && read.lost === 'not named' && read.french === 'another language' && read.japan === 'another language' && read.japanBack === 'not named', Object.entries(read).map(([k, v]) => k + ' ' + v).reverse().join('; '));
+    read.worn === 'back' && read.mint === 'back' && read.soft === 'back, faulty' && read.lost === 'not named' && read.french === 'another language' && read.japan === 'another language' && read.japanBack === 'Japanese back' && read.japanOld === 'Japanese back' && read.held === 'in a holder', Object.entries(read).map(([k, v]) => k + ' ' + v).reverse().join('; '));
 
   const dealt = await page.evaluate((STACKS) => {
     showScan = __show;                     // no more recording
@@ -92,17 +94,17 @@ try {
     window.__deal = deal;
     const KINDS = { zard: ['zard', ['zardSoft', 'zardLamp', 'zardLost']], pika: ['pika', ['pikaSoft', 'pikaLost']], pika151: ['pika151', []], cinder: ['cinder', ['cinderLamp']], unknown: ['unknown', []] };
     // A photo that misses, one that is poor and may be all there is, and then a good one.
-    const fronts = (kind) => { const [good, poor] = KINDS[kind], out = p(0.12) ? ['empty'] : []; if (poor.length && p(0.3)) { out.push(pick(poor)); if (p(0.25)) return out; if (p(0.1)) out.push('empty'); } return [...out, good]; };
+    const fronts = (kind) => { const [good, poor] = KINDS[kind], out = p(0.12) ? ['empty'] : []; if (kind === 'japan' && p(0.3)) out.push(good); if (poor.length && p(0.3)) { out.push(pick(poor)); if (p(0.25)) return out; if (p(0.1)) out.push('empty'); } return [...out, good]; };
     const backs = () => { const out = p(0.12) ? ['empty'] : []; if (p(0.12)) out.push('lost'); if (p(0.18)) { out.push('soft'); if (p(0.25)) return out; if (p(0.1)) out.push('empty'); } return [...out, pick(['worn', 'mint'])]; };
     const HABITS = {
       'the front, then the back': (kind) => [...fronts(kind), ...(p(0.85) ? backs() : [])],
       'the back, then the front': (kind) => [...backs(), ...fronts(kind)],
       'the front once more after both': (kind) => { const [good, poor] = KINDS[kind]; return poor.length ? [pick(poor), ...backs(), ...(p(0.15) ? ['empty'] : []), good] : [good, ...backs()]; },
     };
-    const out = [], AMONG = { japan: ['japan', []], french: ['french', []] };
+    const out = [], AMONG = { japan: ['japan', []], french: ['french', []], held: ['held', []] };
     for (const [copies, abroad] of [[0, false], [0.3, false], [0, true]]) for (const [habit, make] of Object.entries(HABITS)) {
       if (abroad && /once more/.test(habit)) continue;
-      const told = { habit, copies, abroad, cards: 0, photos: 0, wrong: [], without: [], japan: 0 };
+      const told = { habit, copies, abroad, cards: 0, photos: 0, wrong: [], without: [], japan: 0, held: 0 };
       for (const k of Object.keys(AMONG)) if (abroad) KINDS[k] = AMONG[k]; else delete KINDS[k];
       for (let k = 0; k < STACKS; k++) {
         startAfresh();
@@ -110,16 +112,16 @@ try {
         const log = [];
         let last = null;
         for (let c = 0, n = 2 + Math.floor(rnd() * 4); c < n; c++) {
-          // Which side of the cards comes first is not to be known before one front and one back were put together. A stack that starts with a Japanese card,
-          // or with a French one after a card nobody could name, says nothing of it, and is left out here: what holds for those is asked below.
-          const kind = last && p(copies) ? last : pick(Object.keys(KINDS).filter((x) => x !== last && !(abroad && !CAME_FIRST && (x === 'japan' || x === 'unknown'))));
+          // Which side of the cards comes first is not to be known before one front and one back were put together. A stack that starts with a card in a holder,
+          // of which only the front is taken, says nothing of it, and is left out here: what holds for that is asked below.
+          const kind = last && p(copies) ? last : pick(Object.keys(KINDS).filter((x) => x !== last && !(!CAME_FIRST && x === 'held')));
           let front = null, back = false;
-          last = kind; told.cards++; told.japan += kind === 'japan';
-          for (const name of make(kind).map((x) => (kind !== 'japan' || !['worn', 'mint', 'soft', 'lost'].includes(x) ? x : 'japanBack'))) {
+          last = kind; told.cards++; told.japan += kind === 'japan'; told.held += kind === 'held';
+          for (const name of (kind === 'held' ? fronts(kind) : make(kind)).map((x) => (kind !== 'japan' || !['worn', 'mint', 'soft', 'lost'].includes(x) ? x : pick(['japanBack', 'japanOld'])))) {
             const r = deal(name, c);
             told.photos++; log.push(name + c);
             if (name === 'worn' || name === 'mint') back = true;
-            if (r.shownBack || r.empty || r.name === 'lost' || r.name === 'japanBack') continue;
+            if (r.shownBack || r.empty || r.name === 'lost') continue;
             if (r.back && r.back.card !== r.card) told.wrong.push(log.join(' ') + ': ' + r.name + r.card + ' has the back of ' + r.back.card);
             if (r.card === c) front = r;
           }
@@ -139,19 +141,24 @@ try {
   }
   s.section('with copies of a card one after the other');
   for (const d of dealt.filter((x) => x.copies)) s.check(d.habit + ': each has its own back in the end all the same', d.without.length === 0, d.without.slice(0, 2).join(' | ') || d.cards + ' cards, ' + d.wrong.length + ' photos on which a copy still had the back of the one before');
-  s.section('with French and Japanese cards among them');
+  s.section('with French and Japanese cards among them, and some in a holder');
   for (const d of dealt.filter((x) => x.abroad)) {
-    s.check(d.habit + ': none has another card\'s back, and a Japanese one none at all', d.japan > 30 && d.wrong.length === 0, d.wrong.slice(0, 2).join(' | ') || d.cards + ' cards, ' + d.japan + ' of them Japanese');
+    s.check(d.habit + ': none has another card\'s back, whatever its language', d.japan > 30 && d.held > 15 && d.wrong.length === 0, d.wrong.slice(0, 2).join(' | ') || d.cards + ' cards, ' + d.japan + ' of them Japanese, ' + d.held + ' in a holder');
     s.check('and each of the others has its own in the end', d.without.length === 0, d.without.slice(0, 2).join(' | ') || d.cards + ' cards');
   }
   // Nothing yet to say which side comes first.
   const start = await page.evaluate(() => {
     const deal = window.__deal, run = (names) => { startAfresh(); LAST_RESULT = null; return names.map((n, i) => { const r = deal(n, i); return n + ': ' + (r.back ? (r.shownBack ? 'its own report' : 'the back of photo ' + r.back.card) : 'no back'); }); };
-    return { japan: run(['japanBack', 'japan', 'worn', 'pika']), french: run(['unknown', 'french', 'worn', 'pika', 'mint']), plain: run(['french', 'worn', 'pika', 'mint']) };
+    return { japan: run(['japanBack', 'japan', 'worn', 'pika']), twice: run(['japanOld', 'japan', 'japan', 'worn', 'pika']), table: run(['japanBack', 'empty', 'japan', 'worn', 'pika']), first: run(['japan', 'japanBack', 'pika', 'mint']), stray: run(['zard', 'japanBack', 'japan', 'worn', 'pika']),
+      french: run(['unknown', 'french', 'worn', 'pika', 'mint']), habit: run(['mint', 'zard', 'unknown', 'french', 'worn', 'pika', 'mint']), plain: run(['french', 'worn', 'pika', 'mint']), held: run(['held', 'worn', 'pika']) };
   });
-  s.check('a stack that starts with a Japanese card, back first: that is not graded by the back of the next one', start.japan[1] === 'japan: no back' && start.japan[2] === 'worn: its own report', start.japan.join(', '));
-  s.check('and a French one after a card nobody could name: its back is given to nobody, and least of all to the next card', start.french[2] === 'worn: its own report' && start.french[3] === 'pika: no back' && start.french[4] === 'pika: the back of photo 4'.replace('pika', 'mint'), start.french.join(', '));
-  s.check('while one that starts with a French card has its back joined to it as always', start.plain[1] === 'worn: the back of photo 1' && start.plain[2] === 'pika: no back' && start.plain[3] === 'mint: the back of photo 3', start.plain.join(', '));
+  const is = (list, ...want) => want.every((w, i) => w === null || list[i].replace(/^\w+: /, '') === w);
+  s.check('a stack that starts with a Japanese card, back first: that has its own back, and the blue one after it is the next card\'s', is(start.japan, null, 'the back of photo 0', 'its own report', 'the back of photo 2') && is(start.table, null, null, 'the back of photo 0', 'its own report', 'the back of photo 3') &&
+    is(start.twice, null, 'the back of photo 0', 'no back', 'its own report', 'the back of photo 3'), [start.japan, start.twice, start.table].map((l) => l.join(', ')).join(' | '));
+  s.check('or front first; and one whose back comes after an English front waits for its own', is(start.first, 'no back', 'the back of photo 1', 'no back', 'the back of photo 3') && is(start.stray, 'no back', 'its own report', 'the back of photo 1', 'its own report', 'the back of photo 3'), [start.first, start.stray].map((l) => l.join(', ')).join(' | '));
+  s.check('a French card has its back joined to it, also after a card nobody could name, and whatever side came first before', is(start.plain, 'no back', 'the back of photo 1', 'no back', 'the back of photo 3') && is(start.french, null, 'no back', 'the back of photo 2', 'no back', 'the back of photo 4') &&
+    is(start.habit, null, 'the back of photo 0', 'no back', 'no back', 'the back of photo 4', 'no back', 'the back of photo 6'), [start.plain, start.french, start.habit].map((l) => l.join(', ')).join(' | '));
+  s.check('while the back after a holder at the start of a stack may be either\'s, and is given to neither', is(start.held, 'no back', 'its own report', 'no back'), start.held.join(', '));
   s.check('no page errors', app.errors.length === 0, app.errors[0]);
 } finally {
   await browser.close();
