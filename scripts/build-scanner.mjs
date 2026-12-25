@@ -21,6 +21,7 @@ import { readFileSync, writeFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
+import { numbered, versionOf } from './page-build.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TEMPLATE = resolve(ROOT, 'scripts/scanner-template.html');
@@ -188,11 +189,11 @@ const setNames = [...new Set(corpus.cards.map((c) => c.setName))];
 const servedAt = process.env.SCANNER_URL
   ?? 'https://raw.githack.com/vincetzr/pokemon_app/claude/pokemon-card-auth-pricing-rpx6ib/docs/index.html';
 
-const out = template
+const { page: out, build } = numbered(template
   .replace('__CORPUS__', () => json)
   .replace(/__CARDCOUNT__/g, String(corpus.cards.length))
   .replace(/__BAKEDATE__/g, bakedAt)
-  .replace(/__SCANNERURL__/g, servedAt);
+  .replace(/__SCANNERURL__/g, servedAt));
 
 if (out.includes('__CORPUS__')) throw new Error('corpus placeholder not replaced');
 if (out.includes('__SCANNERURL__')) throw new Error('scanner URL placeholder not replaced');
@@ -204,6 +205,7 @@ if (!out.startsWith('<!doctype html>')) throw new Error('template lost its docty
 if (!/<meta name="viewport"/.test(out)) throw new Error('template lost its viewport meta');
 
 writeFileSync(OUT, out);
+writeFileSync(resolve(dirname(OUT), 'version.json'), versionOf(build));
 
 const sets = setNames;
 const withPrices = corpus.cards.filter((c) => c.conditions && c.conditions.rows.length > 0).length;

@@ -903,6 +903,11 @@
       Hold a Pokémon card in the frame. <span id="photo-goes">Your photo stays on this device</span>; the card’s official picture and
       today’s price are looked up to check it against.
     </p>
+    <!-- Only where the host has handed out an old copy of this page, and it was in use before that was known (see newestPage). -->
+    <div id="newer" hidden>
+      <p class="note">There is a newer version of this page. Load it when you are done with the card in hand: what is on the screen goes.</p>
+      <div class="row"><button class="ghost" id="btn-newer" type="button">Load the new version</button></div>
+    </div>
   </header>
 
   <section id="sec-camera" hidden>
@@ -16071,6 +16076,34 @@ $('btn-vision-clear').addEventListener('click', () => {
 
 renderVisionState();
 renderSurfaceState();
+
+/** The number this page was built under. The one of the newest stands in version.json beside it (scripts/page-build.mjs). */
+const BUILD = '__BUILD__';
+let IN_USE = false;
+for (const hand of ['pointerdown', 'keydown']) window.addEventListener(hand, () => { IN_USE = true; }, { capture: true, once: true, passive: true });
+
+/**
+ * Has the host handed out an old copy of this page? Then load the new one.
+ *
+ * Hosts keep copies. The one this page is served from answers with the copy it
+ * has, however old, and fetches the new one behind it: whoever opened the page
+ * after a change was shown the one of the day before. So the newest number is
+ * asked for under an address nobody has a copy of, and so is the page. One that
+ * is in use already is not taken away: there it is offered.
+ */
+async function newestPage() {
+  const number = /^[0-9a-f]{10}$/;
+  if (!number.test(BUILD) || !/^https?:$/.test(location.protocol)) return;
+  let newest = '';
+  try { newest = (await (await fetchWithin(new URL('version.json?t=' + Date.now(), location.href).href, { cache: 'no-store' }, 8000)).json()).build; } catch { return; }
+  const there = new URL(location.href);
+  // Loaded by that number already, and still an old one: the host has not got the new one yet, and would be asked for ever.
+  if (!number.test(newest) || newest === BUILD || there.searchParams.get('v') === newest) return;
+  there.searchParams.set('v', newest);
+  $('btn-newer').addEventListener('click', () => location.replace(there.href));
+  if (IN_USE) $('newer').hidden = false; else location.replace(there.href);
+}
+newestPage();
 
 // Fire and forget. Nothing awaits this: the scanner is fully usable on the
 // baked corpus from the first frame, and any extra cards simply widen what it

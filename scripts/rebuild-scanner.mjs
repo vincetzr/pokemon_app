@@ -31,10 +31,12 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { numbered, unnumbered, versionOf } from './page-build.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TEMPLATE = resolve(ROOT, 'scripts/scanner-template.html');
 const OUT = resolve(ROOT, 'docs/index.html');
+const VERSION = resolve(ROOT, 'docs/version.json');
 const CHECK = process.argv.includes('--check');
 const FORCE = process.argv.includes('--force');
 
@@ -86,7 +88,7 @@ function extract(template, built) {
 }
 
 const committedTemplate = git(['show', 'HEAD:scripts/scanner-template.html']);
-const committedPage = git(['show', 'HEAD:docs/index.html']);
+const committedPage = unnumbered(git(['show', 'HEAD:docs/index.html']));
 const values = extract(committedTemplate, committedPage);
 
 // THE GUARD. Not "does it look right" — does it reproduce the committed page exactly.
@@ -105,7 +107,7 @@ for (const t of ALL) {
     throw new Error(t + ' is new to the template, so its value cannot be recovered: run the full `npm run build:scanner`');
   }
 }
-const out = substitute(template, values);
+const { page: out, build } = numbered(substitute(template, values));
 
 // The invariants build-scanner.mjs enforces, enforced here too.
 for (const t of ALL) {
@@ -120,8 +122,12 @@ const otherCards = island != null && island !== values.__CORPUS__;
 
 if (CHECK) {
   let own = false;
-  try { own = otherCards && substitute(template, extract(template, onDisk)) === onDisk; } catch { /* not built from this template */ }
+  try { own = otherCards && numbered(substitute(template, extract(template, unnumbered(onDisk)))).page === onDisk; } catch { /* not built from this template */ }
   if (onDisk === out || own) {
+    if (!existsSync(VERSION) || readFileSync(VERSION, 'utf8') !== versionOf(numbered(onDisk).build)) {
+      console.error('docs/version.json is not that of docs/index.html — run `npm run rebuild:scanner`.');
+      process.exit(1);
+    }
     console.log('docs/index.html is up to date with scripts/scanner-template.html' + (own ? ' (with cards that are not committed yet)' : ''));
     process.exit(0);
   }
@@ -137,7 +143,8 @@ if (otherCards && !FORCE) {
 }
 
 writeFileSync(OUT, out);
+writeFileSync(VERSION, versionOf(build));
 const mb = (s) => (Buffer.byteLength(s) / 1e6).toFixed(2) + ' MB';
-console.log('Rebuilt docs/index.html from the current template (' + mb(out) + ').');
+console.log('Rebuilt docs/index.html from the current template (' + mb(out) + ', build ' + build + ').');
 console.log('  round-trip against HEAD: exact');
 console.log('  corpus island: ' + mb(values.__CORPUS__) + ', ' + values.__CARDCOUNT__ + ' cards, baked ' + values.__BAKEDATE__);

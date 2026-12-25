@@ -145,6 +145,8 @@ export async function serve({ page = PAGE } = {}) {
     if (path === '/' || path === '/index.html') file = page;
     else if (path.startsWith('/fixtures/')) file = within(FIXTURES, path.slice('/fixtures/'.length));
     else file = within(DOCS, path.slice(1));
+    // The number beside the page is that of the built one: another build of it under test would load itself again to get that.
+    if (path === '/version.json' && page !== join(DOCS, 'index.html')) file = null;
     if (!file || !existsSync(file) || !statSync(file).isFile()) {
       res.writeHead(404, { 'access-control-allow-origin': '*' });
       res.end('not found');

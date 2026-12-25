@@ -28,6 +28,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join, resolve } from 'node:path';
 import sharp from 'sharp';
 import { fingerprint } from './lib/fingerprint.mjs';
+import { numbered, versionOf } from './page-build.mjs';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const arg = (name, fallback) => { const i = process.argv.indexOf('--' + name); return i > 0 ? process.argv[i + 1] : fallback; };
@@ -85,7 +86,9 @@ for (const card of corpus.cards.filter((c) => /^base1-/.test(c.id) && (!ONLY.len
 
 // `<` is the only character that can start a closing tag inside the island.
 const json = JSON.stringify(corpus).replace(/</g, '\\u003c'), count = /(<span id="corpus-count">)[\d,]+(<\/span>)/;
-writeFileSync(PAGE, (page.slice(0, from) + json + page.slice(to)).replace(count, (_, open, close) => open + corpus.cards.length + close));
+const { page: again, build } = numbered((page.slice(0, from) + json + page.slice(to)).replace(count, (_, open, close) => open + corpus.cards.length + close));
+writeFileSync(PAGE, again);
+writeFileSync(join(ROOT, 'docs', 'version.json'), versionOf(build));
 console.log('page: ' + corpus.cards.length + ' cards, ' + dropped + ' dead fields dropped, ' + printed + ' Base Set cards given their common print; ' +
   ((to - from) / 1e6).toFixed(2) + ' MB -> ' + (json.length / 1e6).toFixed(2) + ' MB');
 if (without.length) console.log('without a picture of the common print: ' + without.join(', '));

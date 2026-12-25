@@ -8,13 +8,14 @@ how it is built and how well it does are in the [main README](../README.md).
 | | size | loaded |
 |---|---|---|
 | `index.html` | 8.6 MB, 5.1 MB compressed | first |
+| `version.json` | the number of the newest `index.html` | right after it, to see whether the host has handed out an old copy |
 | `corpus/`, `catalogue/` | 16 MB, 12 MB compressed: 20,998 more cards | in the background, once the page runs |
 | `history/` | 18 MB in 193 files | one file per card looked up |
 | `pictures/` | two pictures of the back of a card | when a photo of a back is checked |
 
 Without the folders beside it the page still works on its own 2,149 cards.
 
-`index.html` is generated. Do not edit it: edit `scripts/scanner-template.html` and run `npm run rebuild:scanner`.
+`index.html` and `version.json` are generated. Do not edit them: edit `scripts/scanner-template.html` and run `npm run rebuild:scanner`.
 
 ## Where it can be opened
 
@@ -22,7 +23,9 @@ A browser only gives a camera to a page served over **HTTPS**, and only if the p
 opened by its own address, and shows a note with that address when it finds itself in a preview pane.
 
 - **From this repository, as it is:** `https://raw.githack.com/<owner>/<repo>/<branch>/docs/index.html`. A copy just pushed can take a few minutes
-  to appear. Since late 2026 this host puts a notice with an advertisement in front of a page on the first visit: tap "Open the page".
+  to appear, and this host answers the first visit after that with the copy it had before. The page notices, and loads the new one by itself; if it is
+  in use by then, it offers to. Since late 2026 the host also puts a notice with an advertisement in front of a page on the first visit of the day:
+  tap "Open the page".
 - **GitHub Pages:** Settings → Pages → *Deploy from a branch*, then the branch and `/docs`. No notice, an address of its own, and there the page can
   remember a key for the AI inspection from one visit to the next.
 - **Any other static host.** Serve the folder as it is. Set `SCANNER_URL` to the address when running `npm run build:scanner`, so that the note above
