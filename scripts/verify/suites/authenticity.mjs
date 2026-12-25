@@ -502,11 +502,32 @@ try {
     s.check('words in a band of foil gone dark are hidden, not different', band.every((x) => !x.ref.flag && vouched(x)) && band[0].ref.parts.strip === 'hidden', band.map(brief).join('; '));
     const line = await near(altered('xy7-54', 'strip', 'swsh4-188')), unsettled = await page.evaluate(async () => {
       // The page settles a printing by its number. Not settled between two, a number that is not the first one's says nothing against the card.
-      const R = LAST_RESULT, id = identify(R.rectifiedRaw, 5), look = await lookCloser(id, 5), of = async (ties) => { const g = await referenceSignal({ image: id.image, alternate: id.alternate }, id.candidates[0], { look: { ...look, ties } }); return { flag: g.flag || null, strip: g.parts.find((p) => p.part === 'strip').state, say: g.summary }; };
-      return { alone: await of([]), tied: await of([CARDS[0]]) };
+      const R = LAST_RESULT, id = identify(R.rectifiedRaw, 5), look = await lookCloser(id, 5), of = async (ctx, picked) => { const g = await referenceSignal({ image: id.image, alternate: id.alternate }, picked ? { card: id.candidates[0].card, picked } : id.candidates[0], ctx); return { flag: g.flag || null, strip: g.parts.find((p) => p.part === 'strip').state, say: g.summary }; };
+      // The likelier of two need not be the one that was laid over the photo first, and either may be tapped.
+      const second = { ...look, card: CARDS[0], ties: [id.candidates[0].card] };
+      return { alone: await of({ look: { ...look, ties: [] } }), tied: await of({ look: { ...look, ties: [CARDS[0]] } }), second: await of({ look: second }), tapped: await of({ open: second }, true) };
     });
     s.check('another card\'s number is doubted when the printing is settled, and not while it is not: then it is the printing that is asked for', line.ref.parts.strip === 'differs' && unsettled.alone.flag === 'print' && unsettled.alone.strip === 'differs' && unsettled.tied.flag === null &&
       unsettled.tied.strip === 'hidden' && /tap the one you are holding/.test(unsettled.tied.say), JSON.stringify([unsettled.alone.strip, unsettled.tied.strip]) + ' ' + unsettled.tied.say.slice(-120));
+    s.check('whichever of the two it is held against, and when the reader taps one', [unsettled.second, unsettled.tapped].every((r) => r.flag === null && r.strip === 'hidden' && /tap the one you are holding/.test(r.say)), JSON.stringify([unsettled.second, unsettled.tapped].map((r) => [r.flag, r.strip])));
+    // The foot of the card is not in the photo: it was filled in black, and half a number line "did not match the official one".
+    const feet = [];
+    for (const [id, from] of [['xy7-54', 0.965], ['swsh45-18', 0.94], ['swsh45-18', 0.965]]) {
+      await near(cardImage(id));
+      feet.push([id, ...await page.evaluate(async (from) => {
+        const R = LAST_RESULT, src = R.rectifiedRaw, out = [];
+        for (const alpha of [255, 0]) {
+          const d = new Uint8ClampedArray(src.data);
+          for (let i = Math.floor(from * src.height) * src.width * 4; i < d.length; i += 4) { d[i] = d[i + 1] = d[i + 2] = 0; d[i + 3] = alpha; }
+          const cut = new ImageData(d, src.width, src.height), g = await referenceSignal({ image: cut, alternate: rotate180(cut) }, { card: R.referenceCard, picked: true }, { subject: 'card' });
+          out.push(g.flag || 'fine');
+        }
+        // And that is how it is marked where a card is cut out over the edge of its photo.
+        const paper = new ImageData(new Uint8ClampedArray(400 * 400 * 4).fill(200), 400, 400), over = rectifyCard(paper, [{ x: 50, y: 50 }, { x: 350, y: 50 }, { x: 350, y: 470 }, { x: 50, y: 470 }], 300, 420);
+        return [...out, over.data[(300 * 300 + 150) * 4 + 3], over.data[(400 * 300 + 150) * 4 + 3]];
+      }, from)]);
+    }
+    s.check('nor is a card doubted for the part of it that is not in the photo', feet.every(([, black, clear, inside, outside]) => black === 'print' && clear === 'fine' && inside === 255 && outside === 0), JSON.stringify(feet));
     s.check('no page errors', app.errors.length === 0, app.errors[0]);
     await app.close();
   });

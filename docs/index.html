@@ -2629,9 +2629,9 @@ function rectifyCard(source, corners, outWidth, outHeight) {
       const sx = (H[0] * x + H[1] * y + H[2]) / denom;
       const sy = (H[3] * x + H[4] * y + H[5]) / denom;
       const o = (y * outWidth + x) * 4;
-      dst[o + 3] = 255;
-
+      // What the photo does not show stays empty: black, and clear (layPhoto).
       if (sx < 0 || sy < 0 || sx >= sw - 1 || sy >= sh - 1) continue;
+      dst[o + 3] = 255;
 
       const x0 = Math.floor(sx), y0 = Math.floor(sy);
       const fx = sx - x0, fy = sy - y0;
@@ -3455,6 +3455,11 @@ function layPhoto(rect) {
   for (let i = 0, j = 0; i < n; i++, j += 3) {
     full[i] = 0.299 * rgb[j] + 0.587 * rgb[j + 1] + 0.114 * rgb[j + 2];
     if (Math.min(rgb[j], rgb[j + 1], rgb[j + 2]) > 246) blown[i] = 1;
+  }
+  // Nor can what lies past the edge of the photo be read: half a number line that was not in it "did not match the official one".
+  for (let y = 0, i = 0; y < LAY_H; y++) {
+    const from = Math.floor((y + 0.5) * rect.height / LAY_H) * rect.width;
+    for (let x = 0; x < LAY_W; x++, i++) if (!rect.data[(from + Math.floor((x + 0.5) * rect.width / LAY_W)) * 4 + 3]) blown[i] = 1;
   }
   const half = halved(full, LAY_W, LAY_H);
   return { rgb, levels: [full, half, halved(half, LAY_W >> 1, LAY_H >> 1)], blown };
@@ -5334,6 +5339,9 @@ function comparable(candidate) {
 /** The largest a stamp gets, as shares of the card: "Pokémon Center" is 0.33 by 0.05. */
 const STAMP_SIZE = { w: 0.42, h: 0.16 };
 
+/** Is this one of the printings that the photo did not tell apart? */
+const amongTied = (look, card) => !!look && !!look.confirmed && (look.ties || []).length > 0 && [look.card, ...look.ties].some((c) => family(c) === family(card));
+
 /**
  * One place that is not on the picture, on a card that was also sold with
  * something stamped on it: { part, where, labels }, the stamps it was sold with
@@ -5428,7 +5436,8 @@ async function referenceSignal(readings, candidate, ctx) {
   const { parts, colour, colourOff, colourState, words, check, layer } = found;
   // Not settled between printings, the number line is the very thing they differ by: that it is not this one's says nothing yet.
   const line = parts.find((p) => p.part === 'strip');
-  if (ctx.ruledOut || (look && (look.ties || []).length && line.state === 'differs')) Object.assign(line, { state: 'hidden', where: [], small: false, unsettled: true });
+  // Whichever of them it is held against: a Pikachu whose number the photo had cut through was doubted for it by the likelier of its two printings.
+  if (ctx.ruledOut || (line.state === 'differs' && amongTied(ctx.look || ctx.open, card))) Object.assign(line, { state: 'hidden', where: [], small: false, unsettled: true });
   const stamp = await stampOn(card, parts);
   const differs = parts.filter((p) => p.state === 'differs'), hidden = parts.filter((p) => p.state === 'hidden');
   const matched = parts.filter((p) => p.state === 'match');
@@ -7745,7 +7754,7 @@ function rotate180(img) {
     out.data[j] = img.data[k];
     out.data[j + 1] = img.data[k + 1];
     out.data[j + 2] = img.data[k + 2];
-    out.data[j + 3] = 255;
+    out.data[j + 3] = img.data[k + 3];
   }
   return out;
 }
@@ -8077,7 +8086,7 @@ async function followPick(result, card) {
     // Back at the card the report opened with, it is the comparison it opened with: made again without that one's frame it can come out worse.
     // And of a printing that the number has ruled out the number line is not said to match, as every other part of its picture does.
     const ruledOut = settledMatch(result) && ((result.look && result.look.rivals) || []).some((r) => r.byStrip && family(r.card) === family(card));
-    ref = result.firstReference && family(result.firstCompared) === family(card) ? result.firstReference : await referenceSignal(result.readings, { card, picked: true }, { subject: result.subject, ruledOut });
+    ref = result.firstReference && family(result.firstCompared) === family(card) ? result.firstReference : await referenceSignal(result.readings, { card, picked: true }, { subject: result.subject, ruledOut, open: settledMatch(result) ? null : result.look });
   } catch {
     ref = { ...abstain('reference', 'Comparison with the official picture', REFERENCE_WEIGHT, 'error', 'The comparison with the official picture of ' +
       card.name + ' could not be made.'), whyShort: 'could not be made' };
@@ -16383,7 +16392,7 @@ renderVisionState();
 renderSurfaceState();
 
 /** The number this page was built under. The one of the newest stands in version.json beside it (scripts/page-build.mjs). */
-const BUILD = '42572c6b72';
+const BUILD = 'b2751840a6';
 let IN_USE = false;
 for (const hand of ['pointerdown', 'keydown']) window.addEventListener(hand, () => { IN_USE = true; }, { capture: true, once: true, passive: true });
 

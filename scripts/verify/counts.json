@@ -1,10 +1,11 @@
 {
-  "authenticity": 147,
+  "authenticity": 149,
   "camera-fixes": 11,
   "catalogue": 25,
-  "framing": 44,
-  "grading": 134,
+  "framing": 47,
+  "grading": 137,
   "grading-sides": 33,
+  "japanese": 9,
   "matching": 33,
   "orientation": 19,
   "pairing": 24,
@@ -14,7 +15,7 @@
   "report-ui": 62,
   "retakes": 22,
   "smoke": 13,
-  "stacks": 18,
+  "stacks": 19,
   "summary": 75,
   "viewfinder": 49
 }
