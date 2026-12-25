@@ -1315,6 +1315,14 @@
 <script>
 'use strict';
 
+/**
+ * Loaded by its commit, past every copy that its host keeps (newestPage), the
+ * page goes by its plain address again. That is the one to keep, and the one
+ * the files beside it are asked for under.
+ */
+const BY_COMMIT = new URLSearchParams(location.search).get('at');
+if (BY_COMMIT) try { history.replaceState(null, '', BY_COMMIT); } catch { /* not an address on this host */ }
+
 /* ===================================================================
    The corpus: real catalogue, price and descriptor data, baked in.
    =================================================================== */
@@ -16412,19 +16420,31 @@ for (const hand of ['pointerdown', 'keydown']) window.addEventListener(hand, () 
  *
  * Hosts keep copies. The one this page is served from answers with the copy it
  * has, however old, and fetches the new one behind it: whoever opened the page
- * after a change was shown the one of the day before. So the newest number is
- * asked for under an address nobody has a copy of, and so is the page. One that
- * is in use already is not taken away: there it is offered.
+ * after a change was shown the one of the day before. It does the same with the
+ * number beside the page, and whatever is added to an address it leaves out of
+ * account. So there the number is GitHub's own, and the new page is loaded by
+ * its commit, an address nobody has a copy of (BY_COMMIT). One that is in use
+ * already is not taken away: there the new one is offered.
  */
 async function newestPage() {
-  const number = /^[0-9a-f]{10}$/;
-  if (!number.test(BUILD) || !/^https?:$/.test(location.protocol)) return;
-  let newest = '';
-  try { newest = (await (await fetchWithin(new URL('version.json?t=' + Date.now(), location.href).href, { cache: 'no-store' }, 8000)).json()).build; } catch { return; }
-  const there = new URL(location.href);
-  // Loaded by that number already, and still an old one: the host has not got the new one yet, and would be asked for ever.
-  if (!number.test(newest) || newest === BUILD || there.searchParams.get('v') === newest) return;
-  there.searchParams.set('v', newest);
+  const number = /^[0-9a-f]{10}$/, here = new URL(location.href), at = here.hostname === 'raw.githack.com' && /^\/([^/]+\/[^/]+)\/(.+)\/docs\/index\.html$/.exec(here.pathname);
+  // The address of one commit is that version's for good.
+  if (BY_COMMIT || !number.test(BUILD) || !/^https?:$/.test(here.protocol) || (at && /^[0-9a-f]{7,40}$/.test(at[2]))) return;
+  let newest = '', commit = '';
+  try { newest = (await (await fetchWithin(new URL('version.json?t=' + Date.now(), at ? 'https://raw.githubusercontent.com' + here.pathname : here).href, { cache: 'no-store' }, 8000)).json()).build; } catch { return; }
+  if (!number.test(newest) || newest === BUILD) return;
+  if (at) try { commit = (await (await fetchWithin('https://api.github.com/repos/' + at[1] + '/commits/' + at[2], { headers: { accept: 'application/vnd.github.sha' } }, 8000)).text()).trim(); } catch { /* then by the number */ }
+  const there = new URL(here), known = here.searchParams.get('v') === newest;
+  there.searchParams.delete('v');
+  if (/^[0-9a-f]{40}$/.test(commit)) {
+    const plain = there.pathname + there.search;
+    there.pathname = '/' + at[1] + '/' + commit + '/docs/index.html';
+    there.search = '?at=' + encodeURIComponent(plain);
+  } else {
+    // Loaded by that number already, and still an old one: the host has not got the new one yet, and would be asked for ever.
+    if (known) return;
+    there.searchParams.set('v', newest);
+  }
   $('btn-newer').addEventListener('click', () => location.replace(there.href));
   if (IN_USE) $('newer').hidden = false; else location.replace(there.href);
 }

@@ -7,7 +7,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DOCS, launch, openApp, scan, serve, suite, waitForApp } from '../lib.mjs';
+import { DOCS, launch, openApp, scan, serve, serveAt, suite, waitForApp } from '../lib.mjs';
 import { photo } from '../fixtures.mjs';
 
 const s = suite('smoke');
@@ -61,6 +61,29 @@ try {
   s.check('one that finds another number there loads the new page, past any copy, and does not go on doing so when that is an old one too', stale.after.join() === ',?v=0123456789' && !stale.offered && !stale.errors.length, stale.after.map((q) => q || 'plain').join(' then '));
   s.check('one that is in use by then is left alone, and offers it', busy.before.join() === '' && busy.before.length === 1 && busy.offered && busy.after.join() === ',?v=0123456789', JSON.stringify(busy));
   s.check('and where there is no number beside it, nothing happens', none.after.length === 1 && !none.offered && !none.errors.length, JSON.stringify(none));
+
+  // Where this page is served, whatever is added to an address changes nothing: the number beside the page was as old a copy as the page, and so was the page asked for by it.
+  const COMMIT = 'c0ffee'.padEnd(40, '0'), HOST = 'https://raw.githack.com/someone/pokemon_app/', PLAIN = HOST + 'claude/a-branch/docs/', open = { 'access-control-allow-origin': '*' };
+  const hosted = async ({ from = PLAIN, number = '0123456789', commit = COMMIT } = {}) => {
+    const asked = [], loads = [], files = [];
+    const a = await openApp(browser, server, { origin: from, shards: true, beforeLoad: async (page, ctx) => {
+      await serveAt(ctx, HOST + COMMIT + '/docs/', server);
+      page.on('request', (r) => (r.isNavigationRequest() ? loads : files).push(r.url()));
+      await ctx.route(/^https:\/\/raw\.githubusercontent\.com\//, (route) => { asked.push(route.request().url().split('?')[0]); return route.fulfill({ status: 200, headers: open, contentType: 'application/json', body: JSON.stringify({ build: number }) }); });
+      await ctx.route(/^https:\/\/api\.github\.com\//, (route) => { asked.push(route.request().url()); return route.fulfill({ status: commit ? 200 : 403, headers: open, contentType: 'text/plain', body: commit || '{"message":"API rate limit exceeded"}' }); });
+    } });
+    await a.page.waitForTimeout(900);
+    await waitForApp(a.page);
+    const out = { asked, loads: loads.map((u) => u.replace(HOST, '')), files: files.filter((u) => /githack/.test(u)), at: a.page.url(), errors: a.errors.slice() };
+    await a.close();
+    return out;
+  };
+  const passed = await hosted(), current = await hosted({ number: own.build }), pinned = await hosted({ from: HOST + COMMIT + '/docs/' }), refused = await hosted({ commit: '' });
+  const page = 'claude/a-branch/docs/index.html', number = 'https://raw.githubusercontent.com/someone/pokemon_app/claude/a-branch/docs/version.json';
+  s.check('on that host it asks GitHub for the newest number, and loads the new page by its commit', passed.asked.join() === number + ',https://api.github.com/repos/someone/pokemon_app/commits/claude/a-branch' && passed.loads.join() === page + ',' + COMMIT + '/docs/index.html?at=' + encodeURIComponent('/someone/pokemon_app/' + page) && !passed.errors.length, JSON.stringify([passed.asked, passed.loads, passed.errors]));
+  s.check('which goes by the plain address from then on, and asks for the files beside it there', passed.at === PLAIN + 'index.html' && passed.files.length > 0 && passed.files.every((u) => u.startsWith(PLAIN)), passed.at + ', ' + passed.files.length + ' files');
+  s.check('the newest one stays, and so does one opened by its commit, without asking', current.loads.join() === page && current.asked.join() === number && pinned.loads.join() === COMMIT + '/docs/index.html' && !pinned.asked.length, JSON.stringify([current.loads, current.asked, pinned.loads, pinned.asked]));
+  s.check('and where GitHub does not say which commit that is, it is asked for by its number, once', refused.loads.join() === page + ',' + page + '?v=0123456789' && !refused.errors.length, JSON.stringify(refused.loads));
 
   s.section('isolation');
   s.check('no request left the machine', app.net.blocked.length === 0, app.net.blocked.slice(0, 3).join(' '));
