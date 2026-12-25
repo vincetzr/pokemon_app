@@ -21,9 +21,16 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { GENERATED_DIR, isVisible, launch, liveRecord, openApp, openDetails, scan, serve, setAside, suite, textOf } from '../lib.mjs';
-import { cardBack, covered, photo, priceArchive, priceToday, wornCard } from '../fixtures.mjs';
+import { bareTable, cardBack, covered, photo, priceArchive, priceToday, wornCard } from '../fixtures.mjs';
 
 const s = suite('report-flow');
+
+/** A picture of one pixel by one: it opens, and there is nowhere in it to look for a card. */
+function onePixel() {
+  const file = join(GENERATED_DIR, 'one-pixel-v1.png');
+  if (!existsSync(file)) writeFileSync(file, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+  return file;
+}
 
 /** A file picked as a photo that is not an image. */
 function notAPhoto() {
@@ -415,6 +422,12 @@ try {
   const failed = await scan(page, notAPhoto());
   const at = await place(page), quiet = !await isVisible(page, '#sec-progress');
   s.check('a file that is no photo says so, with nothing still turning and no report under it', failed.outcome === 'error' && failed.error.length > 10 && at === 'error' && quiet && !await isVisible(page, '#results'), failed.error);
+  const dot = await scan(page, onePixel());
+  s.check('nor does a picture of a single pixel, which has nowhere to look for a card, keep it turning', dot.outcome === 'error' && /1 by 1 pixels/.test(dot.error) && !await isVisible(page, '#sec-progress'), dot.outcome + ': ' + dot.error);
+  await page.evaluate(() => { window.__byCard = frameByCard; frameByCard = async () => { throw new Error('no such luck'); }; });
+  const bare = await scan(page, await bareTable('dark'), { frame: 'stop' });
+  s.check('and when looking for the frame fails, the reader is given it to set', bare.outcome === 'aligner' && !await isVisible(page, '#sec-progress'), bare.outcome);
+  await page.evaluate(() => { frameByCard = window.__byCard; closeAligner(); });
   const front = await report(page, pika);
   s.check('and the scan after it is a report like any other', !!front && front.name === 'Pikachu' && await place(page) === 'report', front && front.name);
   s.check('the back is carried over to the card scanned next, and said to be from the photo before',

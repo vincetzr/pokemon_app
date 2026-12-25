@@ -43,7 +43,7 @@
  * Every reading is written to test-results/verify/pictures.json.
  */
 import { artefact, launch, openApp, scan, serve, setAside, suite, textOf } from '../lib.mjs';
-import { cachedPicture, cardImage, DEGRADATIONS, FIXTURE_CARDS, installDegrade, lit, photo, reverseHolo, rng, scanOf, wornFoil } from '../fixtures.mjs';
+import { altered, cachedPicture, cardImage, DEGRADATIONS, FIXTURE_CARDS, installDegrade, lamp as spot, lit, photo, reverseHolo, rng, scanOf, shining, wornFoil } from '../fixtures.mjs';
 
 const s = suite('pictures');
 
@@ -307,6 +307,21 @@ try {
   const stamped = twins.find((r) => r.card === 'bw2-95'), reprinted95 = stamped.look.rivals.find((x) => x.id === 'bw10-83');
   s.check('and the number outranks everything else: Pokémon Catcher 95/98 is itself, though the picture of it wears a stamp and that of 83/101 does not',
     right(stamped) && !!reprinted95 && reprinted95.margin > 0.1 && reprinted95.overall < -0.1, reprinted95 && 'by the number ' + fx(reprinted95.margin) + ' for it, by the whole card ' + fx(reprinted95.overall));
+  // An Infernape in soft photos was settled as the other set's, six tenths of a standard error ahead; with a lamp on the number it and two more were, by the
+  // yellow of the two scans' borders, and the Catcher by a stamp that only one publisher's picture of it has.
+  const thin = [];
+  for (const [id, how] of [['sm5-23', 'soft'], ['sm5-23', 'small'], ['sm5-23', 'lamp'], ['sm9-133', 'lamp'], ['sm5-61', 'lamp'], ['bw2-95', 'lamp']]) {
+    const source = how === 'lamp' ? await lit(id + '-foot', await scanOf(id), spot('number')) : await scanOf(id);
+    thin.push({ ...await report(page, id + ', ' + how, await photo(id, { source, bg: 'cloth', ...{ soft: { fill: 0.5, blur: 5 }, small: { fill: 0.35, blur: 3, angle: 4 }, lamp: { fill: 0.62 } }[how] })), card: id, how });
+  }
+  s.check('a reprint is never settled by less than the photo shows: soft, small or with a lamp on its number it is the right one, or it is asked', thin.every((r) => right({ ...r, named: r.card }) || (!r.settled && r.look.ties.concat(r.top).includes(r.card))) && thin.slice(0, 2).every((r) => r.settled),
+    thin.map((r) => r.card + ' ' + r.how + (r.settled ? ' ' : ' asked, ') + r.top).join('; '));
+  // Tapped all the same, the other printing is not said to match: the page has just ruled it out by its number.
+  await report(page, 'swsh45-18, and its reprint tapped', await shoot('swsh45-18'));
+  await page.click('#candidates .cand:has-text("Rebel Clash")');
+  await page.waitForFunction(() => !referenceOf(LAST_RESULT).pending, null, { timeout: 20000 });
+  const wrongOne = await textOf(page, '#sum-what');
+  s.check('and the other printing of a settled card, tapped in the list, is taken for it but not said to match: its number is not the one in the photo', /^You picked this one\. But the number line in your photo looks like that of Shining Fates 18: check it on your card\.$/.test(wrongOne), wrongOne);
   const kin = await page.evaluate((ids) => Object.fromEntries(ids.map((id) => [id, twinsOf(CARDS.find((c) => c.id === id)).map((c) => c.id).sort()])),
     ['base1-4', 'base4-4', 'base6-3', 'swsh45-18', 'swsh2-35', ENGLISH, JAPANESE, 'sm12-241', 'xy7-54']);
   s.check('a card\'s reprints are known from the build itself, both ways round, and a card without any has none',
@@ -321,6 +336,26 @@ try {
   const lit13 = await report(page, 'base3-5, its foil like that of its reprint', await photo('base3-5', { source: await wornFoil('base3-5', 'base6-11'), fill: 0.8, bg: 'dark' }));
   const real13 = await textOf(page, '#sum-real');
   s.check('of that card the report says what it could check and what it could not, once', lit13.settled && lit13.top === 'base3-5' && lit13.hidden.includes('art') && /the number are this card's\. The artwork could not be made out/.test(lit13.what) && /^Not checked\. Light on its foil hides/.test(real13), lit13.what + ' | ' + real13);
+  // The comparison made again, without the frame the first was made in, said the photo and the picture did not line up.
+  const what13 = () => page.evaluate(() => document.getElementById('sum-what').textContent + ' | ' + document.getElementById('sum-real').textContent), first13 = await what13();
+  const tap13 = async (n) => { await page.evaluate((n) => document.querySelectorAll('#candidates .cand')[n].click(), n); await page.waitForFunction(() => !referenceOf(LAST_RESULT).pending, null, { timeout: 20000 }); };
+  await tap13(1);
+  const other13 = await what13();
+  await tap13(0);
+  const again13 = await what13();
+  s.check('and says the same again when another card has been tapped and then this one', other13 !== first13 && again13 === first13, again13.slice(0, 200));
+  // The words over "Is it real?" and the words in it, about a card with another's name on it whose number is under a lamp, and about a number that is only not legible.
+  await report(page, 'swsh45-18 with another name, its number under a lamp', await photo('swsh45-18', { source: await lit('swsh45-18-altered-foot', await altered('swsh45-18', 'name', 'swsh4-188'), spot('number')), bg: 'cloth', fill: 0.62 }));
+  const forged = await what13(), dim = await page.evaluate(() => {
+    const top = LAST_RESULT.candidates[0], line = (referenceOf(LAST_RESULT).parts || []).find((p) => p.part === 'strip'), was = [top.probability, LAST_RESULT.look.ties, LAST_RESULT.look.number, line.state], out = [];
+    Object.assign(top, { probability: 0.49 }); Object.assign(LAST_RESULT.look, { ties: [], number: false });
+    for (const state of ['hidden', 'differs']) { line.state = state; renderSummary(LAST_RESULT, null); out.push(document.getElementById('sum-what').textContent); }
+    [top.probability, LAST_RESULT.look.ties, LAST_RESULT.look.number, line.state] = was;
+    renderSummary(LAST_RESULT, chosenCard(LAST_RESULT));
+    return out;
+  });
+  s.check('a name that is not the card\'s is not called this card\'s wording because the printing is still open', /The name is not: see “Is it real\?”\. It was printed more than once/.test(forged) && /Look closer\. The name line does not match/.test(forged), forged.slice(0, 260));
+  s.check('and a number that could not be read is not said to look like another\'s', /could not be read clearly/.test(dim[0]) && /does not look like it/.test(dim[1]), dim.join(' | '));
   const bulbasaur = await askBulbasaur;
   s.check('another picture of the same Pokémon under the next number of the set is no printing of it, its own number legible or not', bulbasaur.every((r) => right(r) && ![...r.look.ties, ...r.look.rivals.map((x) => x.id)].includes('ecard1-95')), bulbasaur.map(tag).join('; '));
   const votes = await page.evaluate(async ({ url, v }) => {
@@ -396,6 +431,18 @@ try {
   s.check('a card in German, Italian, Portuguese or Spanish is another language\'s though its name be spelled as in English: neither doubted, nor given the English price', abroad.every((r) => r.foreign && !r.settled && /in another language/.test(r.name) && !/Look closer/.test(r.real) && !/\$\d/.test(r.worth)),
     abroad.map((r) => r.tongue + ' ' + r.top + ': ' + r.real.slice(0, 40)).join('; '));
   s.check('the frame of one is put right by the English picture as an English card\'s is, whichever printing\'s that is: the German Pikachu had lost its border', abroad[0].reframed && abroad[0].top === 'sv3pt5-25', abroad[0].top + (abroad[0].reframed ? ', put right' : ', as it was found'));
+  // French ones of 1999. The Legendary Collection pictures are held to less of their text, for the foil that lies over it, and took these in; and a Trainer has
+  // the word TRAINER where other cards have their name, with its title under that.
+  const french = [];
+  for (const n of ['16', '58', '79', '91']) {
+    const r = await report(page, 'base1-' + n + ' in fr', await photo('base1-' + n + '-fr', { source: await cachedPicture('https://assets.tcgdex.net/fr/base/base1/' + n + '/high.webp'), bg: 'cloth', fill: 0.62 }));
+    french.push({ ...r, n, ...await page.evaluate(() => ({ real: document.getElementById('sum-real').textContent, worth: document.getElementById('sum-worth').textContent })) });
+  }
+  s.check('nor a French one of the first set: a Zapdos is not its reprint of 2002, and a Trainer has a title of its own', french.every((r) => r.foreign && !r.settled && !/Look closer/.test(r.real) && !/\$\d/.test(r.worth)),
+    french.map((r) => r.n + ' ' + r.top + (r.foreign ? '' : ' as English') + ': ' + r.real.slice(0, 40)).join('; '));
+  // Its published English picture is a drawing, the Japanese one a scan with the shine of the foil on it, which every photo of the card has too.
+  const pidgey = await report(page, 'sv3-207 with the shine on it', await photo('sv3-207-shining', { source: await shining('sv3-207', await productPicture('509955'), await productPicture('567072'), [[0, 0.105], [0.62, 0.69], [0.845, 1]]), bg: 'dark', fill: 0.62 }));
+  s.check('an English card with the shine of its foil is not the Japanese one whose picture shows that: its name and its number say which', pidgey.settled && pidgey.top === 'tcg-509955' && !pidgey.foreign, pidgey.top + (pidgey.settled ? ', settled' : ', open') + ' ' + pidgey.set);
   // Two Japanese Trainers this build is not to know. TRAINER is all there is in their name line, in English too. One was another language's at the top and doubted
   // below it, by another publisher's picture; the other was settled as its reprint in Evolutions, by a number half made out where it has none.
   const trainers = ['tcg-575619', 'tcg-575639'], elsewhere = await openApp(browser, server, { shards: true }), unknown = [];

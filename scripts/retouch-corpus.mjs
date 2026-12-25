@@ -56,10 +56,13 @@ if (lone && !corpus.cards.some((c) => c.id === other)) {
   const sold = ([productId, amount]) => ({ headline: { amount, currency: 'USD', source: 'tcgplayer', asOf: APART.asOf },
     conditions: { productId, variant: APART.variant, rows: [], fetchedAt: APART.asOf + 'T00:00:00.000Z' } });
   // `of`: which card it is a version of, for a list of those (docs/catalogue/alias.json) made before it was here.
-  corpus.cards.splice(corpus.cards.indexOf(like) + 1, 0, { ...lone, id: other, of: lone.id, setName: like.setName, setId: like.setId, rarity: like.rarity, artist: null,
+  corpus.cards.splice(corpus.cards.indexOf(like) + 1, 0, { ...lone, id: other, of: lone.id, setName: like.setName, setId: like.setId, artist: null,
     variants: [APART.variant], ...sold(APART.shadowless) });
   Object.assign(lone, sold(APART.common));
 }
+// A holo like the other fifteen of its set, by the name that set's records have for it.
+const holo = corpus.cards.find((c) => c.setName === 'Base Set (Shadowless)' && c.number === '4'), late = corpus.cards.find((c) => c.id === other);
+if (late && holo) late.rarity = holo.rarity;
 
 mkdirSync(IMAGES, { recursive: true });
 let printed = 0;

@@ -11,6 +11,7 @@
  * comes after it belongs to the card before it. The same for a pile: what was
  * found and chosen stays with its card, also when that was left half read.
  */
+import { readFileSync } from 'node:fs';
 import { launch, openApp, scan, serve, setAside, suite } from '../lib.mjs';
 import { bareTable, cardImage, lamp, lit, photo, scanOf } from '../fixtures.mjs';
 import { grades, made } from '../grades.mjs';
@@ -64,6 +65,18 @@ try {
   const blur = await page.evaluate(() => document.getElementById('sum-name').textContent), whole = await look(worn), clean3 = await look(pika);
   s.check('a back too blurred to be known for one is not a card of its own: the next photo of it goes to the card before', blur === 'Not settled' && whole.name === 'Charizard' && whole.est.level < 5 && !clean3.back, blur + ', then ' + whole.name + ' ' + psa(whole));
 
+  // The camera's own way in, where nobody has framed anything: of a bare dark table it had an outline, 252 pixels by 3,016, and that was taken for a card.
+  await fresh();
+  const live = (file) => page.evaluate(async (b64) => {
+    Object.assign(ALIGN, { source: null, detected: null, corners: null, moved: false, autoFramed: false });
+    const source = imageDataFromImg(await __verify.image('data:image/jpeg;base64,' + b64)), result = await analyzeSource(source, undefined, { ...captureRegion(source), discardIf: null });
+    result.capture = { how: 'manual', trackWidth: source.width, retries: 0 };
+    showScan(result);
+    return document.getElementById('sum-name').textContent;
+  }, readFileSync(file.file || file).toString('base64'));
+  const seen5 = [await live(zard), await live(nothing), await live(worn)], live5 = await settled().then(() => state(), () => state());
+  s.check('nor does a shot of the bare table with the live camera', seen5[0] === 'Charizard' && seen5[1] === 'No card found' && live5.name === 'Charizard' && live5.from === 'after' && !!live5.est && live5.est.level < 5, seen5.join(', ') + ' ' + psa(live5));
+
   s.section('a front photographed again');
   await fresh();
   const again1 = [];
@@ -76,7 +89,12 @@ try {
   await page.click('#grade-flaws [data-key="creases-1"]');
   await page.click('#price-conditions .chip:has-text("Heavily Played")');
   const clearer = await look(zard), kept8 = await page.evaluate(() => LAST_RESULT.back && LAST_RESULT.back.from + ' ' + WORTH.condition);
-  s.check('without the lamp that lay on its number, it keeps the back, the answers and the shape chosen for the price', kept8 === 'kept HP' && !!clearer.est && await tapped() === 'creases-1' && /Its back is the one you scanned earlier/.test(clearer.sum), kept8 + ', ' + psa(clearer));
+  const said8 = await page.evaluate(() => { const p = document.getElementById('sum-taken'); return p.hidden ? '' : p.textContent; }), answers8 = await tapped();
+  await page.click('#btn-other-copy');
+  const after8 = await page.evaluate(() => WORTH.condition + ' ' + !!LAST_RESULT.back + ' ' + document.getElementById('sum-taken').hidden), none8 = await tapped(), mine8 = await look(mint);
+  s.check('and says so, for another copy of the card looks the same: with a tap it starts afresh, and gets its own back', /Taken for the card in the photo before: what you said of that one is kept\./.test(said8) && answers8 === 'creases-1' && after8 === 'NM false true' && none8 === '' &&
+    mine8.name === 'Charizard' && mine8.from === 'after' && mine8.est.level > 8, said8 + ' | ' + after8 + ', then ' + psa(mine8));
+  s.check('without the lamp that lay on its number, it keeps the back, the answers and the shape chosen for the price', kept8 === 'kept HP' && !!clearer.est && answers8 === 'creases-1' && /Its back is the one you scanned earlier/.test(clearer.sum), kept8 + ', ' + psa(clearer));
   await fresh();
   await look(zard);
   await turned(worn);
@@ -90,6 +108,13 @@ try {
   const sureOnce = await page.evaluate(() => settledMatch(LAST_RESULT) + ' ' + !!LAST_RESULT.quality.tooBlurry), hidden = await look(await photo('swsh45-18', { source: await lit('swsh45-18-foot', cardImage('swsh45-18'), lamp('number')), bg: 'dark', fill: 0.62 }));
   const which = await page.evaluate(() => ({ settled: settledMatch(LAST_RESULT), chosen: (chosenCard(LAST_RESULT) || {}).id, what: document.getElementById('sum-what').textContent, next: document.getElementById('sum-next').textContent }));
   s.check('and which printing it is, where only the first of the two photos shows that', sureOnce === 'true true' && !which.settled && which.chosen === 'swsh45-18' && hidden.est && /the last photo of it showed/.test(which.what) && !/tap/i.test(which.what + which.next), sureOnce + ' | ' + which.chosen + ' ' + which.what);
+  await fresh();
+  await look(await made('base1-58', { blur: 3 }));
+  await page.click('#price-printings .chip:has-text("1st Edition")');
+  await page.click('#price-conditions .chip:has-text("Heavily Played")');
+  await look(pika);
+  const stamped9 = await page.evaluate(() => LAST_RESULT.look.stamp + ' ' + WORTH.condition + ' ' + ((worthOffer() || {}).printing || '') + ' ' + document.getElementById('sum-taken').hidden);
+  s.check('one said to have the 1st Edition stamp and one without it are two copies', /^no NM (?!1st)\S.* true$/.test(stamped9), stamped9);
   await fresh();
   await look(await made('base1-58', { blur: 3 }));
   await look(worn);

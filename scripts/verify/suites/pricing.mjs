@@ -312,6 +312,15 @@ try {
   s.check('and its Shadowless print is priced apart, and looked for by name among the copies sold', reads(p.now, sooner) && sooner > 2 * starter && p.link.endsWith('/107004') &&
     /shadowless 1st edition/i.test(await page.evaluate(() => decodeURIComponent([...document.querySelectorAll('#price-foot a')].find((a) => /ebay/.test(a.href)).href))), p.now + ' ' + p.what);
 
+  // Cardmarket's trend is of the copies without the stamp, and this card has none: there it is the stamped one's. The database had 12.56 for it.
+  const trend8 = await page.evaluate(() => {
+    const was = [WORTH.europe, WORTH.at], said = WORTH.offers.map((o, i) => { Object.assign(WORTH, { europe: { plain: 12.56, foil: null }, at: i }); renderWorth(LAST_RESULT); return (o.label || o.printing) + ' ' + (/€12\.56/.test(document.getElementById('price-facts').textContent) ? 'euros' : 'none'); });
+    [WORTH.europe, WORTH.at] = was;
+    renderWorth(LAST_RESULT);
+    return { said: said.sort(), rarities: [...new Set(CARDS.filter((c) => c.setName === 'Base Set (Shadowless)' && parseInt(c.number, 10) <= 16).map((c) => c.rarity))] };
+  });
+  s.check('the euros are given for its common print, though that has the stamp, and not for the Shadowless one; and both are holos', trend8.said.join() === '1st Edition Holofoil euros,Shadowless none' && trend8.rarities.join() === 'Holo Rare', trend8.said.join(', ') + ' | ' + trend8.rarities.join());
+
   p = await pick('charizard shadowless', 'Shadowless');
   s.check('a version the reader picked is the one shown first: Shadowless, and not its 1st Edition',
     on(p.printings) === 'Shadowless' && reads(p.now, shadowless) && p.top === p.now, names(p.printings) + ' | ' + p.what);

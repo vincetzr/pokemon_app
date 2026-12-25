@@ -708,6 +708,24 @@ export async function wornFoil(id, twin, { hidden = false } = {}) {
 }
 
 /**
+ * A card that is artwork all over, as a photo sees it: with the shine of its
+ * foil. Its own published picture is a drawing without any, and that of the
+ * same card in another language a scan with it, so the artwork is taken from
+ * that one and the words, in `bands` of the card's height, from its own.
+ */
+export async function shining(name, own, other, bands) {
+  return cached(keyOf('shining-' + name, { own: relative(FIXTURES, own), other: relative(FIXTURES, other), bands, v: 1 }) + '.png', async (out) => {
+    const { width: W, height: H } = await sharp(own).metadata(), layers = [];
+    for (const [from, to] of bands) {
+      const top = Math.round(from * H), height = Math.min(H, Math.round(to * H)) - top;
+      layers.push({ input: await sharp(own).removeAlpha().extract({ left: 0, top, width: W, height }).png().toBuffer(), left: 0, top });
+    }
+    const base = await sharp(other).removeAlpha().resize({ width: W, height: H, fit: 'fill' }).png().toBuffer();
+    await sharp(base).composite(layers).png().toFile(out);
+  });
+}
+
+/**
  * The bottom left corner of a card of 2023 or later as its reverse holo prints
  * it, on pokemontcg.io's scan of the plain one: the code of the set dark on a
  * light box where every published picture has it light on a dark one, and a
