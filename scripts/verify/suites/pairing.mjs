@@ -112,12 +112,19 @@ try {
   await look(zard);
   const shape = await page.evaluate(async () => {
     const R = LAST_RESULT, card = CARDS.find((c) => c.id === 'base4-4'), out = [];
-    WORTH.condition = 'MP';
+    const tap = (label) => [...document.querySelectorAll('#price-conditions .chip')].find((b) => b.textContent.startsWith(label)).click();
+    tap('Moderately Played');
     await showWorth(card, R); out.push(WORTH.condition);
     await showWorth(CARDS.find((c) => c.id === 'base1-4'), { ...R, sourceImage: null }); out.push(WORTH.condition);
+    // Not chosen, but what was found on the card in the photo: that is the card's too, whichever printing it is taken for.
+    Object.assign(WORTH, { condition: 'NM', shaped: false, photo: R.sourceImage });
+    R.flaws = { creases: 2 };
+    await showWorth(card, R); out.push(WORTH.condition);
+    R.flaws = undefined;
+    await showWorth(CARDS.find((c) => c.id === 'base1-4'), R); out.push(WORTH.condition);
     return out;
   });
-  s.check('it stays when another printing is tapped for the same photo, and not for another', shape.join() === 'MP,NM', shape.join(' then '));
+  s.check('it stays when another printing is tapped for the same photo, and not for another; and so does what was found on it', shape.join() === 'MP,NM,HP,NM', shape.join(' then '));
 
   s.section('a clean front beside a clean back, on four tables');
   const said = [];

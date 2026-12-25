@@ -39,7 +39,8 @@ const require = createRequire(import.meta.url);
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const DOCS = join(ROOT, 'docs');
-export const PAGE = join(DOCS, 'index.html');
+/** The page under test: the built one, or another build of it (VERIFY_PAGE=…), to try a change against the one before it. */
+export const PAGE = process.env.VERIFY_PAGE || join(DOCS, 'index.html');
 export const TEMPLATE = join(ROOT, 'scripts', 'scanner-template.html');
 export const FIXTURES = join(ROOT, 'test-fixtures');
 export const CARDS_DIR = join(FIXTURES, 'cards');

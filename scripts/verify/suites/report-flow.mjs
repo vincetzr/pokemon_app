@@ -232,6 +232,31 @@ try {
     second.set.includes('Base Set 2') && second.set.includes('4/130') && /you picked/i.test(second.what) && reads(second.big, market('base4-4', 'holofoil')) &&
     second.now === second.big && second.picked.length === 1 && second.picked[0].includes('Base Set 2'), second.set + ' | ' + second.big);
   s.check('and it brings the answers back onto the screen, from below them', far < 0 && at2.on, 'they ended at ' + far + ', now at ' + at2.top);
+  // The page is shorter for a moment while one card's report makes way for the next one's, and browsers cut a scroll short for that: the name of the card tapped was left up to 241
+  // pixels off the screen, one time in several. Cut short here on purpose, as a browser does it: by a scroll to where it has got to.
+  const cutShort = async (words, hand) => {
+    await page.click('#btn-not-this');
+    await scrollRest(page);
+    const from = await page.evaluate(() => scrollY);
+    await inList(page, words).click();
+    const cut = await page.evaluate(({ from, hand }) => new Promise((done) => {
+      const look = () => {
+        if (from - scrollY < 300) { requestAnimationFrame(look); return; }
+        if (hand) window.dispatchEvent(new WheelEvent('wheel', { deltaY: 1 }));
+        window.scrollTo({ top: scrollY, behavior: 'instant' });
+        done(scrollY);
+      };
+      setTimeout(() => done(-1), 6000);
+      look();
+    }), { from, hand });
+    await priced(page);
+    await compared(page);
+    const at = await answersAt(page);
+    return { cut, on: at.on, top: at.top, set: (await read(page)).set };
+  };
+  const cut1 = await cutShort('Legendary Collection', false), cut2 = await cutShort('Base Set 2', true);
+  s.check('also when the browser cuts that scroll short, as it does where the page gets shorter meanwhile', cut1.cut > 300 && cut1.on && cut1.set.includes('Legendary Collection'), 'cut short at ' + Math.round(cut1.cut) + ', now at ' + cut1.top);
+  s.check('but not when the reader has taken over: then it is not pulled back there', cut2.cut > 300 && !cut2.on && cut2.top < -100, 'the answers are ' + -cut2.top + ' above the screen');
 
   await (await lookUp(page, 'blastoise 2/102', 'Base Set')).click();
   await priced(page);

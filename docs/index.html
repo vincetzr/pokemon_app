@@ -8024,8 +8024,36 @@ async function selectCard(card, btn, opts) {
   if (result) renderSummary(result, card);
   // A tap lands on what it changed. The list can sit far from the answers, and
   // without this the tap looked as if it had done nothing.
-  if (!(opts && opts.auto)) $('sec-summary').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (!(opts && opts.auto)) glideTo($('sec-summary'));
   await priced;
+}
+
+let GLIDES = 0;
+/**
+ * Scroll to the top of something, and see that it ends there.
+ *
+ * The page changes while it is on the way: the last card's chart goes, the page
+ * is shorter for a moment, the next one's comes. Browsers cut a scroll short for
+ * that, and the name of the card just tapped was left 28 to 241 pixels off the
+ * screen. So where it ended is looked at, and put right, unless the reader has
+ * taken over meanwhile.
+ */
+function glideTo(el) {
+  const run = ++GLIDES, end = new AbortController(), { signal } = end;
+  let tries = 3, late = 0;
+  const go = () => {
+    tries--;
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    late = setTimeout(look, 1500);      // for browsers that do not say when it is over
+  };
+  const look = () => {
+    clearTimeout(late);
+    if (signal.aborted) return;
+    if (run !== GLIDES || !tries || Math.abs(el.getBoundingClientRect().top) < 2) end.abort(); else go();
+  };
+  for (const hand of ['wheel', 'touchstart', 'pointerdown', 'keydown']) window.addEventListener(hand, () => end.abort(), { passive: true, signal });
+  window.addEventListener('scrollend', look, { signal });
+  go();
 }
 
 /* ===================================================================
@@ -15132,7 +15160,7 @@ async function analyseAligned() {
     $('sec-capture').hidden = false;
     collapseCapture();
     $('results').hidden = false;
-    $('results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    glideTo($('results'));
   } catch (err) {
     if (over()) return;
     $('sec-progress').hidden = true;
@@ -15581,7 +15609,7 @@ function reshowReport() {
   PILE.at = PILE.rows.includes(LAST_RESULT.pileRow) ? LAST_RESULT.pileRow : null;
   collapseCapture();
   if (CAM.stream) revealLiveReport();
-  else $('results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  else glideTo($('results'));
 }
 
 window.addEventListener('popstate', () => {

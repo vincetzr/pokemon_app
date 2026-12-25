@@ -224,6 +224,16 @@ try {
     s.check('the working is in its fold, the list of cards with it, and the foil and the fine print in theirs',
       inWorking.length === 0 && at.folded['sec-surface'] === 'deeper' && at.folded['sec-vision'] === 'deeper', JSON.stringify(at.folded));
 
+    // Two of the checks said "below" of something that is above them, in a fold of its own.
+    const led = await page.evaluate(() => {
+      const say = (id) => { const x = LAST_RESULT.report.signals.find((q) => q.id === id); return x ? JSON.stringify(x) : ''; }, fold = document.getElementById('deeper');
+      return { surface: say('surface'), vision: say('vision'), fold: fold.querySelector('summary').textContent, under: fold.closest('section').querySelector('.eyebrow').textContent, button: document.getElementById('btn-surface-start').textContent, title: document.querySelector('#sec-vision h3').textContent,
+        quality: document.getElementById('quality-intro').textContent };
+    });
+    s.check('the two checks that want something of the reader say where to find them, by the names that stand there', [led.surface, led.vision].every((t) => /open \\"Go deeper\\" under \\"Is it real\?\\"/.test(t)) && led.fold.startsWith('Go deeper') && led.under === 'Is it real?' &&
+      led.surface.includes(led.button) && led.vision.includes(led.title), led.fold + ' | ' + led.under + ' | ' + led.surface.slice(0, 80));
+    s.check('and the photo is said to be good enough for the checks that go by it, not that nothing was limited by it', /^The photo is sharp, free of glare and large enough for every check that goes by it\.$/.test(led.quality), led.quality);
+
     s.section('the chart: its ranges, its readings and its table');
     const c = await chart(page);
     const archive = readings('swsh45-18', 'Holofoil');

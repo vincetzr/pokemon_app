@@ -68,8 +68,8 @@ Some small things decide most of the price, and it looks for them:
   February 2024, weekly over the last year.
 - **Condition** is an estimate. Asking prices by condition were read for 5,031 cards in August 2026. Cards up to 2003 lose far more with wear than
   cards since 2015; there was no data in between, so 2004 to 2014 is taken half way. Where a card had enough listings of its own, they count too.
-  If the photo shows white along the edges, or you tap a crease, a stain or writing in the questions about the surface, the page says which condition
-  is left and what that is worth.
+  Tap a crease, a stain or writing in the questions about the surface and the price is for the condition that leaves, until you choose one yourself.
+  If the photo shows white along the edges, the page says which condition that would make it at best, and what it is worth then.
 - **A price that looks wrong is not repeated.** One card in 250 has a figure today that is nothing like its last few weeks (one went from $299.95 to
   $0.53 overnight). Then the middle of its last five readings is shown, and the page says so.
 - **A rough price is marked "≈", with the reason beside it.** One printing in 23 has swung by a factor of 1.8 or more within three months; its range
@@ -171,8 +171,9 @@ What to know before you rely on it:
 
 - **It is an estimate with a range, not a grade**, and this page is no grading company.
 - **Only PSA's grades were measured.** The other five are taken to see the same wear the same way. Their centering limits, their steps, what they say
-  of each flaw, Beckett's way of making one grade of four sub-grades, and the "OC" Ace writes beside a card that is only off centre are their own.
-  PSA's half grades are left out: it gives few. So is the tier above a plain 10 at Beckett, CGC, SGC and TAG, which is decided under a magnifier.
+  of each flaw, Beckett's way of making one grade of four sub-grades, and the "OC" that Ace writes beside a card that is only off centre are their own.
+  PSA writes "OC" too, and so does the page where a card is centred worse than the 90/10 of PSA's last figure: the number beside it is for the rest of
+  the card, a 9 at best. PSA's half grades are left out: it gives few. So is the tier above a plain 10 at Beckett, CGC, SGC and TAG, which is decided under a magnifier.
 - **Front and back go together by the order they are scanned in**, whichever comes first. The report says which photo it took for the back and offers to
   scan another. A photo without a card in it changes nothing, and one of the same front taken again, because it was soft or a lamp lay on it, keeps the
   back, your answers and the condition you chose. The next card starts afresh. Dealt 390 stacks of cards in random order, with photos that failed in
@@ -182,7 +183,8 @@ What to know before you rely on it:
   range and says so. A seller's picture cut to the card's very edges is recognised and checked, but not graded: nothing sets the edges off.
 - **PSA's centering limits show in what it gives, but loosely.** Of 288 fronts that got a 10, 74% measured inside the 55/45 it prints for one and 95%
   inside the 60/40 it may let through; of 331 that got a 9, 55% were inside 55/45. All 364 backs of 10s were inside 75/25.
-- **No grade for Japanese cards.** They have a back of their own, which this page cannot read.
+- **No grade for Japanese cards.** They have a back of their own, which this page cannot read. Cards in the other European languages have the English
+  one, and are graded once it has been scanned.
 
 The rules are in `GRADERS` and `FLAWS` in the template, read in October and December 2026: [PSA](https://www.psacard.com/gradingstandards),
 [CGC](https://www.cgcgrading.com/grading-scales/), [SGC](https://gosgc.com/card-grading/scale), [TAG](https://taggrading.com/pages/scale),

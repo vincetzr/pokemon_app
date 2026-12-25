@@ -136,14 +136,15 @@ try {
   s.check('one in a graded holder has its number on the label, whatever back was scanned before it', !holder.est && /graded already/i.test(holder.sum) && !holder.backAsked, holder.sum);
   await look(zard);
   const foreign = await page.evaluate(() => {
-    const R = LAST_RESULT, shown = () => [document.getElementById('sec-grade'), document.getElementById('sum-grade-box')].map((e) => !e.hidden).join();
-    const before = shown();
+    const R = LAST_RESULT, t = (id) => document.getElementById(id).textContent, shown = () => [document.getElementById('sec-grade'), document.getElementById('sum-grade-box')].map((e) => !e.hidden).join();
     R.foreign = { name: 'Charizard' }; renderGrade(R); renderSummary(R, chosenCard(R));
-    const after = shown(), est = gradeOf(R);
-    R.foreign = null; renderGrade(R); renderSummary(R, chosenCard(R));
-    return { before, after, est };
+    const out = { shown: shown(), est: gradeOf(R), sum: t('sum-grade'), none: t('grade-none'), asked: !document.getElementById('btn-sum-back').hidden };
+    R.slab = true; renderGrade(R); renderSummary(R, chosenCard(R));
+    out.slab = t('sum-grade') + ' ' + document.getElementById('btn-sum-back').hidden;
+    R.slab = false; R.foreign = null; renderGrade(R); renderSummary(R, chosenCard(R));
+    return out;
   });
-  s.check('and another language\'s card, whose picture and back this page does not have, is offered none, at the top or below', foreign.before === 'true,true' && foreign.after === 'false,false' && foreign.est === null, foreign.before + ' then ' + foreign.after);
+  s.check('one in another language gets none from its front, and is told what its back would settle; and none at all in a holder', foreign.shown === 'true,true' && foreign.est === null && foreign.asked && [foreign.sum, foreign.none].every((t) => /with the usual blue one it is graded like any other/.test(t)) && /graded already.* true$/i.test(foreign.slab), foreign.sum + ' | ' + foreign.slab);
 
   /* ---------- the pile ---------------------------------------------------------------------------- */
   s.section('a card of a pile, left and looked at again');
