@@ -99,10 +99,11 @@ try {
     await page.evaluate(() => { LAST_RESULT = null; BACK_BEFORE = null; });
     const r = await scan(page, await photo('in a toploader', { source: await inToploader(name, source), fill: 0.7, bg, seed: 5 }));
     await page.waitForFunction(() => LAST_RESULT.rim, null, { timeout: 60000 }).catch(() => {});
-    cased.push({ want: name, asked: r.asked, ...(await page.evaluate(() => ({ name: document.getElementById('sum-name').textContent, graded: !!gradeOf(LAST_RESULT), said: document.getElementById('grade-none').textContent }))) });
+    cased.push({ want: name, asked: r.asked, ...(await page.evaluate(() => ({ name: document.getElementById('sum-name').textContent, graded: !!gradeOf(LAST_RESULT), said: document.getElementById('grade-none').textContent, top: document.getElementById('sum-grade').textContent }))) });
   }
   s.check('a front or a back in one is known for what it is, without a question', cased.every((r) => !r.asked && r.name === r.want), cased.map((r) => (r.asked ? 'asked, ' : '') + r.name).join(' | '));
   s.check('and is not graded by the edges of the case: the page asks for it to be taken out', cased.every((r) => !r.graded && /in a sleeve or a case/.test(r.said)), cased.map((r) => (r.graded ? 'graded' : r.said.slice(0, 45))).join(' | '));
+  s.check('at the top as well, where its back is asked for: that is not to be scanned in its case', cased.slice(0, 2).every((r) => /Its back decides: .* Take the card out of its sleeve or case for it\.$/.test(r.top)), cased.slice(0, 2).map((r) => r.top).join(' | '));
 
   s.section('a graded card, found by its own rim inside the holder');
   const held = [];

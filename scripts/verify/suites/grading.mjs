@@ -196,13 +196,17 @@ try {
   s.check('and no corner is said to show white', mint.captions.length === 8 && mint.captions.every((c) => c === 'no white') && mint.parts.Corners.state === 'good' && mint.parts.Edges.state === 'good', mint.captions.join(', '));
   for (const [label, scene] of [
     ['on a wooden desk, turned 5 degrees', { bg: 'desk', angle: 5 }], ['on grey cloth, saved at JPEG quality 55', { bg: 'cloth', quality: 55 }],
-    ['on pale linen, turned 9 degrees', { bg: 'pale', angle: -9 }], ['two fifths of the frame high', { fill: 0.4 }], ['a little soft', { blur: 1.4 }],
+    ['on pale linen, turned 9 degrees', { bg: 'pale', angle: -9 }], ['on white paper, with the shadow it throws on it', { bg: 'paper', shadow: { x: 0.5, y: 0.6 }, angle: 2 }], ['two fifths of the frame high', { fill: 0.4 }], ['a little soft', { blur: 1.4 }],
   ]) {
     const r = await turned(await made('back', scene));
     s.check('a back ' + label, clean(r.back) && r.est.level >= mint.est.level - 0.8, whites(r.back) + ', level ' + (r.est ? r.est.level.toFixed(1) : 'none'));
   }
   const pika = await look(await made('base1-58', { bg: 'cloth' }));
   s.check('and another card\'s front, on cloth', clean(pika.front, true), whites(pika.front));
+  // A grey shadow on paper is on the way from yellow ink to white: were the cut put at its outer edge, the shadow would be wear.
+  const papers = [];
+  for (const [bg, shadow] of [['paper', { x: 0.5, y: 0.6 }], ['cream', { x: 0.35, y: 0.55, soft: 0.05, dark: 0.3 }], ['paper', { x: -0.25, y: 0.35, soft: 0.2, dark: 0.45 }]]) papers.push(await look(await made('base1-58', { bg, shadow, fill: 0.7 })));
+  s.check('nor is the shadow it throws on paper taken for wear, soft or hard: its price stays that of a clean one', papers.every((r) => clean(r.front, true) && /Near Mint/.test(r.worth) && !/white/.test(r.worth)), papers.map((r) => whites(r.front) + ' ' + r.worth.slice(0, 60)).join(' | '));
 
   /* ---------- the estimate ----------------------------------------------------- */
   s.section('the estimate');

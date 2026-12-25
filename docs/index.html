@@ -11738,7 +11738,7 @@ function renderSummary(result, chosen) {
       : otherBack(result) ? ['None: Japanese cards have a back this page cannot read.', backFrom(result)].filter(Boolean).join(' ')
       : result.foreign ? fault || FOREIGN_BACK
       : !card && !result.shownBack ? [backFrom(result), 'Settle which card it is, and its grade opens here.'].filter(Boolean).join(' ')
-      : [frontSaid(result), fault || 'Its back decides: that is where wear shows first.'].filter(Boolean).join(' ')) + '</span>';
+      : [frontSaid(result), fault || 'Its back decides: that is where wear shows first.' + (result.subject === 'holder' ? ' Take the card out of its sleeve or case for it.' : '')].filter(Boolean).join(' ')) + '</span>';
 
   /* --- and the one thing to do next --- */
   const quality = result.quality || {}, dear = o && o.currency === 'USD' && o.amount >= 50, flagged = result.report.verdict === 'look_closer';
@@ -16397,7 +16397,7 @@ renderVisionState();
 renderSurfaceState();
 
 /** The number this page was built under. The one of the newest stands in version.json beside it (scripts/page-build.mjs). */
-const BUILD = 'a2cb257c1f';
+const BUILD = 'dfb126fd3b';
 let IN_USE = false;
 for (const hand of ['pointerdown', 'keydown']) window.addEventListener(hand, () => { IN_USE = true; }, { capture: true, once: true, passive: true });
 

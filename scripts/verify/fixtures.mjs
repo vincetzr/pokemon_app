@@ -67,15 +67,16 @@ export function rng(seed) {
  *          yellow border, so leaving the card can look like losing ink
  *   dark   dark wood grain
  *   desk   warm mid-tone with coarse texture
+ *   paper  a sheet of white paper; cream, one of a notebook
  */
 export function background(kind, width, height, seed = 7) {
   const tone = {
-    cloth: [118, 126, 140], pale: [222, 214, 198], dark: [52, 40, 32], desk: [150, 126, 98],
+    cloth: [118, 126, 140], pale: [222, 214, 198], dark: [52, 40, 32], desk: [150, 126, 98], paper: [240, 239, 236], cream: [229, 224, 212],
   }[kind];
   if (!tone) throw new Error('unknown background ' + kind);
   const r = rng(seed);
   const px = Buffer.alloc(width * height * 3);
-  const grain = kind === 'dark' ? 14 : kind === 'desk' ? 18 : 9;
+  const grain = kind === 'dark' ? 14 : kind === 'desk' ? 18 : kind === 'paper' || kind === 'cream' ? 5 : 9;
   for (let y = 0; y < height; y++) {
     // A slow vertical drift, the way a surface is never evenly lit.
     const light = 1 + 0.06 * Math.sin(y / height * Math.PI * 1.3 + seed);
@@ -112,6 +113,7 @@ export async function bareTable(bg = 'dark') {
  *   width, height   frame size (4032 x 3024, a phone's landscape photo)
  *   quality  JPEG quality (90)
  *   source   a path to use instead of the fixture card image (e.g. a worn card)
+ *   shadow   { x, y, soft, dark }: the card's own shadow on the table, in mm to one side, how soft in mm, how dark (none)
  */
 export async function photo(id, opts = {}) {
   const p = {
@@ -139,9 +141,14 @@ export async function photo(id, opts = {}) {
     const cm = await sharp(cardBuf).metadata();
     const left = Math.round((p.width - cm.width) / 2 + p.dx * p.width);
     const top = Math.round((p.height - cm.height) / 2 + p.dy * p.height);
-    const bg = background(p.bg, p.width, p.height, p.seed);
+    const bg = background(p.bg, p.width, p.height, p.seed), under = [];
+    if (p.shadow) {
+      const mm = cardH / 88, { x = 0.5, y = 0.8, soft = 0.6, dark = 0.35 } = p.shadow, pad = Math.ceil(3 * soft * mm + 2);
+      const cast = await sharp(cardBuf).extend({ top: pad, bottom: pad, left: pad, right: pad, background: { r: 0, g: 0, b: 0, alpha: 0 } }).linear([0, 0, 0, dark], [0, 0, 0, 0]).blur(Math.max(0.3, soft * mm)).png().toBuffer();
+      under.push({ input: cast, left: left - pad + Math.round(x * mm), top: top - pad + Math.round(y * mm) });
+    }
     let frame = await sharp(bg, { raw: { width: p.width, height: p.height, channels: 3 } })
-      .composite([{ input: cardBuf, left, top }])
+      .composite([...under, { input: cardBuf, left, top }])
       .png().toBuffer();
     if (p.blur) frame = await sharp(frame).blur(p.blur).png().toBuffer();
     await sharp(frame).jpeg({ quality: p.quality }).toFile(out);

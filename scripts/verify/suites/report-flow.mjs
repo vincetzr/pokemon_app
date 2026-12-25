@@ -481,7 +481,7 @@ try {
   const doubted = await report(page, wrongPhoto);
   s.check('a back scanned after its front goes with it, and one in the wrong colours is the doubt it is, up to the answer at the top',
     !!doubted && doubted.name === 'Cinderace V' && !!doubted.back && doubted.back.state === 'warn' && /look closer/i.test(doubted.real) && /nothing looks wrong/i.test(later.real), doubted && doubted.real);
-  s.check('with the price where it was', !!doubted && doubted.worth === later.worth && doubted.state === later.state, doubted && doubted.worth.slice(0, 60));
+  s.check('with the price where it was, and said to be a genuine one\'s', !!doubted && doubted.worth.replace('That is what a genuine one sells for. ', '') === later.worth && doubted.worth !== later.worth && doubted.state === later.state, doubted && doubted.worth.slice(0, 90));
   // A back that looks wrong is worth a second photo, and that is what the next one is taken for.
   const better = await report(page, theBack);
   s.check('the next one scanned is another photo of that back, and one that matches ends the doubt', !!better && better.name === 'Cinderace V' && !!better.back && better.back.state === 'good' &&

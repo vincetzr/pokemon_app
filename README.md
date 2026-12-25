@@ -83,6 +83,7 @@ harder. The grades were measured on scans of real cards that PSA had graded.
 | 101 cards in 18 kinds of trouble, 1,818 photos | 1,817 | 1,809 | 0 |
 | one card from each of 201 sets, from sellers' pictures | 198 | 195 | 0 |
 | lying off to one side, small, or tilted, 56 photos | 56 | 56 | 0 |
+| lying on a notebook, an index card or a sheet of paper, 60 photos | 57 | 57 | 0 |
 | scans of 536 real cards that PSA had graded, laid on a table | 530 | 480 | 0 |
 | 268 of these scans as they are, the card filling the picture to its edges | 268 | 251 | 0 |
 
@@ -127,6 +128,8 @@ Some small things decide most of the price, and it looks for them:
   $0.53 overnight). Then the middle of its last five readings is shown, and the page says so.
 - **A rough price is marked "≈", with the reason beside it.** One printing in 23 has swung by a factor of 1.8 or more within three months; its range
   is given. Of those worth $5 or more, one in 12 has not moved in two months. A link opens the copies that actually sold, on eBay.
+- **A doubt is not priced over.** Beside a card that was told to look closer the page says that the price is a genuine one's; beside one that failed a
+  test by hand, that a copy is worth next to nothing.
 - **A pile of photos** is ranked by worth. Tapping a card opens its full report, and what is chosen there is kept in the pile. A card in another
   language is named in it and has no price.
 
