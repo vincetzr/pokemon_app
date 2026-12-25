@@ -11810,6 +11810,9 @@ function takeOver(result, named) {
   return retaken;
 }
 
+/** How many reports there have been, to tell the newest of a card of the pile by. */
+let SCANS = 0;
+
 /** Draw a report. One seen before, whose back has come since, is drawn as it was left. */
 function renderSingle(result, left) {
   const top = result.candidates[0], settled = settledMatch(result), named = namedCard(result, null);
@@ -11819,6 +11822,8 @@ function renderSingle(result, left) {
   const kept = left || takeOver(result, named);
   LAST_RESULT = result;
   result.pileRow = PILE.at;
+  result.scan = ++SCANS;
+  if (PILE.at) PILE.at.scan = result.scan;
   result.shownAt = Date.now();
   CHOSEN.result = null;
   CHOSEN.card = null;
@@ -12041,7 +12046,8 @@ function leavePile() {
 
 /** What was found about a card of a pile itself, kept in its row: its back, the tests by hand, its surface, and whether that leaves a doubt. */
 function keepInPile(result) {
-  if (!result.pileRow) return;
+  // A check still on its way from the time before must not undo what was found when the card was opened again.
+  if (!result.pileRow || result.pileRow.scan !== result.scan) return;
   const line = verdictLine(result);
   Object.assign(result.pileRow, { had: { back: result.back, backLast: result.backLast, hands: result.hands, flaws: result.flaws }, doubt: line.tone === 'warn' || line.tone === 'bad' ? line.label : '' });
 }

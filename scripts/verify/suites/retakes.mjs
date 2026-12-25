@@ -128,16 +128,26 @@ try {
     const was = referenceSignal, R = LAST_RESULT;
     let go;
     referenceSignal = async (...a) => { const r = await was(...a); await new Promise((ok) => { go = ok; }); return { ...r, status: 'ok', score: 50, flag: 'print', summary: 'The number line does not match the official card.' }; };
-    [...document.querySelectorAll('#candidates .cand')].find((b) => /Rebel Clash/.test(b.textContent)).click();
+    // The other printing of the two: the one on top has been compared already.
+    const other = R.candidates.find((c) => c.card.name === 'Cinderace V' && c.card.id !== (R.referenceCard || R.candidates[0].card).id).card;
+    [...document.querySelectorAll('#candidates .cand')].find((b) => b.textContent.includes(other.setName)).click();
     document.getElementById('btn-pile').click();
-    await new Promise((ok) => { const t = setInterval(() => { if (go) { clearInterval(t); ok(); } }, 50); });
+    for (let i = 0; i < 400 && !go; i++) await new Promise((ok) => setTimeout(ok, 50));
     const before = R.pileRow.doubt;
-    go();
+    if (go) go();
     await new Promise((ok) => setTimeout(ok, 300));
     referenceSignal = was;
     return { before, after: R.pileRow.doubt };
   });
   s.check('a doubt found after its card was left for the pile is in its row too', twin.after === 'Look closer' && /Look closer/.test(await rowOf('Cinderace V')), JSON.stringify(twin) + ' ' + await rowOf('Cinderace V'));
+  // The card is opened again and something is found on it; then a check from the time before lands.
+  await page.evaluate(() => { window.__old = LAST_RESULT; });
+  await open('Cinderace V');
+  await page.click('#grade-flaws [data-key="stains-2"]').catch(() => {});
+  await page.click('#hands [data-key="light-bad"]');
+  await page.click('#btn-pile');
+  const late10 = await page.evaluate(() => { const row = __old.pileRow, was = JSON.stringify(row.had.hands) + row.doubt; replaceSignal(__old, referenceOf(__old)); return [was, JSON.stringify(row.had.hands) + row.doubt]; });
+  s.check('a check that was still on its way from the time before does not undo what was found since', late10[0] === late10[1] && /light/.test(late10[0]) && /Red flags/.test(late10[0]), late10.join(' then '));
   const rows9 = () => page.evaluate(() => PILE.rows.map((r) => r.name).join()), before9 = await rows9();
   await page.evaluate(() => {
     const tap = (name) => [...document.querySelectorAll('#bulk-list li')].find((x) => (x.querySelector('.nm') || {}).textContent === name).querySelector('button').click();
