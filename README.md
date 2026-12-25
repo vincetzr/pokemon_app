@@ -100,7 +100,7 @@ Some small things decide most of the price, and it looks for them:
 - **Holo or not.** Jungle to Skyridge print the same picture twice, as a holo and as a plain card under another number. The number decides. Where it
   cannot be read, foil in plain sight does; no foil in sight does not, and the page asks. Of 80 real cards with such a twin 74 were settled, all rightly.
 - **Which printing of the same artwork.** 69 cards whose picture was printed again in another set, each with a lamp on its number, out of focus, and
-  small in the photo: 187 of the 207 photos were settled, all rightly, and for the other 20 the page asked.
+  small in the photo: 186 of the 207 photos were settled, all rightly, and for the other 21 the page asked.
 - **Reverse holo or plain, from 2023 on.** The reverse holo has the set's code, at the bottom left, dark on a white box; the plain card and every
   published picture have it white on black. Seen on 12 of 12 real ones and never claimed on 197 others, and that printing's price then comes first.
   Reverse holos of 2004 to 2007 have the set's logo on the artwork: seen on 23 of 28, never claimed on 83 others. For the years between, you say.
@@ -173,13 +173,14 @@ from a good scan, and it never calls a card genuine from a photo.** Paper is wha
 it. The page asks for four tests that take a minute — a light behind the card, the edge, the feel, a card you trust beside it — and what they find
 outranks everything the photo says: a card that fails one is no longer priced or graded as the genuine one.
 
-A card in a toploader is found inside it, front or back, and the page says that it is in one; its edges and so its grade need it taken out.
+A card in a toploader is found inside it, front or back. Where the case stands out from the table the page says that the card is in one and asks for it to
+be taken out, because a grade needs its edges; a clear case it can overlook, as it did on 4 of 8 simulated photos.
 
 It can also compare the back of the card, before the front or after it. Japanese cards have a back of their own, and it is told from the English
-one: each of 381 real ones was, in the design of today and in that before 2001, and none of 1,497 English ones was taken for it. There is no
-official picture of it here to compare with, so nothing is held against it, unless you say that it is the back of an English card. The page can also
-check a foil surface from a few seconds of video, and, with a key of your own, have an AI model read the fine print. That last one is off until you
-turn it on, and it is the only thing that sends the photo anywhere.
+one: each of 381 real ones was, in the design of today and in that before 2001, and none of 1,497 English ones was taken for it, nor any of fifty in
+sixteen kinds of light, with a lamp or a hand over part of them. There is no official picture of it here to compare with, so nothing is held against
+it, unless you say that it is the back of an English card. The page can also check a foil surface from a few seconds of video, and, with a key of your
+own, have an AI model read the fine print. That last one is off until you turn it on, and it is the only thing that sends the photo anywhere.
 
 ### What grade would it get
 
@@ -304,7 +305,7 @@ does not have.
   not found.
 - **Japanese cards** are covered in part: 1,652 of them, from ten sets, and without a grade.
 - **Cards in other languages** are recognised by their artwork, called "in another language", and not priced. Of 201 simulated photos of German, French,
-  Italian, Spanish and Portuguese ones 169 came out so; 20 were told to look closer, 9 were left open, and 3 were taken for the English card.
+  Italian, Spanish and Portuguese ones 169 came out so; 21 were told to look closer, 8 were left open, and 3 were taken for the English card.
 - **Double cards** such as LEGEND halves are photographed sideways by their publishers and are not matched.
 - **A card cut off by the edge of the photo** by more than a few percent is not recognised. The page asks for the whole card.
 - **Holding a card too close.** Past about nine tenths of the frame nothing of the table is left to tell the card from, and the viewfinder asks for
