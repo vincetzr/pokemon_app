@@ -109,6 +109,24 @@ try {
   const which = await page.evaluate(() => ({ settled: settledMatch(LAST_RESULT), chosen: (chosenCard(LAST_RESULT) || {}).id, what: document.getElementById('sum-what').textContent, next: document.getElementById('sum-next').textContent }));
   s.check('and which printing it is, where only the first of the two photos shows that', sureOnce === 'true true' && !which.settled && which.chosen === 'swsh45-18' && hidden.est && /the last photo of it showed/.test(which.what) && !/tap/i.test(which.what + which.next), sureOnce + ' | ' + which.chosen + ' ' + which.what);
   await fresh();
+  // The printing of two that the reader tapped, and the shape, are the first copy's. On the next, with its number hidden as well, neither is known: the price is that of the one on top, near mint, and that is the one it is held against.
+  const foot = await lit('swsh45-18-foot', cardImage('swsh45-18'), lamp('number')), next12 = await photo('swsh45-18', { source: foot, bg: 'dark', fill: 0.62, angle: 3 });
+  await look(next12);
+  const top12 = await page.evaluate(() => LAST_RESULT.candidates[0].card.id);      // what the second photo by itself is put down as
+  await fresh();
+  await look(await photo('swsh45-18', { source: foot, bg: 'dark', fill: 0.62 }));
+  await page.evaluate((id) => { const other = LAST_RESULT.candidates.find((c) => c.card.name === 'Cinderace V' && c.card.id !== id).card; [...document.querySelectorAll('#candidates .cand')].find((b) => b.textContent.includes(other.setName)).click(); }, top12);
+  await until(() => !referenceOf(LAST_RESULT).pending && !WORTH.pending);
+  await page.click('#price-conditions .chip:has-text("Heavily Played")');
+  const second12 = await look(next12);
+  const now12 = () => page.evaluate(() => { const r = referenceOf(LAST_RESULT); return { chosen: (chosenCard(LAST_RESULT) || {}).id || '', top: LAST_RESULT.candidates[0].card.id, held: r.laid ? r.laid.picture.src : '', shape: WORTH.condition, priced: WORTH.card && WORTH.card.id, taken: !document.getElementById('sum-taken').hidden, worth: document.getElementById('sum-worth').textContent }; });
+  const kept12 = await now12();
+  await page.click('#btn-other-copy');
+  await until(() => !referenceOf(LAST_RESULT).pending && !WORTH.pending);
+  const other12 = await now12();
+  s.check('another copy with its number hidden goes back to the printing it looks most like, near mint, and is held against that one\'s picture', second12.outcome === 'report' && kept12.taken && kept12.shape === 'HP' && kept12.chosen && kept12.chosen !== kept12.top && !other12.taken && !other12.chosen && other12.shape === 'NM' && other12.priced === other12.top &&
+    /Near Mint/.test(other12.worth) && other12.held.replace(/[^a-z0-9]/g, '').includes({ 'swsh45-18': 'swsh4518', 'swsh2-35': 'swsh235' }[other12.top]), JSON.stringify(kept12) + ' | ' + JSON.stringify(other12));
+  await fresh();
   await look(await made('base1-58', { blur: 3 }));
   await page.click('#price-printings .chip:has-text("Unlimited")');
   await page.click('#price-conditions .chip:has-text("Heavily Played")');

@@ -7,7 +7,7 @@ how it is built and how well it does are in the [main README](../README.md).
 
 | | size | loaded |
 |---|---|---|
-| `index.html` | 8.5 MB, 5.1 MB compressed | first |
+| `index.html` | 8.6 MB, 5.1 MB compressed | first |
 | `corpus/`, `catalogue/` | 16 MB, 12 MB compressed: 20,998 more cards | in the background, once the page runs |
 | `history/` | 18 MB in 193 files | one file per card looked up |
 | `pictures/` | two pictures of the back of a card | when a photo of a back is checked |

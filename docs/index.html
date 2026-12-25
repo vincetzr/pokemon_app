@@ -4787,7 +4787,7 @@ function pickLaid(photo, laid, bar) {
     const varies = variesOf(p.entry.card, q.entry.card);
     if (tongue(p) === tongue(q)) return tellApart(photo, p.layer, q.layer, varies);
     const r = tellApart(photo, p.layer, q.layer, (t) => !worded(t) || (!!varies && varies(t)));
-    return r.weight < LOOK.tongues.weight ? { ...tellApart(photo, p.layer, q.layer, varies), clear: 0 } : Math.abs(r.clear) < LOOK.tongues.clear ? { ...r, clear: 0 } : r;
+    return r.weight < LOOK.tongues.weight ? { ...tellApart(photo, p.layer, q.layer, varies), clear: 0 } : Math.abs(r.clear) < LOOK.tongues.clear ? { ...r, clear: 0 } : { ...r, byWords: true };
   };
   const apart = (p, q) => { const r = between(p, q); return reads(p, q) && r.margin < 0 ? { ...r, margin: margin, byWords: true } : reads(q, p) && r.margin > 0 ? { ...r, margin: -margin, byWords: true } : r; };
   for (const other of laid.slice(1)) if (apart(best, other).margin < 0) best = other;
@@ -5341,7 +5341,7 @@ async function referenceSignal(readings, candidate, ctx) {
   const { parts, colour, colourOff, colourState, words, check, layer } = found;
   // Not settled between printings, the number line is the very thing they differ by: that it is not this one's says nothing yet.
   const line = parts.find((p) => p.part === 'strip');
-  if (look && (look.ties || []).length && line.state === 'differs') Object.assign(line, { state: 'hidden', where: [], small: false, unsettled: true });
+  if (ctx.ruledOut || (look && (look.ties || []).length && line.state === 'differs')) Object.assign(line, { state: 'hidden', where: [], small: false, unsettled: true });
   const stamp = await stampOn(card, parts);
   const differs = parts.filter((p) => p.state === 'differs'), hidden = parts.filter((p) => p.state === 'hidden');
   const matched = parts.filter((p) => p.state === 'match');
@@ -5722,8 +5722,8 @@ function surfaceNotCaptured() {
     ...abstain('surface', 'Surface relief', SURFACE_WEIGHT, 'insufficient_data',
       'This check tells an embossed surface from a printed one by watching how the shading moves ' +
       'as the card tilts — the same principle the automated graders use with their lighting rigs, ' +
-      'minus the rig. It needs its own short capture rather than a single photo. Press "Check the ' +
-      'surface" below.'),
+      'minus the rig. It needs its own short capture rather than a single photo: open "Go deeper" ' +
+      'under "Is it real?" and press "Check the surface".'),
     whyShort: 'has not been given its own capture yet',
   };
 }
@@ -6490,8 +6490,8 @@ function visionUnavailable() {
       'This check sends the photo to a vision model to compare fonts, holo pattern, set symbol ' +
       'and copyright text against what a genuine card of this era should show — the fine detail ' +
       'no measurement here can reach. It needs a model and a key, not a server, so it CAN run ' +
-      'here with a key you supply under "Detailed visual comparison" below. A free Google AI ' +
-      'Studio key runs it at no cost. Until then it is listed rather than hidden, because a ' +
+      'here with a key you supply yourself: open "Go deeper" under "Is it real?", at "Fine print, ' +
+      'read by an AI model". A free Google AI Studio key runs it at no cost. Until then it is listed rather than hidden, because a ' +
       'report that has not made this comparison has covered less ground than one that has, and ' +
       'you should know that.'),
     // NOT `available: false`. That flag means "this build does not carry the
@@ -7979,8 +7979,10 @@ async function followPick(result, card) {
   try {
     // The reader's pick IS the identification, so it is compared as a sure
     // one; whether the photo lines up with that card's image is still measured.
-    // Back at the card the photo itself settled on, it is the comparison that settled it: made again without that one's frame it can come out worse.
-    ref = result.firstReference && family(result.look.card) === family(card) ? result.firstReference : await referenceSignal(result.readings, { card, picked: true }, { subject: result.subject });
+    // Back at the card the report opened with, it is the comparison it opened with: made again without that one's frame it can come out worse.
+    // And of a printing that the number has ruled out the number line is not said to match, as every other part of its picture does.
+    const ruledOut = settledMatch(result) && ((result.look && result.look.rivals) || []).some((r) => r.byStrip && family(r.card) === family(card));
+    ref = result.firstReference && family(result.firstCompared) === family(card) ? result.firstReference : await referenceSignal(result.readings, { card, picked: true }, { subject: result.subject, ruledOut });
   } catch {
     ref = { ...abstain('reference', 'Comparison with the official picture', REFERENCE_WEIGHT, 'error', 'The comparison with the official picture of ' +
       card.name + ' could not be made.'), whyShort: 'could not be made' };
@@ -8073,7 +8075,8 @@ async function selectCard(card, btn, opts) {
  * grades, which it gives to few cards, are left out.
  */
 const GRADERS = [
-  { id: 'psa', name: 'PSA', url: 'https://www.psacard.com/gradingstandards', leeway: 5, apart: 'PSA can also give a card so far off centre a better number with “OC” beside it.', marked: 'PSA can also give a better number with “ST” beside it for a stain.',
+  { id: 'psa', name: 'PSA', url: 'https://www.psacard.com/gradingstandards', leeway: 5, past: 'Its centering is past every figure PSA prints. PSA then writes “OC”, off centre, beside a number that is for the rest of the card, a 9 at best.', apart: 'PSA can also give a card so far off centre a better number with “OC” beside it.',
+    halves: 'PSA also gives half grades between its 2 and its 9, though to few cards. This page keeps to whole ones.', marked: 'PSA can also give a better number with “ST” beside it for a stain.',
     inked: ['MK', 'PSA puts “MK” beside the number of a card that is written on. The number is for the rest of it, a 9 at best.'], steps: [
     [10, 'Gem Mint', 55, 75, 'Four perfectly sharp corners, full gloss, no stain. One slight printing flaw is allowed.'],
     [9, 'Mint', 60, 90, 'One small flaw only, such as a very slight stain on the back, a minor printing flaw or slightly off-white borders.'],
@@ -8501,8 +8504,16 @@ function beckettOf(four) {
   return Math.min(10, least + (next >= least + 2 ? 1 : next > least ? 0.5 : 0));
 }
 
-/** A company's grade for a card whose centering allows the one and the rest of it the other, and what is written beside it: at Ace, where the two are far apart. */
-const centredTo = (g, centre, rest) => (g.oc && rest - centre >= g.oc ? [stepUnder(g, rest - 1), 'OC'] : [Math.min(centre, rest), '']);
+/**
+ * A company's grade for a card whose centering allows the one and the rest of it
+ * the other, and what is written beside it: at Ace, where the two are far apart;
+ * at PSA, where the centering is past every figure it prints. "Cards that are off
+ * centre will either be designated OC or will have a numerical grade that reflects
+ * the minimum centering allowed for the grade", and there no number does: a clean
+ * card a tenth of a millimetre past 90/10 was a 1 here, and a 9 before it.
+ */
+const centredTo = (g, centre, rest) => (g.past && centre < Math.min(rest, ...g.steps.filter(([, , front]) => front !== null).map(([v]) => v)) ? [Math.min(9, rest), 'OC']
+  : g.oc && rest - centre >= g.oc ? [stepUnder(g, rest - 1), 'OC'] : [Math.min(centre, rest), '']);
 
 /** Where a card stands on a fit's scale with its age counted, and the grade that is. */
 const gradePlace = (fit, x) => Math.max(fit.least || 0, gradeScale(fit, x) + gradeAge(fit, x));
@@ -8570,9 +8581,9 @@ function gradeCard(front, back, card, flaws) {
   const all = GRADERS.map((g, i) => {
     const centre = centreGrade(g, x, false), loose = centreGrade(g, x, true), flaw = flawCap(i, flaws), wear = stepNear(g, level, 10), cap = flaw ? flaw.cap : 10;
     if (!g.subs) {
-      const [grade, apart] = centredTo(g, loose, stepNear(g, level, cap)), held = grade === wear ? null : !apart && cap <= loose ? 'flaw' : 'centre';
+      const [grade, apart] = centredTo(g, loose, stepNear(g, level, cap)), held = grade === wear ? null : !apart && cap <= loose ? 'flaw' : 'centre', most = g.past && apart ? Math.min(9, cap) : cap;
       const from = held === 'centre' ? Math.min(low, grade - 1) : low, to = held === 'centre' ? Math.min(Math.max(high, grade), grade + 1) : high;
-      return { grader: g, grade, beside: apart || (g.inked && flaws && flaws.writing ? g.inked[0] : ''), low: stepNear(g, Math.min(from, grade), grade), high: stepUnder(g, Math.min(Math.max(to, grade), cap)), atBest: held === 'flaw', held, centre, loose, flaw };
+      return { grader: g, grade, beside: [apart, g.inked && flaws && flaws.writing ? g.inked[0] : ''].filter(Boolean).join(' '), low: stepNear(g, Math.min(from, grade), grade), high: stepUnder(g, Math.min(Math.max(to, grade), most)), atBest: held === 'flaw', held, centre, loose, flaw };
     }
     // Beckett scores the four apart. Its Gem Mint begins where the others' does, and the four are to come to what the same wear gets elsewhere:
     // the surface, which no photo shows, is taken to be like the rest of the card, and no better than leaves it at that. Finding nothing on it
@@ -8628,8 +8639,10 @@ function redrawGrade(result) {
 
 /** Japanese cards have a back of their own, which is not among BACKS. */
 const otherBack = (result) => !!(result.referenceCard && result.referenceCard.language && result.referenceCard.language !== 'English');
-/** Is a grade asked for at all? One in a holder has its grade on the label, and of a Japanese card, or one in a language not known, the back cannot be read. */
-const gradeable = (result) => !result.slab && !result.foreign && !otherBack(result);
+/** Is a grade asked for at all? One in a holder has its grade on the label, and of a Japanese card the back cannot be read. Of one in a language not known its back says: most have the English one's. */
+const gradeable = (result) => !result.slab && !otherBack(result);
+/** What is said of it before its back is seen. */
+const FOREIGN_BACK = 'Scan its back: with the usual blue one it is graded like any other. A Japanese back this page cannot read.';
 /** The card whose age and borders the grade goes by. */
 const gradeFor = (result) => (result.shownBack ? null : result.referenceCard);
 
@@ -8730,6 +8743,7 @@ function frontSaid(result, full) {
   if (!best) return '';
   const psa = best.all[0], centred = best.off === null ? '' : centreSaid(50 + best.off);
   if (psa.by === 'wear' && psa.grade < 10) return 'So much white shows ' + (nickOf(front) <= psa.grade ? 'at a corner of its front' : 'on its front') + ' that hardly any card like it got better than ' + aGrade(psa.grade) + ' at PSA.';
+  if (!full && psa.beside) return 'Its front is centred ' + centred + ', past every figure PSA prints: at best ' + aGrade(psa.grade) + ' with OC, off centre, beside it.';
   if (!full) return psa.grade < 10 ? 'Most likely no better than ' + aGrade(psa.grade) + ' at PSA: its front is centred ' + centred + '.' : centred ? 'Its centering leaves a 10 open.' : '';
   return centred ? 'Its front is centred ' + centred + ' at the worst place. By the companies\' own limits that allows, at best, ' + listed(best.all.map((g) => g.grader.name + ' ' + numberSaid(g))) + '.' +
     (best.all.some((g) => g.beside) ? ' OC stands for off centre.' : '') + oddCentre(best.off) : '';
@@ -8741,10 +8755,14 @@ const oddCentre = (off) => (off >= 20 ? ' Fewer than 1 card in 100 is that far o
 /** In a sentence or two, what keeps it from a better grade at PSA. */
 function gradeHeld(result, est) {
   const psa = est.all[0], back = result.back && result.back.rim, front = result.rim.front, a = { corners: est.attributes.corners ?? 10, edges: est.attributes.edges ?? 10 };
-  const inked = psa.beside ? ' ' + psa.beside + ' is what PSA writes beside it for the ink.' : '';
+  const inked = /MK/.test(psa.beside) ? ' MK is what PSA writes beside it for the ink.' : '';
   if (psa.held === 'flaw') return 'Held there by ' + psa.flaw.said + ' you found.' + inked;
   // The side that is out of the figures for better than this grade.
   const offSide = (grade, loose) => (est.x.back.off !== null && centreGrade(GRADERS[0], { front: { off: null }, back: est.x.back }, loose) <= grade ? 'back' : 'front');
+  if (/OC/.test(psa.beside)) {
+    const side = est.x.back.off !== null && centreGrade(GRADERS[0], { front: { off: null }, back: est.x.back }, true) < 2 ? 'back' : 'front';
+    return 'Its ' + side + ' is centred ' + centreSaid(50 + est.x[side].off) + ', past every figure PSA prints: OC, for off centre, is what it writes beside the number.' + oddCentre(est.x[side].off) + inked;
+  }
   if (psa.held === 'centre') { const side = offSide(psa.grade, true); return 'Held back by its centering: ' + centreSaid(50 + est.x[side].off) + ' on the ' + side + '.' + oddCentre(est.x[side].off) + inked; }
   // The back's white first, since that is what the grade was read off; the front's where the back shows none.
   const white = (kind) => [[back, 'back'], [front, 'front']].map(([r, name]) => [whiteAt(r, kind).length, name]).find(([n]) => n), corners = white('corner'), edges = white('edge');
@@ -8771,7 +8789,7 @@ function gradeHeld(result, est) {
 
 function renderGrade(result) {
   const sec = $('sec-grade'), rim = result.rim, back = result.back && result.back.rim, card = namedCard(result, chosenCard(result));
-  sec.hidden = !(card || result.shownBack) || !!result.foreign;
+  sec.hidden = !(card || result.shownBack || result.foreign);
   if (sec.hidden) return;
   const est = gradeOf(result), front = rim && rim.front, none = !est, front2 = front && !front.why ? front : null, back2 = back && !back.why ? back : null, wanted = backWanted(result);
   for (const id of ['grade-body', 'grade-look']) $(id).hidden = none;
@@ -8789,7 +8807,7 @@ function renderGrade(result) {
         : result.shownBack ? backWhy(result) || 'Scan its front, and then its back, for a grade.'
         : otherBack(result) ? ['Japanese cards have a back of their own, which this page cannot read, so it has no grade for them.', front && !front.why && frontSaid(result, true)].filter(Boolean).join(' ')
           : front && front.why && back && back.why === front.why ? 'Front and back alike: ' + front.why.charAt(0).toLowerCase() + front.why.slice(1)
-          : [front && front.why ? front.why : frontSaid(result, true), backWhy(result) || 'The grade is read off its back, where wear shows first on every card. Scan that next.'].filter(Boolean).join(' ');
+          : [front && front.why ? front.why : frontSaid(result, true), backWhy(result) || (result.foreign ? FOREIGN_BACK : 'The grade is read off its back, where wear shows first on every card. Scan that next.')].filter(Boolean).join(' ');
     renderGradeParts(result, null, front2, back2);
     return;
   }
@@ -8830,7 +8848,9 @@ function renderGradeParts(result, est, front2, back2) {
     list.appendChild(li);
   };
   const stateOf = (v) => (v >= 8.75 ? 'good' : v >= 5.5 ? 'warn' : 'bad');
-  const centred = (r, name) => (r && r.centre ? name + ' ' + [r.centre.across && centreSaid(r.centre.across.first) + ' across', r.centre.down && centreSaid(r.centre.down.first) + ' down'].filter(Boolean).join(', ') : null);
+  // The left border and the top one first, where the print lies worst: what the grade goes by, and what is said above.
+  const lies = (c) => centreSaid(c.first < 50 ? 100 - c.worst : c.worst);
+  const centred = (r, name) => (r && r.centre ? name + ' ' + [r.centre.across && lies(r.centre.across) + ' across', r.centre.down && lies(r.centre.down) + ' down'].filter(Boolean).join(', ') : null);
   const sides = [centred(front2, 'Front'), centred(back2, 'Back')].filter(Boolean);
   const off = { front: { off: front2 && front2.centre ? front2.centre.worst - 50 : null }, back: { off: back2 && back2.centre ? back2.centre.worst - 50 : null } };
   // Ticked only inside what PSA prints for a 10.
@@ -8910,13 +8930,17 @@ function renderGrader(result, est, at) {
   const tenth = (v) => Math.round(v * 10) / 10, cap = (v) => (g.id === 'ace' ? Math.ceil(v) + '/' + (100 - Math.ceil(v)) : tenth(v) + '/' + tenth(100 - v)), x = est.x, [worse, better] = Array.isArray(front) ? front : [front, front];
   const asks = front === null ? null : (g.id === 'ace' ? 'better than ' : 'up to ') + cap(worse) + (better === worse ? '' : ' one way and ' + cap(better) + ' the other') + ' on the front' +
     (back === null ? '' : ' and ' + (back >= 100 ? 'anything' : cap(back)) + ' on the back');
+  // Within a point of a limit counts as inside it, for the page measures no closer; said where it is so, or the two figures side by side look like a mistake.
+  const over = asks && [[x.front.off, worse], [x.front.other, better], [x.back.off, back]].some(([off, limit]) => off !== null && off !== undefined && limit !== null && Math.round(50 + off) > limit && centreLets(off, limit));
   const yours = [x.front.off === null ? null : centreSaid(50 + x.front.off) + ' on the front', x.back.off === null ? null : centreSaid(50 + x.back.off) + ' on the back'].filter(Boolean);
   p(escapeHtml((asks ? (at.subs ? 'For ' + gradeSaid(limits[0]) + ' in centering: ' : 'Centering: ') + asks + '.' + (between ? ' It prints no figure for this one; that is between its neighbours\'.'
     : g.guide && grade < 10 && grade !== 3.5 ? ' That is its figure for sports cards: for trading cards it prints one only for its 10 and its 3.5.' : '') : 'It prints no centering figure for this grade.') +
-    (yours.length ? ' Yours, at the worst place: ' + yours.join(', ') + '.' : '') +
-    (g.leeway && at.centre < at.grade ? ' PSA may let a good-looking card through with up to 5 points more on the front' + (at.grade === 10 ? ', but of today\'s cards those got a 10 little more than half as often as better centred ones.' : '.') : '')));
-  if (g.apart && (g.oc ? at.beside : at.held === 'centre' && est.level - at.loose >= 1.5)) p(escapeHtml(g.apart));
-  if (g.inked && at.beside) p(escapeHtml(g.inked[1]));
+    (yours.length ? ' Yours, at the worst place: ' + yours.join(', ') + '.' + (over ? ' So little over is within what a photo can measure, and is let through.' : '') : '') +
+    (g.leeway && at.centre < at.grade && !/OC/.test(at.beside) ? ' PSA may let a good-looking card through with up to 5 points more on the front' + (at.grade === 10 ? ', but of today\'s cards those got a 10 little more than half as often as better centred ones.' : '.') : '')));
+  if (g.past && /OC/.test(at.beside)) p(escapeHtml(g.past));
+  else if (g.apart && (g.oc ? at.beside : at.held === 'centre' && est.level - at.loose >= 1.5)) p(escapeHtml(g.apart));
+  if (g.inked && result.flaws && result.flaws.writing) p(escapeHtml(g.inked[1]));
+  if (g.halves && at.grade < 10) p(escapeHtml(g.halves));
   if (g.marked && at.held === 'flaw' && result.flaws.stains === 2 && at.flaw.said === FLAWS.find((f) => f.id === 'stains').said[2]) p(escapeHtml(g.marked));
   const links = document.createElement('p');
   links.className = 'note';
@@ -8952,7 +8976,13 @@ function inPlace(list, key, work) {
 /** What the reader is asked, with three answers to each: under the one tapped what PSA makes of it, and under them all where that leaves the card. */
 function renderFlaws(result, est) {
   const list = $('grade-flaws'), had = document.activeElement && list.contains(document.activeElement) ? document.activeElement.dataset.key : null, answers = FLAWS.map((f) => (result.flaws || {})[f.id]);
-  const answer = (flaws, key) => { result.flaws = flaws; if (LAST_RESULT === result) inPlace(list, key, () => redrawGrade(result)); };
+  const answer = (flaws, key) => {
+    const was = WORTH.condition;
+    result.flaws = flaws;
+    if (LAST_RESULT !== result) return;
+    shapeWorth(result);
+    inPlace(list, key, () => { if (WORTH.condition !== was) renderWorth(result); redrawGrade(result); });
+  };
   list.innerHTML = '';
   for (const f of FLAWS) {
     const li = document.createElement('li'), title = document.createElement('b'), how = document.createElement('span'), row = document.createElement('div'), at = (result.flaws || {})[f.id];
@@ -9526,7 +9556,8 @@ function wornShares(o) {
  * white does not rule it in, because a photo cannot see scratches and dents.
  * One speck does not count: Near Mint is allowed one. Two places that show
  * plain white are Lightly Played at best, and Moderately Played with more of it
- * at the corners of a side than PSA's 4s show, in mm2.
+ * at the corners of a side than PSA's 4s show, in mm2; and Heavily Played where
+ * that wear makes it a 2 at PSA at the most.
  */
 const WORN_MORE = 1.8;
 /** The best condition left with something faint or small on the surface, and with something plain to see, by CONDITION_LOOKS. */
@@ -9561,7 +9592,7 @@ function wearSeen(result) {
   }
   // Where the grade says that nothing holds it back, so does this: thirteen real 10s in 358 were "Lightly Played at best" beside "No wear shows".
   const est = gradeOf(result), fine = !!est && Math.min(est.attributes.corners ?? 10, est.attributes.edges ?? 10) >= 8.75, worn = plain >= 2 && !fine;
-  return { worn, little: any > 0 && !worn, at: !worn ? null : most >= WORN_MORE ? 'MP' : 'LP', where: where.join(', and at '), places: !edges ? 'at its corners' : any > edges ? 'at its corners and edges' : 'along its edges' };
+  return { worn, little: any > 0 && !worn, at: !worn ? null : est && est.high <= 2 ? 'HP' : most >= WORN_MORE ? 'MP' : 'LP', where: where.join(', and at '), places: !edges ? 'at its corners' : any > edges ? 'at its corners and edges' : 'along its edges' };
 }
 
 /** What this printing is worth in one condition. Near Mint is a price; the rest are estimates, and rounded like estimates. */
@@ -9597,7 +9628,15 @@ function movedOver(o, days) {
 /* --- the panel ----------------------------------------------------------- */
 
 /** What the value panel is showing. One card at a time, so one of these. */
-const WORTH = { card: null, offers: [], europe: null, live: false, pending: false, unread: false, at: 0, tapped: false, condition: 'NM', all: false, why: '' };
+const WORTH = { card: null, offers: [], europe: null, live: false, pending: false, unread: false, at: 0, tapped: false, condition: 'NM', shaped: false, all: false, why: '' };
+/**
+ * The condition the price is for: the one the reader tapped, or else the best
+ * that what they found on the card leaves. "$209 Near Mint" stood in large
+ * figures over a crease they had just told of, and $55 in small ones.
+ */
+function shapeWorth(result) {
+  if (result && !WORTH.shaped && WORTH.photo === result.sourceImage) WORTH.condition = (shapeFound(result) || { at: 'NM' }).at;
+}
 let WORTH_TOKEN = 0;
 
 /** The printing on the panel, or null. */
@@ -9623,7 +9662,8 @@ async function showWorth(card, result, kept) {
   // The shape the reader chose is the card's in the photo: another printing picked for it, or its frame adjusted, does not change that.
   const token = ++WORTH_TOKEN, mine = () => token === WORTH_TOKEN && LAST_RESULT === result, photo = (result && result.sourceImage) || null;
   Object.assign(WORTH, { card, offers: [], europe: null, live: false, pending: true, unread: false, at: 0, tapped: !!kept && kept.printing !== undefined,
-    condition: kept ? kept.condition : photo && WORTH.photo === photo ? WORTH.condition : 'NM', all: false, photo });
+    condition: kept ? kept.condition : photo && WORTH.photo === photo ? WORTH.condition : 'NM', shaped: kept ? !!kept.shaped : !!photo && WORTH.photo === photo && WORTH.shaped, all: false, photo });
+  shapeWorth(result);
   renderWorth(result);
   const versions = versionsOf(card);
   let live = null, answered = false, archived = [], filed = false;
@@ -9736,7 +9776,7 @@ function renderWorth(result) {
   const shape = $('price-conditions');
   shape.innerHTML = '';
   for (const k of CONDITIONS) {
-    shape.appendChild(chip(CONDITION_LABELS[k], worthSaid(o, k), k === c, () => { WORTH.condition = k; redrawWorth(result); }));
+    shape.appendChild(chip(CONDITION_LABELS[k], worthSaid(o, k), k === c, () => { Object.assign(WORTH, { condition: k, shaped: true }); redrawWorth(result); }));
   }
   $('price-looks').textContent = CONDITION_LOOKS[c];
   renderWear(result);
@@ -10441,8 +10481,10 @@ async function frameByCard(source, detection) {
   const W = source.width, H = source.height, near = Math.hypot(W, H) * 0.02, filling = fillingFrame(W, H), tried = [];
   if (detection) tried.push(detection.corners);
   for (const o of outlines(source)) if (!tried.some((c) => cornersApart(c, o.corners) < near)) tried.push(o.corners);
+  tried.length = Math.min(tried.length, 5);
+  for (const corners of rims(source)) if (!tried.some((c) => cornersApart(c, corners) < near)) tried.push(corners);
   const cut = cutToCard(W, H);
-  for (const corners of cut ? [filling, ...tried.slice(0, 5)] : [...tried.slice(0, 5), filling]) {
+  for (const corners of cut ? [filling, ...tried] : [...tried, filling]) {
     await yieldToPaint();
     const id = identify(rectifyCard(source, corners, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), 5);
     // A picture with a card's shape is worth asking the official pictures about whatever its match.
@@ -10519,6 +10561,56 @@ const ownOutline = (outline, card) => frameOff(outline, card) <= 0.07;
  * sure of a name and far better, or the official picture bears it out; a card
  * that is simply not in the build does none of that with any of them.
  */
+/**
+ * The outlines of things in a photo that are only a rim: what a line runs right
+ * round, whatever is inside.
+ *
+ * outlines() goes by areas. A grey Trainer of 1999 on grey cloth has only its
+ * thin yellow border to set it off, and the area that stood out was the pale text
+ * box, with the proportions of a grading holder: Bill, Professor Oak and the rest
+ * were looked for in there. So the photo is parted by how strong its colours are,
+ * by what is yellow, and by where it changes, and what each of those closes in is
+ * filled. Only to be believed where a card is recognised in it.
+ */
+function rims(source) {
+  const k = Math.min(1, GLANCE / source.width), w = Math.round(source.width * k), h = Math.round(source.height * k), n = w * h;
+  const rgb = boxResize(source, w, h), strong = new Float32Array(n), lum = new Float32Array(n), change = new Float32Array(n), found = [];
+  for (let i = 0; i < n; i++) {
+    const r = rgb[i * 3], g = rgb[i * 3 + 1], b = rgb[i * 3 + 2], most = Math.max(r, g, b);
+    strong[i] = most ? 255 * (most - Math.min(r, g, b)) / most : 0;
+    lum[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+  }
+  for (let y = 1; y < h - 1; y++) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) {
+    change[i] = Math.abs(lum[i + 1] - lum[i - 1]) + Math.abs(lum[i + w] - lum[i - w]) + (Math.abs(strong[i + 1] - strong[i - 1]) + Math.abs(strong[i + w] - strong[i - w])) / 2;
+  }
+  const edge = otsu(change), colourful = otsu(strong), near = Math.hypot(source.width, source.height) * 0.02;
+  const ways = [
+    (i) => strong[i] > colourful,
+    (i) => { const r = rgb[i * 3], g = rgb[i * 3 + 1], b = rgb[i * 3 + 2]; return r > 90 && b < 0.62 * r && g > 0.62 * r && g < 1.02 * r; },
+    (i) => change[i] > edge,
+  ];
+  for (const is of ways) {
+    // What cannot be reached from the edge of the photo is closed in.
+    const mask = new Uint8Array(n).fill(1), stack = [];
+    const open = (i) => { if (mask[i] === 1 && !is(i)) { mask[i] = 0; stack.push(i); } };
+    for (let x = 0; x < w; x++) { open(x); open(n - w + x); }
+    for (let y = 0; y < h; y++) { open(y * w); open(y * w + w - 1); }
+    while (stack.length) {
+      const i = stack.pop(), x = i % w;
+      if (x > 0) open(i - 1);
+      if (x < w - 1) open(i + 1);
+      if (i >= w) open(i - w);
+      if (i < n - w) open(i + w);
+    }
+    const whole = largestComponent(mask, w, h);
+    if (!whole || whole.size < n * 0.01 || whole.size > n * 0.95) continue;
+    const quad = quadFromComponent(whole, w, h, 1 / k, 1 / k);
+    if (Math.abs(quad.measuredAspect - CARD_ASPECT) / CARD_ASPECT > 0.12 || quad.solidity < 0.7) continue;
+    if (!found.some((f) => cornersApart(f, quad.corners) < near)) found.push(quad.corners);
+  }
+  return found;
+}
+
 async function rescueFrame(source, result) {
   const top = result && result.candidates && result.candidates[0];
   const confirmed = !!result && (result.report.signals || []).some((x) => x.id === 'reference' && x.status === 'ok');
@@ -10530,6 +10622,7 @@ async function rescueFrame(source, result) {
     if (blind && blind.method === 'contour') quads.push({ corners: blind.corners, measured: blind });
   } catch { /* nothing to offer */ }
   for (const o of outlines(source).slice(0, 3)) quads.push({ corners: o.corners, measured: null, framedBy: 'search' });
+  for (const corners of rims(source)) quads.push({ corners, measured: null, framedBy: 'search' });
   quads.push({ corners: fillingFrame(W, H), measured: null, framedBy: 'image' });
   const was = result.sourceCorners || [];
   const diag = Math.hypot(W, H), tried = [];
@@ -10736,9 +10829,10 @@ async function analyzeSource(source, onStep, opts) {
     const kin = (l) => [l.card, ...l.ties].map(family), alike = look2 && look2.confirmed && (kin(look).includes(family(look2.card)) || kin(look2).includes(family(look.card)) ||
       (!look.words && !look2.words && nameKey(look.card) === nameKey(look2.card)));
     // Unless less can be made out by it: a number that was read, and no longer is, had settled which of two printings it was. What the rest of the card alone
-    // had settled, on a worse frame, it had not; and that the words are another language's is seen better on a better one.
+    // had settled, on a worse frame, it had not; and that the words are another language's is seen better on a better one. Settled on the better frame by
+    // whatever there is to be seen, nothing is lost: with a lamp on the number the name line had been cut off on the first, and was doubted for it.
     const lost = (good) => good(look) && !good(look2), byLine = (l) => !l.ties.length && l.rivals.every((r) => r.byStrip || r.byWords || family(r.card) === family(l.card));
-    if (alike && !(lost(byLine) || lost((l) => l.number) || lost((l) => layAccepted(l.check)))) {
+    if (alike && !((byLine(look) && look2.ties.length) || lost((l) => l.number) || lost((l) => layAccepted(l.check)))) {
       cardCorners = snapped;
       rectified = again;
       id = id2;
@@ -10853,7 +10947,7 @@ async function analyzeSource(source, onStep, opts) {
     readings: { image: id.image, alternate: id.alternate },
     referenceFlipped: flipped,
     // What the official pictures settled (lookCloser), without the pixels.
-    firstReference: look && look.confirmed && !options.skipReference ? referenceCheck : null,
+    firstReference: look && look.confirmed && !options.skipReference ? referenceCheck : null, firstCompared: id.candidates[0] ? id.candidates[0].card : null,
     look: look && { confirmed: look.confirmed, words: look.words, number: look.number, wording: look.wording, card: look.card, print: look.print, stamp: look.stamp, logo: !!look.logo, reverse: !!look.reverse, marks: referenceCheck.stamp || null,
       ties: look.ties || [], rivals: look.rivals || [], asked: look.asked, fetched: look.fetched },
     // The card the comparison was made against, and whether the visual
@@ -11170,7 +11264,7 @@ function renderQuality(result) {
   const failing = readings.filter((r) => !r.ok);
   const names = failing.map((r) => r.k.toLowerCase());
   $('quality-intro').textContent = failing.length === 0
-    ? 'The photo cleared every capture threshold, so nothing below was limited by the image itself.'
+    ? 'The photo is sharp, free of glare and large enough for every check that goes by it.'
     : 'These readings decide which checks are allowed to run at all. On this photo, ' +
       (names.length === 1 ? names[0] + ' fell short'
         : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] + ' fell short') + '.';
@@ -11276,7 +11370,7 @@ function renderIdentity(result, chosen) {
   } else if (sure) {
     what = 'Matched by its artwork. The official picture could not be fetched to check it against.';
   } else if (top.confirmed && look && look.ties && look.ties.length) {
-    const each = [...new Set([card, ...look.ties].map((c) => c.setName + (c.number ? ' ' + c.number : '')))];
+    const each = [...new Set([card, look.card, ...look.ties].map((c) => c.setName + (c.number ? ' ' + c.number : '')))];
     what = (off.length ? matchSaid(ref) + ' It was printed more than once, and the photo does not show which' : 'The artwork and wording match the official card, but it was printed more than once and the photo does not show which') +
       (each.length > 1 ? ': ' + listed(each) : '') + '. Tap yours below.';
   } else if (top.confirmed && look && look.number && look.words) {
@@ -11359,10 +11453,11 @@ function renderSummary(result, chosen) {
         (o.old ? 'A rough figure: the last one is from ' + asOf(o.old).label + '. '
           : o.swing ? 'A rough figure: it has been anywhere from ' + swingSaid(o) + '. '
             : o.still ? 'A rough figure: it has not moved since ' + asOf(o.still).label + ', so hardly any sell. ' : '') +
-        (c !== 'NM' ? 'An estimate: near mint it is ' + worthSaid(o, 'NM') + '.'
+        (by && c === by.at && !WORTH.shaped ? 'An estimate, for a card with ' + by.said + ' you found: near mint it is ' + worthSaid(o, 'NM') + '.'
+          : c !== 'NM' ? 'An estimate: near mint it is ' + worthSaid(o, 'NM') + '.'
           : !worn ? 'A lightly played copy is nearer ' + worthSaid(o, 'LP').slice(2) + '.'
             : by ? 'With ' + by.said + ' you found, ' + worthSaid(o, worn).slice(2) + ' is nearer.'
-            : 'Your photo shows white ' + wear.places + '. If the card has it too, ' + worthSaid(o, worn).slice(2) + ' is nearer.') +
+            : 'Your photo shows white ' + wear.places + '. If the card has it too, ' + worthSaid(o, worn).slice(2) + (worn === 'LP' ? ' is nearer.' : ' at best.')) +
         (first ? ' With the 1st Edition stamp, about ' + worthSaid(first, 'NM').replace(/^≈ /, '') + '.' : '') +
         (caveat === 'foreign' ? ' That is the English card, for comparison: yours looks like another language\'s.' : '') +
         (caveat === 'slab' ? ' For the card out of its holder: a graded one sells as something else, often for far more.' : '') +
@@ -11376,8 +11471,8 @@ function renderSummary(result, chosen) {
   $('sum-real').innerHTML = '<b class="tone-' + line.tone + '">' + escapeHtml(line.label) + '.</b> <span class="say">' + escapeHtml(line.short) + '</span>';
 
   /* --- what grade --- */
-  const est = card || result.shownBack ? gradeOf(result) : null, wanted = backWanted(result), fault = backWhy(result);
-  $('sum-grade-box').hidden = !(card || result.shownBack || result.back) || !!result.foreign;
+  const est = card || result.shownBack || result.foreign ? gradeOf(result) : null, wanted = backWanted(result), fault = backWhy(result);
+  $('sum-grade-box').hidden = !(card || result.shownBack || result.back || result.foreign);
   $('btn-sum-back').hidden = !result.rim || !wanted || copy;
   $('btn-sum-back').textContent = backAsk(result);
   $('sum-grade').innerHTML = copy ? '<span class="say">No company grades a copy: whether it is real comes first.</span>' : est
@@ -11385,6 +11480,7 @@ function renderSummary(result, chosen) {
       '<span class="say small">' + escapeHtml(['An estimate.', tenSaid(est), gradeHeld(result, est), backFrom(result), fault && firstSentence(fault)].filter(Boolean).join(' ')) + '</span>'
     : '<span class="say">' + escapeHtml(!result.rim ? 'Reading its corners and edges…' : result.slab ? 'Graded already: the number is on its label.'
       : otherBack(result) ? 'None: Japanese cards have a back this page cannot read.'
+      : result.foreign ? fault || FOREIGN_BACK
       : !card && !result.shownBack ? [backFrom(result), 'Settle which card it is, and its grade opens here.'].filter(Boolean).join(' ')
       : [frontSaid(result), fault || 'Its back decides: that is where wear shows first.'].filter(Boolean).join(' ')) + '</span>';
 
@@ -11860,8 +11956,8 @@ function renderCandidates(result) {
   // Nor when what the pictures could have told apart was never held against them.
   const showSure = !!top && !result.foreign && namePick(result.candidates) && !!(settled || top.confirmed);
   list.innerHTML = '';
-  // Another language's card is one of the cards with this name, or none of them.
-  const name = result.foreign && result.look && result.look.card ? nameKey(result.look.card) : null;
+  // Another language's card is one of the cards with this name, or none of them; and "same picture, different printings" stood over three other Pokémon.
+  const name = result.foreign && result.look && result.look.card ? nameKey(result.look.card) : !settled && !result.foreign && namePick(result.candidates) ? nameKey(top.card) : null;
   for (const entry of result.empty ? [] : result.candidates) {
     if (name === null || nameKey(entry.card) === name) list.appendChild(candidateButton(entry, selectCard, showSure));
   }
@@ -11898,7 +11994,7 @@ function startAfresh() {
 function leftAt(result) {
   const chosen = chosenCard(result), card = namedCard(result, chosen), offer = card && WORTH.card === card && WORTH.tapped ? worthOffer() : null;
   return { result, card: chosen, auto: CHOSEN.auto, priced: card, printing: offer ? offer.printing : undefined, label: offer ? offer.label : undefined,
-    condition: result.sourceImage && WORTH.photo === result.sourceImage ? WORTH.condition : 'NM' };
+    condition: result.sourceImage && WORTH.photo === result.sourceImage ? WORTH.condition : 'NM', shaped: !!result.sourceImage && WORTH.photo === result.sourceImage && WORTH.shaped };
 }
 /** Has the reader answered anything here? What is tapped twice over is taken back, and leaves nothing under its name. */
 const anyAnswer = (list) => !!list && Object.values(list).some((v) => v !== undefined);
@@ -11999,7 +12095,7 @@ function takeOver(result, named) {
   if (retaken) {
     result.takenFor = anyAnswer(had.hands) || anyAnswer(had.flaws) || retaken.condition !== 'NM' || retaken.printing !== undefined;
     if (result.back) result.back = { ...result.back, from: 'kept' };
-    Object.assign(WORTH, { photo: result.sourceImage, condition: retaken.condition });
+    Object.assign(WORTH, { photo: result.sourceImage, condition: retaken.condition, shaped: retaken.shaped });
   }
   // Two photos of a pile have nothing to do with each other.
   if (PILE.at) { BACK_BEFORE = null; EARLIER = []; return PILE.at.kept; }
@@ -12033,7 +12129,10 @@ function anotherCopy(result) {
   const kept = leftAt(result), card = kept.card && kept.card !== result.tookCard ? kept.card : null;
   Object.assign(result, { takenFor: false, toldBefore: null, tookCard: null, hands: undefined, flaws: undefined });
   if (result.back && result.back.from === 'kept') Object.assign(result, { back: null, backLast: null });
-  renderSingle(result, { ...kept, card, condition: 'NM', printing: undefined, label: undefined });
+  Object.assign(WORTH, { condition: 'NM', shaped: false });
+  // Held against the card the other photo had settled, it goes back to the one its own photo is most like.
+  if (!card && result.firstCompared) followPick(result, result.firstCompared);
+  renderSingle(result, { ...kept, card, condition: 'NM', shaped: false, printing: undefined, label: undefined });
 }
 
 /** How many reports there have been, to tell the newest of a card of the pile by. */
@@ -12095,7 +12194,7 @@ function renderSingle(result, left) {
   } else if (settled) selectCard(top.card, $('candidates').firstElementChild, { auto: true, kept: same(top.card) });
   // Named, but not which printing: the closest one's price is shown, and said to be that.
   else if (named) previewPrinting(named, result, same(named));
-  else if (result.shownBack || result.back) showGrade(result);
+  else if (result.shownBack || result.back || result.foreign) showGrade(result);
 
   // The report is on screen; only now is the detailed inspection started, with
   // the card the right way up and a name only if the name is sure, and it is

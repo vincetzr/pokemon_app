@@ -316,12 +316,21 @@ try {
   }
   s.check('a reprint is never settled by less than the photo shows: soft, small or with a lamp on its number it is the right one, or it is asked', thin.every((r) => (r.settled ? r.top === r.card : r.ties.concat(r.top).includes(r.card))) && thin.slice(0, 2).every((r) => r.settled),
     thin.map((r) => r.card + ' ' + r.how + (r.settled ? ' ' : ' asked, ') + r.top).join('; '));
+  // With the number of a card printed three times under a lamp: the one on top was not among those named, and the one tapped was held against another's picture.
+  const fossil = await report(page, 'sm12-207, a lamp on its number', await photo('sm12-207', { source: await lit('sm12-207-foot', await scanOf('sm12-207'), spot('number')), bg: 'cloth', fill: 0.55 }));
+  const open3 = ['Unified Minds 210', 'Cosmic Eclipse 207', 'Forbidden Light 116'];
+  s.check('all the printings it may be are named, the one it stands under too', !fossil.settled && open3.every((t) => fossil.what.includes(t)) && fossil.rows.length >= 3, fossil.what + ' | ' + fossil.rows.map((r) => r.name).join(', '));
+  await page.evaluate(() => [...document.querySelectorAll('#candidates .cand')].find((b) => /Cosmic Eclipse/.test(b.textContent)).click());
+  await page.waitForFunction(() => { const r = referenceOf(LAST_RESULT); return !r.pending && r.laid; }, null, { timeout: 20000 });
+  const heldTo = await page.evaluate(() => referenceOf(LAST_RESULT).laid.picture.src);
+  s.check('and the one tapped is held against its own picture', /sm12[/-]207|sm12\/207/.test(heldTo), heldTo);
   // Tapped all the same, the other printing is not said to match: the page has just ruled it out by its number.
   await report(page, 'swsh45-18, and its reprint tapped', await shoot('swsh45-18'));
   await page.evaluate(() => [...document.querySelectorAll('#candidates .cand')].find((b) => /Rebel Clash/.test(b.textContent)).click());
   await page.waitForFunction(() => !referenceOf(LAST_RESULT).pending, null, { timeout: 20000 });
-  const wrongOne = await textOf(page, '#sum-what');
+  const wrongOne = await textOf(page, '#sum-what'), wrongLine = await page.evaluate(() => { const r = referenceOf(LAST_RESULT); return (r.parts.find((p) => p.part === 'strip') || {}).state + ': ' + r.summary; });
   s.check('and the other printing of a settled card, tapped in the list, is taken for it but not said to match: its number is not the one in the photo', /^You picked this one\. But the number line in your photo looks like that of Shining Fates 18: check it on your card\.$/.test(wrongOne), wrongOne);
+  s.check('nor does the check itself say that the number line matches', /^hidden: /.test(wrongLine) && /The number line is not this printing's: tap the one you are holding/.test(wrongLine) && !/number line (and|match)/.test(wrongLine), wrongLine);
   const kin = await page.evaluate((ids) => Object.fromEntries(ids.map((id) => [id, twinsOf(CARDS.find((c) => c.id === id)).map((c) => c.id).sort()])),
     ['base1-4', 'base4-4', 'base6-3', 'swsh45-18', 'swsh2-35', ENGLISH, JAPANESE, 'sm12-241', 'xy7-54']);
   s.check('a card\'s reprints are known from the build itself, both ways round, and a card without any has none',
@@ -418,6 +427,11 @@ try {
 
   /* ---------- another language ----------------------------------------------- */
   const japanese = await report(page, JAPANESE, await shoot(JAPANESE));
+  // Grey cards on grey cloth. Only a thin yellow border sets them off, and the pale text box on them was taken for a grading holder: Bill was looked for in there, and not found.
+  const grey = [];
+  for (const id of ['base1-91', 'base1-88', 'base1-70']) grey.push({ ...await report(page, id + ' on grey cloth', await photo(id, { source: await scanOf(id), bg: 'cloth', fill: 0.62 })), card: id });
+  s.check('a Trainer of the first set on grey cloth is found by its rim, and settled', grey.every((r) => r.settled && r.top === r.card), grey.map((r) => r.card + ' ' + r.name + (r.settled ? '' : ', open')).join('; '));
+
   s.section('another language');
   s.check('a Japanese card is named and priced as the Japanese card, not as the English one with its artwork and its number',
     is(japanese, JAPANESE, 'Pokemon Card 151', '6/165') && /^Japanese/.test(japanese.set) && /^JP/.test(japanese.rows[0].line) &&
@@ -474,6 +488,7 @@ try {
   s.check('with its number under a lamp, Cinderace V is left open between its two printings, neither of them picked',
     !blind.settled && [...blind.onTop].sort().join() === 'swsh2-35,swsh45-18' && blind.pressed === -1 && Math.max(...blind.shares) < 0.9 && blind.shares[0] + blind.shares[1] > 0.95,
     blind.rows.slice(0, 2).map((r) => r.line + ' ' + r.sure).join('; '));
+  s.check('and the list to tap in has the printings of that card, not three other Pokémon under "same picture, different printings"', blind.rows.length >= 2 && blind.rows.every((r) => r.name === 'Cinderace V') && blind.listed.length > blind.rows.length, blind.rows.map((r) => r.name + ' ' + r.line).join('; '));
   s.check('the report says which two, that the price waits on it, and asks for a tap', ['Shining Fates', 'Rebel Clash'].every((t) => blind.what.includes(t)) && /tap/i.test(blind.next) &&
     /not settled/i.test(blind.note), blind.what);
   s.check('and the one tapped is the one named and priced from then on', tapped.named === 'swsh2-35' && tapped.priced === 'swsh2-35' && tapped.set.includes('35/192') && tapped.figure === clash.figure && !tapped.note,
@@ -486,6 +501,10 @@ try {
   const cutOff2 = await report(page, 'swsh2-35, a lamp on its number and its frame out', await photo('swsh2-35', { source: await lit('swsh2-35-number', await scanOf('swsh2-35'), spot('number')), bg: 'dark', fill: 0.62 }));
   const seen2 = await page.evaluate(() => ({ reframed: LAST_RESULT.reframed, name: (referenceOf(LAST_RESULT).parts.find((p) => p.part === 'name') || {}).state, real: document.getElementById('sum-real').textContent.slice(0, 60) }));
   s.check('and so it is for the other of the two', !cutOff2.settled && [...cutOff2.onTop].sort().join() === 'swsh2-35,swsh45-18' && seen2.reframed && seen2.name === 'match' && /Nothing looks wrong/.test(seen2.real), JSON.stringify(seen2));
+  // And one with a name line cut off by its first frame, and nothing left open by the better one: that was refused, and the name doubted for what the frame had cut.
+  const secret = await report(page, 'swsh11-209, a lamp on its number', await photo('swsh11-209', { source: await lit('swsh11-209-foot', await scanOf('swsh11-209'), spot('number')), bg: 'cloth', fill: 0.55 }));
+  const seen3 = await page.evaluate(() => ({ reframed: LAST_RESULT.reframed, name: (referenceOf(LAST_RESULT).parts.find((p) => p.part === 'name') || {}).state, real: document.getElementById('sum-real').textContent.slice(0, 60) }));
+  s.check('a better frame that settles the card by its words is not refused for the number it cannot read', secret.settled && secret.top === 'swsh11-209' && seen3.name === 'match' && /Nothing looks wrong/.test(seen3.real), JSON.stringify(seen3));
   const textGone = await askTextGone, numberGone = await askNumberGone;
   const only = (part) => (r) => r.read[part] < 0.25 && ['name', 'art', 'text', 'strip'].every((k) => k === part || r.read[k] > 0.8);
   s.check('each part of a card is read where it is printed: a lamp over the text takes the text and leaves the number, and the other way about',

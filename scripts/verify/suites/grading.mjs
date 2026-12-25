@@ -58,7 +58,7 @@ try {
     }
     const loose = (front, back) => centreGrade(GRADERS[0], { front: { off: front - 50, other: 0 }, back: { off: back - 50 } }, true);
     return { n: GRADERS.map((g) => g.name).join(), faults, ace, rising, even: at(50, 50, 50), ten: at(55, 51, 60), both: at(55, 55, 60), sixty: at(60, 52, 60), wide: at(62, 52, 60), off: at(68, 52, 60), back: at(52, 50, 80),
-      loose: [loose(59, 60), loose(64, 60), loose(74, 60), loose(78, 60), loose(52, 80)], beckett: [[10, 6, 10, 10], [9.5, 9.5, 9, 8], [9.5, 9.5, 8.5, 9], [9.5, 9.5, 9.5, 9], [9.5, 9, 9, 9.5], [10, 10, 10, 10]].map((q) => beckettOf(q)) };
+      loose: [loose(59, 60), loose(64, 60), loose(74, 60), loose(78, 60), loose(52, 80)], past: [[1, 10], [1, 6], [1, 1], [2, 9]].map(([centre, rest]) => centredTo(GRADERS[0], centre, rest).join(' ').trim()), beckett: [[10, 6, 10, 10], [9.5, 9.5, 9, 8], [9.5, 9.5, 8.5, 9], [9.5, 9.5, 9.5, 9], [9.5, 9, 9, 9.5], [10, 10, 10, 10]].map((q) => beckettOf(q)) };
   });
   s.check('six companies, their grades in order, nothing asked of a lower grade that is not asked of a higher one', rules.n === 'PSA,Beckett,CGC,SGC,TAG,Ace' && rules.faults.length === 0, rules.faults.join('; ') || rules.n);
   s.check('dead centre is a 10 everywhere', Object.values(rules.even).every((v) => v === 10), row(rules.even));
@@ -70,6 +70,7 @@ try {
   s.check('Ace\'s 10, which prints no figure for backs, asks of one what its 9 asks: 65, 72, 77 and 81 to a side', rules.ace.join() === '10,8,7,3', rules.ace.join());
   s.check('further off centre is never a better grade, front or back, at any of the six', rules.rising.length === 0, rules.rising.slice(0, 3).join('; ') || 'every half point from 50 to 100');
   s.check('PSA\'s leeway of 5 points is for the front only, and from a 7 up', rules.loose.join() === '10,9,7,6,9', rules.loose.join());
+  s.check('past every figure PSA prints its number is for the rest of the card, a 9 at best, with OC beside it; inside them there is none', rules.past.join() === '9 OC,6 OC,1,2', rules.past.join());
   s.check('Beckett\'s grade leans on the lowest of the four: its own examples come out as it gives them', rules.beckett.join() === '7,8.5,9,9.5,9,10' || rules.beckett.join() === '7,8.5,9,9.5,9.5,10', rules.beckett.join());
 
   /* ---------- the calculation ---------------------------------------------------- */
@@ -209,6 +210,7 @@ try {
   const three = [mint, worn, heavy];
   s.check('more wear, a lower grade: untouched, lightly and heavily played', mint.est.level > worn.est.level + 2 && worn.est.level > heavy.est.level + 1 && heavy.est.level < 4, three.map((r) => r.est.level.toFixed(1)).join(' > '));
   s.check('an untouched card of 1999 is put at an 8 or better, with a 10 in reach', mint.est.grades.psa >= 8 && mint.est.high === 10, mint.now + ', ' + mint.side);
+  s.check('and beside the price it says what that wear makes of it, at the best: Lightly or Moderately Played, and Heavily where no better than a 2 is in reach', heavy.est.high <= 2 && /it is Heavily Played at best/.test(heavy.wear) && /If the card has it too, \$[\d,.]+ at best\./.test(heavy.worth) && /it is (Lightly|Moderately) Played at best/.test(worn.wear), heavy.wear + ' | ' + worn.wear);
   s.check('the six companies agree to within a grade on the same wear', three.every((r) => { const v = Object.values(r.est.grades); return Math.max(...v) - Math.min(...v) <= 1; }), three.map((r) => row(r.est.grades)).join(' | '));
   s.check('the odds add up to all of it, and the grade shown is the middle of them', three.every((r) => {
     let run = 0;
@@ -237,6 +239,16 @@ try {
   s.check('centering is the part marked, and corners and edges are not', askew.parts.Centering.state !== 'good' && askew.parts.Corners.state === 'good' && askew.parts.Edges.state === 'good', Object.entries(askew.parts).map(([k, v]) => k + ' ' + v.state).join(', '));
   s.check('each company is held to its own figures', askew.est.grades.tag === 6 && askew.est.grades.bgs <= 6 && askew.est.grades.ace === 8 && /^Ace 8 OC /.test(askew.tiles[5]), row(askew.est.grades) + ' | ' + askew.tiles[5]);
   s.check('and PSA is said to have another way with such a card', /“OC”/.test(askew.company), askew.company.slice(-160));
+  // A clean card a tenth of a millimetre past 90/10 was a 1, and a 9 before it. PSA: "will either be designated OC or will have a numerical grade that reflects the minimum centering allowed".
+  const outside = await look(await made('base1-4'), await made('back', { off: [2.65, 0] })), outsideSaid = (outside.side.match(/back is centred (\d+\/\d+)/) || [])[1];
+  s.check('a back past 90/10, with no wear on the card: OC beside the number it has without that, not a 1', outside.est.grades.psa === Math.min(9, mint.est.grades.psa) && outside.est.psa.beside === 'OC' && outside.est.psa.high <= 9 && /^PSA \d OC$/.test(outside.now) && /^PSA \d OC/.test(outside.sum) && /^PSA \d OC /.test(outside.tiles[0]) &&
+    /past every figure PSA prints: OC, for off centre, is what it writes beside the number/.test(outside.side) && /PSA then writes “OC”/.test(outside.company) && !/5 points more/.test(outside.company), outside.now + ' ' + outside.side);
+  s.check('and the row for its centering gives the same figure as the reason does', !!outsideSaid && outside.parts.Centering.say.includes('Back ' + outsideSaid + ' across') && outside.parts.Centering.state === 'bad', outsideSaid + ' | ' + outside.parts.Centering.say);
+  await page.click('#grade-flaws [data-key="writing-1"]');
+  const pastInk = await state();
+  s.check('written on as well, it has both beside it', /^PSA \d OC MK$/.test(pastInk.now) && /OC, for off centre/.test(pastInk.side) && /MK is what PSA writes beside it for the ink/.test(pastInk.side) && /“OC”.*“MK”/.test(pastInk.company), pastInk.now + ' ' + pastInk.side);
+  const pastFront = await look(await made('base1-4', { off: [2.9, 0] }));
+  s.check('a front so far off says it before the back is seen', !pastFront.est && /^Its front is centred 9\d\/\d, past every figure PSA prints: at best a 9 with OC, off centre, beside it\. Its back decides/.test(pastFront.sum) && /at best, PSA 9 OC, Beckett/.test(pastFront.none), pastFront.sum);
 
   /* ---------- what the reader finds -------------------------------------------- */
   s.section('what the reader finds by looking');
@@ -282,9 +294,18 @@ try {
   // What was found counts for the price too: "PSA 3 at best" stood beside "$79.65, Near Mint".
   const fine = await state(), bent = await tap('creases', 2), written = await tap('writing', 2);
   s.check('nothing found on the surface leaves the price at Near Mint, and says so', /On its surface you found nothing that counts/.test(fine.wear) && /A lightly played copy is nearer/.test(fine.worth), fine.wear);
-  s.check('a crease takes it to Heavily Played, writing to Damaged, at the top and beside the choice of shape', /With the crease you found it is Heavily Played at best/.test(bent.wear) && /With the crease you found, \$[\d,.]+ is nearer/.test(bent.worth) &&
-    /With the writing you found it is Damaged at best/.test(written.wear) && /With the writing you found, \$/.test(written.worth), bent.worth.slice(0, 160) + ' | ' + written.wear);
-  await tap('creases', 0); await tap('writing', 0);
+  s.check('a crease takes the price to Heavily Played, writing to Damaged, with the reason and what it is near mint; and so it is said beside the choice of shape', /With the crease you found it is Heavily Played at best/.test(bent.wear) &&
+    /^≈ \$[\d,.]+Heavily Played/.test(bent.worth) && /An estimate, for a card with the crease you found: near mint it is (≈ )?\$[\d,.]+\./.test(bent.worth) && /With the writing you found it is Damaged at best/.test(written.wear) && /^≈ \$[\d,.]+Damaged/.test(written.worth) && /with the writing you found: near mint/.test(written.worth), bent.worth.slice(0, 160) + ' | ' + written.worth.slice(0, 120));
+  await tap('creases', 0);
+  const healed = await tap('writing', 0);
+  // What the reader taps for the price themselves is theirs, whatever they find after it.
+  await page.click('#price-conditions .chip:has-text("Lightly Played")');
+  await tap('creases', 2);
+  const theirs = await state();
+  await page.click('#price-conditions .chip:has-text("Near Mint")');
+  const asNew = await state();
+  s.check('taken back, it is near mint again; and a shape the reader has chosen for the price is left as it is, with what the finding makes of it said', healed.worth === fine.worth && /^≈ \$[\d,.]+Lightly Played/.test(theirs.worth) && /^(≈ )?\$[\d,.]+Near Mint/.test(asNew.worth) && /With the crease you found, \$[\d,.]+ is nearer\./.test(asNew.worth), healed.worth.slice(0, 60) + ' | ' + theirs.worth.slice(0, 60) + ' | ' + asNew.worth.slice(0, 140));
+  await tap('creases', 0);
   // An answer changes what stands above it, by a line or two. Safari does not make up for that.
   const still = await page.evaluate(async () => {
     const off = document.createElement('style'), moved = [];
@@ -356,10 +377,17 @@ try {
     const est = gradeOf(fake);
     out.all = est.all.map((q) => { renderGrader(fake, est, q); return q.grader.name + ' ' + q.grade + ': ' + document.getElementById('grade-company').textContent; });
     renderGradeWorking(fake, est); out.bars = bars(); out.ten = est.odds[9];
+    out.over = [90.7, 92.2].map((worst) => {
+      const off = { ...fake, back: { rim: { ...side('back'), centre: { across: { first: worst, worst, mm: [3, 3] }, down: { first: 50, worst: 50, mm: [3, 3] }, worst } } } }, e = gradeOf(off);
+      renderGrader(off, e, e.all[0]);
+      return e.all[0].grader.name + ' ' + numberSaid(e.all[0]) + ': ' + document.getElementById('grade-company').textContent;
+    });
     fake.flaws = { stains: 1 }; renderGradeWorking(fake, gradeOf(fake)); out.found = bars();
     renderGrade(R);
     return out;
   });
+  s.check('PSA\'s half grades, which this page leaves out, are named beside its whole ones, and not beside its 10', /half grades/.test(worn.company) && !/half grades/.test(best.all[0]) && /^PSA 10:/.test(best.all[0]), worn.company.slice(-120));
+  s.check('half a point past a figure is let through, and it is said why: 91/9 stood beside "up to 90/10" without a word', /90\/10 on the back/.test(best.over[0]) && /91\/9 on the back\. So little over is within what a photo can measure, and is let through\./.test(best.over[0]) && /^PSA 9:/.test(best.over[0]) && !/So little over/.test(best.over[1]) && /^PSA 9 OC:/.test(best.over[1]), best.over[0].slice(-330));
   s.check('where a card gets as far as this page goes, the tier above that is named, at the four that have one', ['Beckett 9.5', 'CGC 10', 'SGC 10', 'TAG 10'].every((n) => best.all.some((t) => t.startsWith(n + ':') && /Above it (is|are) its Pristine/.test(t))) && best.all.filter((t) => /Above it/.test(t)).length === 4, best.all[1].slice(0, 260));
   s.check('no chance is put higher than was ever put to the test, in the figures behind it neither', best.ten > 0.75 && best.bars[0] === 'PSA 10: over 75%' && ![...best.bars, ...best.found].some((b) => /: (7[6-9]|[89]\d|100)%/.test(b)), best.bars.join(' ') + ' for ' + Math.round(100 * best.ten) + '%');
   s.check('and what was found takes the bars above it away', !best.found.some((b) => /^PSA 10/.test(b)) && /^PSA 9/.test(best.found[0]), best.found.join(' '));
@@ -390,6 +418,13 @@ try {
   const japan = await look(await photo('tcg-566351', { source: await cachedPicture('https://tcgplayer-cdn.tcgplayer.com/product/566351_in_1000x1000.jpg'), bg: 'dark', fill: 0.62 }));
   s.check('a Japanese card is not sent round for a back this page cannot read: it says so, and asks for none', japan.top === 'tcg-566351' && !japan.est && !japan.backAsked && /^None: Japanese cards have a back this page cannot read\./.test(japan.sum) && /Japanese cards have a back of their own/.test(japan.none) &&
     await page.evaluate(() => document.getElementById('btn-back').hidden), japan.sum + ' | ' + japan.none);
+
+  // Cards in the other European languages have the English card's back. They were sent away as Japanese ones are; and one whose back was looked at from its own report never got as far as asking for it.
+  const french = await look(await photo('fr-base1-16', { source: await cachedPicture('https://assets.tcgdex.net/fr/base/base1/16/high.png'), bg: 'dark', fill: 0.62 }));
+  const frenchBack = await turned(await made('back')), frenchNot = await turned(await made('base1-58'));
+  s.check('a card in another language is asked for its back, and why: the usual blue one can be read, a Japanese one cannot', /in another language/.test(french.name) && !french.est && french.graded && french.backAsked && /^Scan its back: with the usual blue one it is graded like any other\. A Japanese back this page cannot read\.$/.test(french.sum), french.name + ': ' + french.sum);
+  s.check('and with that it is graded like any other, while it still has no price', !!frenchBack.est && frenchBack.est.fit === 'back' && frenchBack.est.level > 8 && /^PSA \d+/.test(frenchBack.now) && /^No price/.test(frenchBack.worth), frenchBack.now + ' ' + frenchBack.side);
+  s.check('a photo of something else is not taken for its back', frenchNot.now === frenchBack.now && /does not look like the back of an English Pokémon card/.test(frenchNot.backSay), frenchNot.backSay);
 
   /* ---------- light ------------------------------------------------------------------ */
   s.section('a lamp is not wear');

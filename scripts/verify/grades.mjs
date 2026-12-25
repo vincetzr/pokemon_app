@@ -38,7 +38,7 @@ export function grades(page) {
     return {
       top: R.candidates[0] && R.candidates[0].card.id, name: t('sum-name'), front: rim(R.rim.front), back: rim(R.back && R.back.rim), from: (R.back && R.back.from) || '',
       est: est && { fit: est.name, level: est.level, low: est.low, high: est.high, torn: est.torn, odds: Array.from(est.odds), grades: Object.fromEntries(est.all.map((g) => [g.grader.id, g.grade])), subs: est.all[1].subs,
-        psa: { low: psa.low, high: psa.high, held: psa.held, atBest: psa.atBest } },
+        psa: { low: psa.low, high: psa.high, held: psa.held, atBest: psa.atBest, beside: psa.beside } },
       none: shown('grade-none') ? t('grade-none') : '', now: shown('grade-now') ? t('grade-now') : '', side: shown('grade-side') ? t('grade-side') : '',
       tiles: [...document.querySelectorAll('#grade-tiles .chip')].map((b) => b.innerText.replace(/\s+/g, ' ').trim()),
       company: t('grade-company'), links: [...document.querySelectorAll('#grade-company a')].filter((a) => a.getClientRects().length).map((a) => a.href),
