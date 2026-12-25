@@ -851,7 +851,7 @@
   .hand.some[aria-pressed=true] { border-color: var(--warn); color: var(--ink-050); background: var(--ink-800); }
   #sum-grade-box .inline-link { margin-left: 0; margin-top: -4px; font-size: 13px; }
   #sec-grade h3 { font-family: var(--display); font-weight: 600; font-size: 16px; margin: 24px 0 4px; color: var(--ink-100); }
-  .odds { display: grid; grid-template-columns: 74px 1fr 40px; gap: 10px; align-items: center; margin: 0 0 6px; font-size: 13px; color: var(--ink-200); }
+  .odds { display: grid; grid-template-columns: 74px 1fr 62px; gap: 10px; align-items: center; margin: 0 0 6px; font-size: 13px; color: var(--ink-200); }
   .odds .meter { margin: 0; height: 8px; border-radius: 4px; }
   .odds .meter i { background: var(--s1); }
   .odds b { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-100); }
@@ -4109,6 +4109,7 @@ function layCheck(photo, layer) {
     }
   }
   out.tiles = read;
+  if (out.gain && !out.foiled && out.text.kept !== null && out.text.kept < LOOK.textKept && out.name.kept !== null && out.name.kept >= LOOK.nameKept && layAccepted(out)) out.text.other = otherWords(layer, out);
   return out;
 }
 
@@ -4131,7 +4132,37 @@ const textBar = (check) => (check.foiled ? LOOK.textFoiled : LOOK.textKept);
 /** Are the words on the photo the ones on the picture? False for the same card in another language. (`plainly`: with nothing allowed for the foil.) */
 function layWords(check, plainly) {
   const { name, text } = check;
-  return !(text.kept !== null && text.kept < (plainly ? LOOK.textKept : textBar(check)) && name.kept !== null && name.kept < LOOK.nameKept);
+  return !(text.kept !== null && text.kept < (plainly ? LOOK.textKept : textBar(check)) && name.kept !== null && (name.kept < LOOK.nameKept || text.other));
+}
+
+/**
+ * The name is the picture's and the text is not: is it another text, as on the
+ * same card in another language? Pikachu is Pikachu in five of them, and in
+ * Italian, Spanish and Portuguese nearly every name is the English one.
+ *
+ * Print that was moved or squeezed comes back when each place is looked for a
+ * millimetre further along. Where a foil lies over the text, what is there looks
+ * like no print at all, or there is far more of it than a text has. Other words
+ * do neither: they look like print, as much of it as there should be, and are
+ * found nowhere near.
+ *
+ * Of 292 cards in five languages laid over their English pictures 119 were
+ * told by their name. This tells 117 more; and none of the 468 real English
+ * cards it was tried on, nor of 90 whose text had been moved or squeezed.
+ */
+function otherWords(layer, check) {
+  const { off, back, like, loud, reach } = LOOK.other, tiles = check.tiles.filter((t) => partAt(t.down) === 'text' && t.shared.own > LAY_TILE * LAY_TILE * 100), poor = tiles.filter((t) => t.v < 0.6);
+  if (poor.length < 4 || poor.length < off * tiles.length) return false;
+  let own = 0, mine = 0, found = 0;
+  for (const t of tiles) { own += t.shared.own; mine += t.shared.mine; }
+  if (mine > loud * check.gain * check.gain * own) return false;
+  const best = [];
+  for (const t of poor) {
+    if (!fitTile(layer.luma, layer.photo, LAY_W, LAY_H, t.x, t.y, LAY_TILE, reach, 60)) continue;
+    best.push(TILE.v);
+    if (TILE.v >= 0.8) found++;
+  }
+  return best.length > 0 && found <= back * poor.length && best.sort((a, b) => a - b)[best.length >> 1] >= like;
 }
 
 /** Is the attack text the picture's? False for a printing with other wording, and for a card whose text was set again. */
@@ -4579,6 +4610,13 @@ const LOOK = {
   textFoiled: 0.66,
   /** How much more of its attack text one printing must have on the card than another, to be taken for it whatever the artwork says; and how much of it is worth a second look at all. */
   textApart: 0.2, textNear: 0.6,
+  /**
+   * Other words under the same name (see otherWords): the share of the text's
+   * places that are off, the most of those that may come back a little further
+   * along, how well the usual one does there, and how much more print than the
+   * picture's there may be.
+   */
+  other: { off: 0.05, back: 0.15, like: 0.47, loud: 1.5, reach: 12 },
   /**
    * The number: its three worst tiles, and how much of the official print is
    * there under them. Of 1,300 readings none of the right printing was below
@@ -5235,8 +5273,8 @@ async function referenceSignal(readings, candidate, ctx) {
 
   if (!words) {
     return { ...base, status: 'insufficient_data', score: null,
-      summary: 'The artwork is the official artwork of ' + card.name + ', but the words are not the ones on the official English ' +
-        'card. That is what a card in another language looks like, and its text and colours cannot be judged against the English one.',
+      summary: 'The artwork is the official artwork of ' + card.name + ', but the words are not the ones on the English card: it is in another ' +
+        'language, or, if yours is in English, its text is not this card\'s. Its text and colours cannot be judged against the English one.',
       reason: 'Another language.', whyShort: 'only had the English card to compare with' };
   }
   const limit = ' It cannot see a copy made from a good scan, or anything about the paper.';
@@ -8646,6 +8684,7 @@ function renderGrade(result) {
   const est = gradeOf(result), front = rim && rim.front, none = !est, front2 = front && !front.why ? front : null, back2 = back && !back.why ? back : null, wanted = backWanted(result);
   for (const id of ['grade-body', 'grade-look']) $(id).hidden = none;
   $('grade-seen').hidden = !front2 && !back2;
+  $('grade-who').hidden = !!result.slab;          // its number is there already
   $('grade-none').hidden = !none;
   $('grade-none').textContent = '';
   $('btn-grade-back').hidden = !wanted;

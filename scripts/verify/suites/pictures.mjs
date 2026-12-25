@@ -387,6 +387,15 @@ try {
   s.check('a Japanese card is named and priced as the Japanese card, not as the English one with its artwork and its number',
     is(japanese, JAPANESE, 'Pokemon Card 151', '6/165') && /^Japanese/.test(japanese.set) && /^JP/.test(japanese.rows[0].line) &&
       !/English|Japanese|JP/.test(fates.set + fates.rows[0].line), japanese.set + ' ' + japanese.figure);
+  // Pikachu is Pikachu in German too, and in Italian, Spanish and Portuguese nearly every name is the English one: these were doubted, or sold at the English price.
+  const abroad = [];
+  for (const [id, where] of [['sv3pt5-25', 'de/sv/sv03.5/025'], ['swsh4-25', 'it/swsh/swsh4/25'], ['sm9-25', 'pt/sm/sm9/25'], ['xy1-25', 'es/xy/xy1/25']]) {
+    const r = await report(page, id + ' in ' + where.slice(0, 2), await photo(id + '-' + where.slice(0, 2), { source: await cachedPicture('https://assets.tcgdex.net/' + where + '/high.webp'), bg: 'dark', fill: 0.62 }));
+    abroad.push({ ...r, tongue: where.slice(0, 2), ...await page.evaluate(() => ({ real: document.getElementById('sum-real').textContent, worth: document.getElementById('sum-worth').textContent })) });
+  }
+  s.check('a card in German, Italian, Portuguese or Spanish is another language\'s though its name be spelled as in English: neither doubted, nor given the English price', abroad.every((r) => r.foreign && !r.settled && /in another language/.test(r.name) && !/Look closer/.test(r.real) && !/\$\d/.test(r.worth)),
+    abroad.map((r) => r.tongue + ' ' + r.top + ': ' + r.real.slice(0, 40)).join('; '));
+  s.check('and what it means if it is in English after all is said with it', abroad.every((r) => /it is in another language, or, if yours is in English, its text is not this card's\./.test(r.real)), abroad[0].real);
 
   /* ---------- the way up ----------------------------------------------------- */
   const misread = await askMisread;
