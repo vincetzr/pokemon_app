@@ -410,6 +410,10 @@ try {
     /not settled/i.test(blind.note), blind.what);
   s.check('and the one tapped is the one named and priced from then on', tapped.named === 'swsh2-35' && tapped.priced === 'swsh2-35' && tapped.set.includes('35/192') && tapped.figure === clash.figure && !tapped.note,
     tapped.set + ' ' + tapped.figure);
+  // The edges of this one are found 9% out, on a dark table with a lamp at its foot. The picture says where the card is, but either printing's picture can say it.
+  const cutOff = await report(page, 'swsh45-18, a lamp on its number and its frame out', await photo('swsh45-18', { source: await lit('swsh45-18-foot', cardImage('swsh45-18'), lamp('number')), bg: 'dark', fill: 0.62 }));
+  const seen = await page.evaluate(() => ({ reframed: LAST_RESULT.reframed, name: (referenceOf(LAST_RESULT).parts.find((p) => p.part === 'name') || {}).state, real: document.getElementById('sum-real').textContent }));
+  s.check('and where the frame had cut its name line off, it is put right all the same, and that line is not doubted', !cutOff.settled && [...cutOff.onTop].sort().join() === 'swsh2-35,swsh45-18' && seen.reframed && seen.name === 'match' && /Nothing looks wrong/.test(seen.real), JSON.stringify(seen));
   const textGone = await askTextGone, numberGone = await askNumberGone;
   const only = (part) => (r) => r.read[part] < 0.25 && ['name', 'art', 'text', 'strip'].every((k) => k === part || r.read[k] > 0.8);
   s.check('each part of a card is read where it is printed: a lamp over the text takes the text and leaves the number, and the other way about',

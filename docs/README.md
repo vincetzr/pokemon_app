@@ -1,6 +1,6 @@
 # The scanner, as served
 
-`index.html` is the whole app: the camera, the matcher, the checks, the report and 2,148 cards. Nothing here needs a server. What the page is for,
+`index.html` is the whole app: the camera, the matcher, the checks, the report and 2,149 cards. Nothing here needs a server. What the page is for,
 how it is built and how well it does are in the [main README](../README.md).
 
 ## What is in this folder
@@ -12,7 +12,7 @@ how it is built and how well it does are in the [main README](../README.md).
 | `history/` | 18 MB in 193 files | one file per card looked up |
 | `pictures/` | two pictures of the back of a card | when a photo of a back is checked |
 
-Without the folders beside it the page still works on its own 2,148 cards.
+Without the folders beside it the page still works on its own 2,149 cards.
 
 `index.html` is generated. Do not edit it: edit `scripts/scanner-template.html` and run `npm run rebuild:scanner`.
 

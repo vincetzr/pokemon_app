@@ -25,7 +25,7 @@ harder. The grades were measured on scans of real cards that PSA had graded.
 
 ### What is it
 
-1. The card is found in the photo, flattened, and matched on the device against 23,146 cards: 21,494 English ones, which is nearly every one
+1. The card is found in the photo, flattened, and matched on the device against 23,147 cards: 21,495 English ones, which is nearly every one
    printed, and 1,652 Japanese ones from ten sets.
 2. The official pictures of the best candidates are fetched, and the photo is laid over each one to within half a pixel. That settles which of
    several printings of the same artwork it is, by the number, the set symbol and the wording. It also puts the frame right where the edges
@@ -47,7 +47,8 @@ Some small things decide most of the price, and it looks for them:
 
 - **The 1st Edition stamp.** Seen on 523 of 524 photos of stamped cards; never claimed on 724 photos of cards without one.
 - **Base Set or Base Set (Shadowless).** Every publisher's scans of Base Set are of the rare Shadowless print, so the page uses TCGplayer's own
-  picture of the common one. 40 of 40 common, 24 of 24 Shadowless and 16 of 16 Base Set 2 cards came out right.
+  picture of the common one. 40 of 40 common, 24 of 24 Shadowless and 16 of 16 Base Set 2 cards came out right. So did 11 common and 4 Shadowless
+  copies of the Machamp that came with the starter deck, which everybody had: the one sells for $24, the other for $100.
 - **Holo or not.** Jungle to Skyridge print the same picture twice, as a holo and as a plain card under another number. The number decides. Where it
   cannot be read, foil in plain sight does; no foil in sight does not, and the page asks. Of 80 real cards with such a twin 72 were settled, all rightly.
 - **Reverse holo or plain, from 2023 on.** The reverse holo has the set's code, at the bottom left, dark on a white box; the plain card and every
@@ -61,8 +62,8 @@ Some small things decide most of the price, and it looks for them:
   and sits on the Near Mint asking price. Cardmarket's euro trend is shown beside it.
 - **Every printing** is offered with its own price: Unlimited, Shadowless, 1st Edition, reverse holo, Poké Ball patterns, stamped promos, World
   Championship decks. The one the photo shows comes first, otherwise the common one.
-- **The right product.** Every card's TCGplayer number was checked against TCGplayer's own lists by set, number and name. All but 16 cards have one,
-  and 23,049 have a price history.
+- **The right product.** Every card's TCGplayer number was checked against TCGplayer's own lists by set, number and name. All but 15 cards have one,
+  and 23,051 have a price history.
 - **The chart** stands under the price at the top of the report: TCGplayer's market price from the [TCGCSV](https://tcgcsv.com) archive, monthly from
   February 2024, weekly over the last year.
 - **Condition** is an estimate. Asking prices by condition were read for 5,031 cards in August 2026. Cards up to 2003 lose far more with wear than
@@ -169,6 +170,10 @@ What to know before you rely on it:
 - **It is an estimate with a range, not a grade**, and this page is no grading company.
 - **Only PSA's grades were measured.** The other five are taken to see the same wear the same way. Their centering limits, their steps, what they say
   of each flaw, and Beckett's way of making one grade of four sub-grades are their own. PSA's half grades are left out: it gives few.
+- **Front and back go together by the order they are scanned in**, whichever comes first. The report says which photo it took for the back and offers to
+  scan another. A photo without a card in it changes nothing, and one of the same front taken again, because it was soft or a lamp lay on it, keeps the
+  back, your answers and the condition you chose. The next card starts afresh. Dealt 390 stacks of cards in random order, with photos that failed in
+  between, it never gave one card another's back; only a second copy of the same card can look like the first taken again, until its own back is scanned.
 - **Lay the card on something dark and plain.** Against a table as pale as paper a worn corner looks like a rounder one; the page then widens the
   range and says so. A seller's picture cut to the card's very edges is recognised and checked, but not graded: nothing sets the edges off.
 - **PSA's centering limits show in what it gives, but loosely.** Of 288 fronts that got a 10, 74% measured inside the 55/45 it prints for one and 95%
@@ -208,10 +213,10 @@ missing unnoticed.
 
 | | what | refreshed by |
 |---|---|---|
-| in `docs/index.html` | 2,148 cards with thumbnails, fingerprints and August's asking prices | `npm run build:scanner` from a full bake; `scripts/retouch-corpus.mjs` afterwards |
+| in `docs/index.html` | 2,149 cards with thumbnails, fingerprints and August's asking prices | `npm run build:scanner` from a full bake; `scripts/retouch-corpus.mjs` afterwards |
 | `docs/corpus/` | 2,883 more, from Scarlet & Violet and seven Japanese sets | `scripts/build-shards.mjs` |
 | `docs/catalogue/` | the rest of the English catalogue, 18,115 cards, 5.9 MB | `node scripts/bake-catalogue.mjs --db <clone of tcgdex/cards-database>`, then `node scripts/match-products.mjs` |
-| `docs/history/` | price history of 23,049 cards to 22 December 2026 | `npm run backfill:history` (needs `python3 -m pip install py7zr`) |
+| `docs/history/` | price history of 23,051 cards to 22 December 2026 | `npm run backfill:history` (needs `python3 -m pip install py7zr`) |
 | `docs/pictures/` | two official pictures of the back of a card | by hand |
 
 Each has a version in the template (`SHARDS_VERSION`, `CATALOGUE_VERSION`, `HISTORY_VERSION`). Browsers keep their copy until it changes.

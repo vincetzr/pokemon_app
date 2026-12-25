@@ -10532,9 +10532,12 @@ async function analyzeSource(source, onStep, opts) {
   let reframed = false;
   if (snapped) {
     const again = rectifyCard(source, snapped, RECTIFIED_WIDTH, RECTIFIED_HEIGHT), id2 = identify(again, 5), look2 = await lookCloser(id2, 5);
+    // The same card, or the same two printings of one picture, whichever of them comes first this time: with the number under a lamp the other one did, and the
+    // frame stayed where it had cut off the name line, which was then doubted.
+    const kin = (l) => [l.card, ...l.ties].map(family), alike = look2 && look2.confirmed && kin(look).includes(family(look2.card)) && kin(look2).includes(family(look.card));
     // Unless less can be made out by it: a number that was read, and no longer is, had settled which of two printings it was.
     const lost = (good) => good(look) && !good(look2);
-    if (look2 && look2.confirmed && family(look2.card) === family(look.card) && !(lost((l) => !l.ties.length) || lost((l) => l.words) || lost((l) => l.number) || lost((l) => layAccepted(l.check)))) {
+    if (alike && !(lost((l) => !l.ties.length) || lost((l) => l.words) || lost((l) => l.number) || lost((l) => layAccepted(l.check)))) {
       cardCorners = snapped;
       rectified = again;
       id = id2;

@@ -38,7 +38,7 @@ async function cached(name, build) {
   mkdirSync(GENERATED_DIR, { recursive: true });
   const file = join(GENERATED_DIR, name);
   if (existsSync(file)) return file;
-  const tmp = file + '.part';
+  const tmp = file + '.' + process.pid + '.part';      // two suites may want the same new one at once
   await build(tmp);
   renameSync(tmp, file);
   return file;
