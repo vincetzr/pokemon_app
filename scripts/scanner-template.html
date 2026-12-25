@@ -9289,6 +9289,8 @@ const LIVE_API = 'https://api.tcgdex.net/v2/en/cards/';
 const LIVE_TIMEOUT_MS = 8000;
 /** How long today's price waits for the archive before it is shown without its chart. */
 const ARCHIVE_GRACE_MS = 1200;
+/** And how long after a price that did not come it is asked for again, while its card is on the page. */
+const PRICE_AGAIN_MS = [3000, 10000];
 /** How long an answer is good for within one visit; the source itself moves once a day. */
 const LIVE_KEPT_MS = 30 * 60 * 1000;
 const LIVE_ANSWERS = new Map();
@@ -9896,6 +9898,19 @@ async function showWorth(card, result, kept) {
     await Promise.all([asking, filing]);
     draw();
   }
+  // What did not come is asked for twice more. It was only asked for with the next card, and on a poor connection the
+  // stand-in for a price stayed on the page. Nobody waits for this.
+  (async () => {
+    const got = () => [live, ...archived].filter(Boolean).length, lacks = () => mine() && ((!live && hasLivePrice(card)) || archived.includes(null));
+    for (const wait of PRICE_AGAIN_MS) {
+      if (!lacks()) return;
+      await new Promise((done) => setTimeout(done, wait));
+      if (!lacks()) return;
+      const had = got();
+      [live, archived] = await Promise.all([live || livePrices(card), Promise.all(versions.map((v, i) => archived[i] || archivedPrices(v)))]);
+      if (got() > had) draw();
+    }
+  })();
 }
 
 /** A price as it is said out loud in a sentence: to the cent under $100, whole dollars above. */

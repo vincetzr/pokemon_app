@@ -758,10 +758,29 @@ try {
   };
   const [half, whole] = await withStamp(), [, tapped] = await withStamp({ tap: 'Unlimited' });
   const [, reopened, leaving] = await withStamp({ stamp: 'no', kept: { printing: '1st Edition', label: 'Shadowless', condition: 'NM' } });
-  await page.evaluate(() => { LAST_RESULT.look = window.__look; });
+  // One that fails: asked for again by the page itself, and not for ever.
+  let there = false, times = 0;
+  archive = (file) => { if (file === pikaFile) times++; return there ? null : { status: 503, body: '' }; };
+  await page.evaluate(() => { PRICE_AGAIN_MS.splice(0, 9, 700, 700); });
+  const reopen = async () => {
+    await nextVisit(AS_FROZEN);
+    times = 0;
+    await page.evaluate(() => { LAST_RESULT.look.stamp = 'yes'; showWorth(CARDS.find((c) => c.id === 'base1-58'), LAST_RESULT); });
+    await page.waitForFunction(() => !WORTH.pending, null, { timeout: 20000 });
+    return panel();
+  };
+  const without = await reopen();
+  await page.waitForTimeout(2600);
+  const askedFor = times;
+  await reopen();
+  there = true;
+  await page.waitForFunction(() => /^1st Edition/.test((worthOffer() || {}).printing || ''), null, { timeout: 6000 }).catch(() => {});
+  const cameLate = await panel();
+  await page.evaluate(() => { PRICE_AGAIN_MS.splice(0, 9, 3000, 10000); LAST_RESULT.look = window.__look; });
   s.check('while only half the printings are in, a card with the stamp is said to be shown at the price of one without', on(half.printings) === 'Shadowless' && !half.printings.some((c) => /1st/.test(c.name)) && /That is for one without the 1st Edition stamp yours has\./.test(half.worth), half.worth);
   s.check('and when the rest comes the printing is chosen again, unless the reader has tapped one', on(whole.printings) === '1st Edition' && /1st Edition/.test(whole.worth) && !/without/.test(whole.worth) && on(tapped.printings) === 'Unlimited', whole.worth + ' | tapped: ' + on(tapped.printings));
   s.check('nor is the one chosen when this card of a pile was open before forgotten because it was not in the first half, though the card is left by then', on(reopened.printings) === '1st Edition' && leaving === '1st Edition', on(reopened.printings) + ', left with ' + leaving);
+  s.check('a file that did not come is asked for twice more, and the price put right when it does', /for one without the 1st Edition stamp/.test(without.worth) && askedFor === 3 && on(cameLate.printings) === '1st Edition' && !/without/.test(cameLate.worth), askedFor + ' times; ' + cameLate.worth);
   archive = () => null;
 
   /* ---------- the last sale months ago, and versions with names ---------------- */
