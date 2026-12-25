@@ -16441,7 +16441,7 @@ renderVisionState();
 renderSurfaceState();
 
 /** The number this page was built under. The one of the newest stands in version.json beside it (scripts/page-build.mjs). */
-const BUILD = '2d4989f2a8';
+const BUILD = '0872b2a155';
 let IN_USE = false;
 for (const hand of ['pointerdown', 'keydown']) window.addEventListener(hand, () => { IN_USE = true; }, { capture: true, once: true, passive: true });
 
@@ -16453,8 +16453,12 @@ for (const hand of ['pointerdown', 'keydown']) window.addEventListener(hand, () 
  * after a change was shown the one of the day before. It does the same with the
  * number beside the page, and whatever is added to an address it leaves out of
  * account. So there the number is GitHub's own, and the new page is loaded by
- * its commit, an address nobody has a copy of (BY_COMMIT). One that is in use
- * already is not taken away: there the new one is offered.
+ * its commit, an address nobody has a copy of (BY_COMMIT).
+ *
+ * Over such an address that host can take twenty seconds. So the new page is
+ * fetched first, while this one is there to be used, and loaded once it has come
+ * and is the new one indeed. If this one is in use by then it is not taken away:
+ * the new one is offered.
  */
 async function newestPage() {
   const number = /^[0-9a-f]{10}$/, here = new URL(location.href), at = here.hostname === 'raw.githack.com' && /^\/([^/]+\/[^/]+)\/(.+)\/docs\/index\.html$/.exec(here.pathname);
@@ -16464,17 +16468,15 @@ async function newestPage() {
   try { newest = (await (await fetchWithin(new URL('version.json?t=' + Date.now(), at ? 'https://raw.githubusercontent.com' + here.pathname : here).href, { cache: 'no-store' }, 8000)).json()).build; } catch { return; }
   if (!number.test(newest) || newest === BUILD) return;
   if (at) try { commit = (await (await fetchWithin('https://api.github.com/repos/' + at[1] + '/commits/' + at[2], { headers: { accept: 'application/vnd.github.sha' } }, 8000)).text()).trim(); } catch { /* then by the number */ }
-  const there = new URL(here), known = here.searchParams.get('v') === newest;
+  const there = new URL(here);
   there.searchParams.delete('v');
   if (/^[0-9a-f]{40}$/.test(commit)) {
     const plain = there.pathname + there.search;
     there.pathname = '/' + at[1] + '/' + commit + '/docs/index.html';
     there.search = '?at=' + encodeURIComponent(plain);
-  } else {
-    // Loaded by that number already, and still an old one: the host has not got the new one yet, and would be asked for ever.
-    if (known) return;
-    there.searchParams.set('v', newest);
-  }
+  } else there.searchParams.set('v', newest);
+  // The host may not have got it yet, and show an old one or something of its own.
+  try { if (!(await (await fetch(there.href)).text()).includes('\'' + newest + '\'')) return; } catch { return; }
   $('btn-newer').addEventListener('click', () => location.replace(there.href));
   if (IN_USE) $('newer').hidden = false; else location.replace(there.href);
 }
