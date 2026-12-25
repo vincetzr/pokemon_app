@@ -214,7 +214,7 @@ too: most of today's cards that are sent in get a 9 or a 10.
 "As sent in" means that each grade counts for as much as it is common among the 11,914 English cards of the collection these come from, age by age.
 For a card of today, always saying 9 is within a grade 95 times in 100; what the page adds there is which of them are the 10s.
 
-- **The chance of a 10 can be believed.** Cards told about 30, 40, 50, 60 and 70 in 100 got one 35, 43, 52, 64 and 78 times in 100; those told 1
+- **The chance of a 10 can be believed.** Cards told about 30, 40, 50, 60 and 70 in 100 got one 36, 42, 52, 64 and 80 times in 100; those told 1
   got one once. It goes by the back's white and the front's centering: of today's cards, those centred better than 55/45 got a 10 51 times in 100,
   those from there to 60/40 29 times. These are cards somebody had looked over and thought worth sending in; look yours over too.
 - **When it is out by more than a grade it is nearly always too kind**: 170 times of 180. A crease, a dent or a dull surface takes a card down, and a
