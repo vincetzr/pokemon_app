@@ -362,7 +362,7 @@ try {
   await tap('dents', 0);
   // What was found counts for the price too: "PSA 3 at best" stood beside "$79.65, Near Mint".
   const fine = await state(), bent = await tap('creases', 2), written = await tap('writing', 2);
-  s.check('nothing found on the surface leaves the price at Near Mint, and says so', /On its surface you found nothing that counts/.test(fine.wear) && /A lightly played copy is nearer/.test(fine.worth), fine.wear);
+  s.check('nothing found on the surface leaves the price at Near Mint, and says so', /On its surface you found nothing that counts/.test(fine.wear) && /A lightly played one is nearer/.test(fine.worth), fine.wear);
   s.check('a crease takes the price to Heavily Played, writing to Damaged, with the reason and what it is near mint; and so it is said beside the choice of shape', /With the crease you found it is Heavily Played at best/.test(bent.wear) &&
     /^≈ \$[\d,.]+Heavily Played/.test(bent.worth) && /An estimate, for a card with the crease you found: near mint it is (≈ )?\$[\d,.]+\./.test(bent.worth) && /With the writing you found it is Damaged at best/.test(written.wear) && /^≈ \$[\d,.]+Damaged/.test(written.worth) && /with the writing you found: near mint/.test(written.worth), bent.worth.slice(0, 160) + ' | ' + written.worth.slice(0, 120));
   await tap('creases', 0);

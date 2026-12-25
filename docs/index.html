@@ -9772,7 +9772,7 @@ function shapeSaid(result, o) {
   const nearer = (k) => worthSaid(o, k).replace(/^≈ /, ''), set = WORTH.shaped ? '' : found && found.at === c ? ', for a card with ' + found.said + ' you found' : wear && wear.graded && wear.at === c ? ', for a card as worn as your photos show' : '';
   const worse = !worn || at(worn) <= at(c) ? '' : by ? 'With ' + by.said + ' you found, ' + nearer(worn) + ' is nearer.' : wear.graded ? 'As worn as your photos show, ' + nearer(worn) + ' is nearer.'
     : 'Your photo shows white ' + wear.places + '. If the card has it too, ' + nearer(worn) + (worn === 'LP' ? ' is nearer.' : ' at best.');
-  return [c === 'NM' ? '' : 'An estimate' + set + ': near mint it is ' + near + '.', worse || (c === 'NM' ? 'A lightly played copy is nearer ' + nearer('LP') + '.' : '')].filter(Boolean).join(' ');
+  return [c === 'NM' ? '' : 'An estimate' + set + ': near mint it is ' + near + '.', worse || (c === 'NM' ? 'A lightly played one is nearer ' + nearer('LP') + '.' : '')].filter(Boolean).join(' ');
 }
 
 /** What this printing is worth in one condition. Near Mint is a price; the rest are estimates, and rounded like estimates. */
@@ -11666,8 +11666,11 @@ function matchSaid(ref) {
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1), list = (some) => listed(some.map((k) => names[k]));
   if (!ok.length) return 'Matched by its official picture.';
   if (off.length) {
-    const small = parts.filter((p) => p.state === 'differs').every((p) => p.small);
-    return cap(list(ok)) + (ok.length > 1 ? ' are' : ' is') + ' this card\'s. ' + (small ? 'Something in ' + list(off) + ' is' : cap(list(off)) + (off.length > 1 ? ' are' : ' is')) + ' not: see “Is it real?”.';
+    // The name can be right and one figure beside it wrong: "the name is not" is not said of that.
+    const small = parts.filter((p) => p.state === 'differs' && p.small).map((p) => p.part), whole = off.filter((k) => !small.includes(k));
+    const place = small.length ? 'omething in ' + listed(small.map((k) => (k === 'name' || k === 'strip' ? names[k] + ' line' : names[k]))) : '';
+    return cap(list(ok)) + (ok.length > 1 ? ' are' : ' is') + ' this card\'s. ' + (!whole.length ? 'S' + place + ' is not' :
+      cap(list(whole)) + (whole.length > 1 ? ' are' : ' is') + ' not' + (place ? ', nor is s' + place : '')) + ': see “Is it real?”.';
   }
   // The name and the attack text together are its wording.
   const both = ok.includes('name') && ok.includes('text'), found = ok.filter((k) => !both || k !== 'name').map((k) => (both && k === 'text' ? 'the wording' : names[k]));
@@ -11705,6 +11708,8 @@ function renderSummary(result, chosen) {
         ? ', ' + (o.label && !/^Shadowless/.test(o.label) ? o.said : o.said.toLowerCase().replace(/^1st edition/, '1st Edition')) : '')) +
       (pct ? ' <span class="move ' + (pct > 0 ? 'up' : 'down') + '">' + (pct > 0 ? '▲ ' : '▼ ') + Math.abs(pct) + '% in 30 days</span>' : '') + '</span>' +
       '<span class="say small">' + unbroken(copy ? 'That is what the genuine card sells for. A copy is worth next to nothing.' :
+        // Beside a doubt the figure stood as if there were none.
+        (line.tone === 'warn' ? 'That is what a genuine one sells for. ' : '') +
         (o.old ? 'A rough figure: the last one is from ' + asOf(o.old).label + '. '
           : o.swing ? 'A rough figure: it has been anywhere from ' + swingSaid(o) + '. '
             : o.still ? 'A rough figure: it has not moved since ' + asOf(o.still).label + ', so hardly any sell. ' : '') +
@@ -16392,7 +16397,7 @@ renderVisionState();
 renderSurfaceState();
 
 /** The number this page was built under. The one of the newest stands in version.json beside it (scripts/page-build.mjs). */
-const BUILD = 'b2751840a6';
+const BUILD = 'a2cb257c1f';
 let IN_USE = false;
 for (const hand of ['pointerdown', 'keydown']) window.addEventListener(hand, () => { IN_USE = true; }, { capture: true, once: true, passive: true });
 

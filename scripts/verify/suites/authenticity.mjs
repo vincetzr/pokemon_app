@@ -243,6 +243,12 @@ try {
     // The top of the report has one sentence for it. It named only the worst of two, and ended at the first full stop: "does not match the official Mr."
     const both = await scanned(page, photo('base1-58', { ...NEAR, source: await refigured('base1-58', cardImage('base1-58'), cardImage('base1-4'), PRICIER) }));
     s.check('a Pikachu with Charizard\'s HP and damage: both are named at the top', both.top === 'base1-58' && /^look closer\. The attack text does not match the official Pikachu, nor does one place in the name line\.$/i.test(both.real), both.real);
+    s.check('  and its name is not said to be another\'s: the attack text is, and something in the name line', /^The artwork and the number are this card's\. The attack text is not, nor is something in the name line: see “Is it real\?”\./.test(both.what), both.what);
+    const worth = async () => { await page.waitForFunction(() => !WORTH.pending && /\$/.test(document.getElementById('sum-worth').textContent), null, { timeout: 30000 }); return textOf(page, '#sum-worth'); };
+    const doubted = await worth();
+    await scanned(page, photo('base1-58', { ...NEAR }));
+    const sound = await worth();
+    s.check('  and the price beside the doubt is said to be a genuine one\'s, beside the genuine card it stands alone', /That is what a genuine one sells for\./.test(doubted) && !/genuine/.test(sound) && /\$/.test(sound), doubted + ' | ' + sound);
     const mime = await scanned(page, photo('base2-22', { ...NEAR, source: await refigured('base2-22', await scanOf('base2-22'), cardImage('base1-4'), [{ box: [0.8, 0.752, 0.15, 0.05], from: [0.815, 0.75] }]) }));
     s.check('a Mr. Mime with its damage is told so by its whole name', mime.top === 'base2-22' && /the attack text .* the official Mr\. Mime\.$/i.test(mime.real), mime.real);
     const cut = await page.evaluate(() => ['The photo and the official picture of Mr. Mime do not line up. Either', 'The artwork is the official artwork of Pichu Bros., but not the words. Its', 'The official picture of Mime Jr. could not be made.', 'The name line does not match the official Lt. Surge\'s Raichu. A finger', 'Laid over Pow! Hand Extension, the name line matches. It'].map(firstSentence));
@@ -817,7 +823,7 @@ try {
   const loud = reports.filter((x) => overclaimed(x).length), doubted = reports.filter((x) => Object.values(x.ref.parts).includes('differs'));
   s.check('of every card above, no part is called this card\'s that its own checks doubt or could not see', reports.length > 60 && doubted.length > 8 && loud.length === 0,
     loud.slice(0, 3).map((x) => x.top + ': "' + x.what + '" beside ' + overclaimed(x).map((p) => p + ' ' + x.ref.parts[p]).join(', ')).join(' | ') || reports.length + ' reports, ' + doubted.length + ' with a part in doubt');
-  s.check('and a part in doubt is named as one, with where to read about it', doubted.filter((x) => /this card's\./.test(x.what)).every((x) => /is not: see “Is it real\?”|are not: see “Is it real\?”/.test(x.what)), doubted.slice(0, 2).map((x) => x.what).join(' | '));
+  s.check('and a part in doubt is named as one, with where to read about it', doubted.filter((x) => /this card's\./.test(x.what)).every((x) => /(is not|are not|nor is something in [^.:]+): see “Is it real\?”/.test(x.what)), doubted.slice(0, 2).map((x) => x.what).join(' | '));
 } finally {
   await browser.close();
 }

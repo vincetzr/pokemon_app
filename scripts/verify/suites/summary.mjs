@@ -132,7 +132,7 @@ function contradictions(r) {
     must(r.big === p.now, 'the top says ' + (r.big || 'no price') + ', the panel ' + p.now);
     must(top.includes(on(p.conditions).toLowerCase()), 'the top does not say it is for ' + on(p.conditions));
     if (p.printings.length) must(top.includes(on(p.printings).toLowerCase()), 'the top does not say it is for ' + on(p.printings));
-    const beside = [[quoted(/lightly played copy is nearer (\S+?)\.(?:\s|$)/i), p.conditions.find((c) => c.name === 'Lightly Played')],
+    const beside = [[quoted(/lightly played one is nearer (\S+?)\.(?:\s|$)/i), p.conditions.find((c) => c.name === 'Lightly Played')],
       [quoted(/near mint it is (\S+?)\.(?:\s|$)/i), p.conditions.find((c) => c.name === 'Near Mint')],
       [quoted(/1st edition stamp, about (\S+?)\.(?:\s|$)/i), p.printings.find((c) => c.name === '1st Edition')]];
     for (const [said, chip] of beside) {
