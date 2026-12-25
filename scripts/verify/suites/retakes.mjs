@@ -110,11 +110,11 @@ try {
   s.check('and which printing it is, where only the first of the two photos shows that', sureOnce === 'true true' && !which.settled && which.chosen === 'swsh45-18' && hidden.est && /the last photo of it showed/.test(which.what) && !/tap/i.test(which.what + which.next), sureOnce + ' | ' + which.chosen + ' ' + which.what);
   await fresh();
   await look(await made('base1-58', { blur: 3 }));
-  await page.click('#price-printings .chip:has-text("1st Edition")');
+  await page.click('#price-printings .chip:has-text("Unlimited")');
   await page.click('#price-conditions .chip:has-text("Heavily Played")');
   await look(pika);
   const stamped9 = await page.evaluate(() => LAST_RESULT.look.stamp + ' ' + WORTH.condition + ' ' + ((worthOffer() || {}).printing || '') + ' ' + document.getElementById('sum-taken').hidden);
-  s.check('one said to have the 1st Edition stamp and one without it are two copies', /^no NM (?!1st)\S.* true$/.test(stamped9), stamped9);
+  s.check('one said to have no 1st Edition stamp and one that shows it are two copies', /^yes NM 1st Edition.* true$/.test(stamped9), stamped9);
   await fresh();
   await look(await made('base1-58', { blur: 3 }));
   await look(worn);

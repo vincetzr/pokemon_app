@@ -312,13 +312,13 @@ try {
   const thin = [];
   for (const [id, how] of [['sm5-23', 'soft'], ['sm5-23', 'small'], ['sm5-23', 'lamp'], ['sm9-133', 'lamp'], ['sm5-61', 'lamp'], ['bw2-95', 'lamp']]) {
     const source = how === 'lamp' ? await lit(id + '-foot', await scanOf(id), spot('number')) : await scanOf(id);
-    thin.push({ ...await report(page, id + ', ' + how, await photo(id, { source, bg: 'cloth', ...{ soft: { fill: 0.5, blur: 5 }, small: { fill: 0.35, blur: 3, angle: 4 }, lamp: { fill: 0.62 } }[how] })), card: id, how });
+    thin.push({ ...await report(page, id + ', ' + how, await photo(id, { source, bg: 'cloth', ...{ soft: { fill: 0.5, blur: 5 }, small: { fill: 0.35, blur: 3, angle: 4 }, lamp: { fill: 0.62 } }[how] })), card: id, how, ties: await page.evaluate(() => LAST_RESULT.look.ties.map((c) => c.id)) });
   }
-  s.check('a reprint is never settled by less than the photo shows: soft, small or with a lamp on its number it is the right one, or it is asked', thin.every((r) => right({ ...r, named: r.card }) || (!r.settled && r.look.ties.concat(r.top).includes(r.card))) && thin.slice(0, 2).every((r) => r.settled),
+  s.check('a reprint is never settled by less than the photo shows: soft, small or with a lamp on its number it is the right one, or it is asked', thin.every((r) => (r.settled ? r.top === r.card : r.ties.concat(r.top).includes(r.card))) && thin.slice(0, 2).every((r) => r.settled),
     thin.map((r) => r.card + ' ' + r.how + (r.settled ? ' ' : ' asked, ') + r.top).join('; '));
   // Tapped all the same, the other printing is not said to match: the page has just ruled it out by its number.
   await report(page, 'swsh45-18, and its reprint tapped', await shoot('swsh45-18'));
-  await page.click('#candidates .cand:has-text("Rebel Clash")');
+  await page.evaluate(() => [...document.querySelectorAll('#candidates .cand')].find((b) => /Rebel Clash/.test(b.textContent)).click());
   await page.waitForFunction(() => !referenceOf(LAST_RESULT).pending, null, { timeout: 20000 });
   const wrongOne = await textOf(page, '#sum-what');
   s.check('and the other printing of a settled card, tapped in the list, is taken for it but not said to match: its number is not the one in the photo', /^You picked this one\. But the number line in your photo looks like that of Shining Fates 18: check it on your card\.$/.test(wrongOne), wrongOne);
@@ -482,6 +482,10 @@ try {
   const cutOff = await report(page, 'swsh45-18, a lamp on its number and its frame out', await photo('swsh45-18', { source: await lit('swsh45-18-foot', cardImage('swsh45-18'), lamp('number')), bg: 'dark', fill: 0.62 }));
   const seen = await page.evaluate(() => ({ reframed: LAST_RESULT.reframed, name: (referenceOf(LAST_RESULT).parts.find((p) => p.part === 'name') || {}).state, real: document.getElementById('sum-real').textContent }));
   s.check('and where the frame had cut its name line off, it is put right all the same, and that line is not doubted', !cutOff.settled && [...cutOff.onTop].sort().join() === 'swsh2-35,swsh45-18' && seen.reframed && seen.name === 'match' && /Nothing looks wrong/.test(seen.real), JSON.stringify(seen));
+  // Its twin's first frame cuts the name off as well, and what was left of it settled the wrong one of the two; the better frame, which leaves both open, was refused for that.
+  const cutOff2 = await report(page, 'swsh2-35, a lamp on its number and its frame out', await photo('swsh2-35', { source: await lit('swsh2-35-number', await scanOf('swsh2-35'), spot('number')), bg: 'dark', fill: 0.62 }));
+  const seen2 = await page.evaluate(() => ({ reframed: LAST_RESULT.reframed, name: (referenceOf(LAST_RESULT).parts.find((p) => p.part === 'name') || {}).state, real: document.getElementById('sum-real').textContent.slice(0, 60) }));
+  s.check('and so it is for the other of the two', !cutOff2.settled && [...cutOff2.onTop].sort().join() === 'swsh2-35,swsh45-18' && seen2.reframed && seen2.name === 'match' && /Nothing looks wrong/.test(seen2.real), JSON.stringify(seen2));
   const textGone = await askTextGone, numberGone = await askNumberGone;
   const only = (part) => (r) => r.read[part] < 0.25 && ['name', 'art', 'text', 'strip'].every((k) => k === part || r.read[k] > 0.8);
   s.check('each part of a card is read where it is printed: a lamp over the text takes the text and leaves the number, and the other way about',

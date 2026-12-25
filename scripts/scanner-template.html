@@ -4701,8 +4701,14 @@ const LOOK = {
   within: 0.06, printings: 3,
   /** When it is not: how many cards, the way up that matched better and then the other. The right one was first or second on every one of 1,212 photos. */
   cards: 5, turned: 2,
-  /** How alike two cards' own artwork must be, in the build's fingerprints, to be the same picture reprinted — and how many such to fetch. */
-  twin: 0.8, twins: 8,
+  /**
+   * How alike two cards' own artwork must be, in the build's fingerprints, to be
+   * the same picture reprinted, and how many such to fetch. Between two languages
+   * less will do: the pictures are other publishers', a scan of the one and a
+   * drawing of the other. Of the 1,652 Japanese cards 284 more pairs are found by
+   * it, and 74 that are none and will not lie on the photo.
+   */
+  twin: 0.8, twinAbroad: 0.6, twins: 8,
 };
 
 /**
@@ -4746,7 +4752,7 @@ function twinsOf(card) {
     const b = centred(fieldSlot(c) * n);
     let r = -1;
     for (const a of own) { let q = 0; for (let i = 0; i < n; i++) q += a[i] * b[i]; r = Math.max(r, q); }
-    if (r < LOOK.twin) continue;
+    if (r < ((c.language || 'English') === (card.language || 'English') ? LOOK.twin : LOOK.twinAbroad)) continue;
     const f = family(c), had = found.get(f);
     if (!had || r > had.alike) found.set(f, { card: c, alike: r });
   }
@@ -4781,7 +4787,7 @@ function pickLaid(photo, laid, bar) {
     const varies = variesOf(p.entry.card, q.entry.card);
     if (tongue(p) === tongue(q)) return tellApart(photo, p.layer, q.layer, varies);
     const r = tellApart(photo, p.layer, q.layer, (t) => !worded(t) || (!!varies && varies(t)));
-    return r.weight >= LOOK.tongues.weight && Math.abs(r.clear) >= LOOK.tongues.clear ? r : { ...tellApart(photo, p.layer, q.layer, varies), clear: 0 };
+    return r.weight < LOOK.tongues.weight ? { ...tellApart(photo, p.layer, q.layer, varies), clear: 0 } : Math.abs(r.clear) < LOOK.tongues.clear ? { ...r, clear: 0 } : r;
   };
   const apart = (p, q) => { const r = between(p, q); return reads(p, q) && r.margin < 0 ? { ...r, margin: margin, byWords: true } : reads(q, p) && r.margin > 0 ? { ...r, margin: -margin, byWords: true } : r; };
   for (const other of laid.slice(1)) if (apart(best, other).margin < 0) best = other;
@@ -4791,10 +4797,10 @@ function pickLaid(photo, laid, bar) {
     const worst = laid.map((x) => Math.min(...laid.map((y) => (y === x ? Infinity : apart(x, y).margin))));
     best = laid[worst.indexOf(Math.max(...worst))];
   }
-  // If the words of that one are not on the card and another's are, it is not in another language: which of the two it is, is asked. Not where its number line
-  // is on the card and the other's is not: the Legendary Collection pictures, held to less because of their foil, took in every French Base Set card.
+  // If the words of that one are not on the card and another's are, it is not in another language: which of the two it is, is asked. Not where they are only by
+  // what the pictures of Legendary Collection are let off for their foil, and the number line is the first one's: those took in every French Base Set card.
   const byLine = (x) => { const r = apart(best, x); return r.byStrip && r.margin >= LAY_STRIP_SAYS.firm; };
-  const fits = layWords(best.check) ? null : laid.filter((x) => laid.every((y) => layWords(y.check) || wordsRather(x.check, y.check)) && !byLine(x)).sort((x, y) => y.check.text.kept - x.check.text.kept)[0], nearer = fits ? best : null;
+  const fits = layWords(best.check) ? null : laid.filter((x) => laid.every((y) => layWords(y.check) || wordsRather(x.check, y.check)) && (layWords(x.check, true) || !byLine(x))).sort((x, y) => y.check.text.kept - x.check.text.kept)[0], nearer = fits ? best : null;
   best = fits || best;
   const ties = [], sold = productOf(best.entry.card);
   for (const other of laid) {
@@ -11972,7 +11978,8 @@ function isRetake(result, last) {
   // The same picture reprinted in another set is as like as two photos of one card.
   if (settledMatch(was) && settledMatch(result) && family(was.candidates[0].card) !== family(now)) return false;
   // One with the 1st Edition stamp, by the photo or by the reader's choice, and one without are two copies.
-  const stamp = last.printing !== undefined && /edition|unlimited/i.test(last.printing || '') ? (/^1st/.test(last.printing) ? 'yes' : 'no') : was.look && was.look.stamp, seen = result.look && result.look.stamp;
+  const chose = last.printing === undefined || !last.priced || !STAMPED_SETS.test(family(last.priced)) ? null : /^1st/.test(last.printing || '') ? 'yes' : 'no';
+  const stamp = chose || (was.look && was.look.stamp), seen = result.look && result.look.stamp;
   if ((stamp === 'yes' && seen === 'no') || (stamp === 'no' && seen === 'yes')) return false;
   return (!!last.priced && result.candidates.some((c) => c.confirmed && family(c.card) === family(last.priced))) || lookAlike(was, result);
 }

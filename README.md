@@ -176,7 +176,8 @@ What to know before you rely on it:
 - **Front and back go together by the order they are scanned in**, whichever comes first. The report says which photo it took for the back and offers to
   scan another. A photo without a card in it changes nothing, and one of the same front taken again, because it was soft or a lamp lay on it, keeps the
   back, your answers and the condition you chose. The next card starts afresh. Dealt 390 stacks of cards in random order, with photos that failed in
-  between, it never gave one card another's back; only a second copy of the same card can look like the first taken again, until its own back is scanned.
+  between, it never gave one card another's back. Only a second copy of the same card can look like the first taken again: the report then says it was
+  taken for that one, and a tap on "It is another card" starts it afresh.
 - **Lay the card on something dark and plain.** Against a table as pale as paper a worn corner looks like a rounder one; the page then widens the
   range and says so. A seller's picture cut to the card's very edges is recognised and checked, but not graded: nothing sets the edges off.
 - **PSA's centering limits show in what it gives, but loosely.** Of 288 fronts that got a 10, 74% measured inside the 55/45 it prints for one and 95%
