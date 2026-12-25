@@ -84,7 +84,7 @@ harder. The grades were measured on scans of real cards that PSA had graded.
 | one card from each of 201 sets, from sellers' pictures | 198 | 195 | 0 |
 | lying off to one side, small, or tilted, 56 photos | 56 | 56 | 0 |
 | scans of 536 real cards that PSA had graded, laid on a table | 530 | 480 | 0 |
-| 268 of these scans as they are, the card filling the picture to its edges | @RAWR | @RAWS | 0 |
+| 268 of these scans as they are, the card filling the picture to its edges | 268 | 251 | 0 |
 
 The misses in the second row are two Energy cards of Trainer Kits, which share one picture with others, and a Trainer reprinted for the 30th
 anniversary. There the page asks instead of guessing, as it did for the other misses. Without a network it matches by artwork alone, and settles only
@@ -139,10 +139,10 @@ The photo is compared with the official picture part by part: artwork, name, att
 What does not match is outlined, down to a single word or figure, and the enlarged view switches between the card and the official picture at the
 same zoom. Before anything is doubted, another publisher's picture of the card is asked.
 
-Real cards first, 536 scans of English ones that PSA had graded, from worn out to perfect. The page told 19 of them to look closer, five of those
-rightly: three have an autograph across the print and two are German. The other 14, or 3 in 100, were foil that lies differently from the official
-picture's, scans with a tint, and one card whose publisher shows the Japanese print. Of 534 of their backs none was doubted. The last of the rules
-were set with these fronts in view, so expect a few more on yours.
+Real cards first, 536 scans of cards that PSA had graded, from worn out to perfect. The page told 14 of them to look closer, three of those rightly:
+they have an autograph across the print. The other 11, or 2 in 100, were scans with a tint, and foil or wear taken for a change to a name or a line.
+Three German cards among the 536 were called that. Of 534 of their backs none was doubted. The last of the rules were set with these fronts in view, so
+expect a few more on yours.
 
 Then altered ones: simulated photos of official and sellers' pictures of 101 cards, and the same done to 51 of the real ones, scratches and all.
 
@@ -153,9 +153,9 @@ Then altered ones: simulated photos of official and sellers' pictures of 101 car
 | nothing, with dust, hairs, scratches, glints or creases (606 photos) | 0 | |
 | nothing, with a rainbow of light over all of it (202 photos) | 5 | |
 | nothing, with a finger over the edge (303 photos) | 7 | |
-| another Pokémon's name | 97% | @NAME |
-| attack text moved by 0.7 mm, or squeezed by 4% | 90% | @MOVED |
-| another card's number line | 86% | @STRIP |
+| another Pokémon's name | 97% | 76% |
+| attack text moved by 0.7 mm, or squeezed by 4% | 90% | 87% |
+| another card's number line | 86% | 27% |
 | another card's HP | 64% | |
 | one word of the text replaced / three or four letters | 70% / 63% | 39% |
 | another card's artwork over two fifths / a quarter of its width | | 60% / 29% |
