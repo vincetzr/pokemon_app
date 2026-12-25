@@ -11,8 +11,8 @@
  * (grading-sides.mjs has the plain cases, and what is said of the photos;
  * retakes.mjs a photo that is taken again.)
  */
-import { launch, openApp, scan, serve, setAside, suite } from '../lib.mjs';
-import { cachedPicture, cardBack, photo } from '../fixtures.mjs';
+import { launch, openApp, openDetails, scan, serve, setAside, suite } from '../lib.mjs';
+import { bareTable, cachedPicture, cardBack, photo } from '../fixtures.mjs';
 import { grades, made } from '../grades.mjs';
 
 const s = suite('pairing');
@@ -123,6 +123,21 @@ try {
   const said = [];
   for (const bg of ['cloth', 'pale', 'desk', 'dark']) { await fresh(); await look(await made('base1-58', { bg })); said.push([bg, await turned(mint)]); }
   s.check('no table makes a front without white look worse than its back', said.every(([, r]) => r.est && !r.est.torn && !/looks far worse/.test(r.side)), said.map(([bg, r]) => bg + ' ' + r.est.level.toFixed(1)).join(', '));
+
+  s.section('a photo no card is found in, and the card looked up by hand');
+  await fresh();
+  await look(zard);
+  await scan(page, await bareTable('dark'));
+  const bare = await page.evaluate(() => document.getElementById('sum-name').textContent);
+  await openDetails(page);
+  await page.fill('#search', 'pikachu 58');
+  await page.locator('#search-results .cand').filter({ hasText: /Base Set · 58\/102/ }).first().click();
+  await until(() => namedCard(LAST_RESULT, chosenCard(LAST_RESULT)) && !WORTH.pending);
+  await settled();
+  const byHand = await state(), itsBack = await look(worn), nextOne = await look(cinder);
+  s.check('it is a card like any other: the back scanned next is its own, not the card\'s before it', bare === 'No card found' && byHand.name === 'Pikachu' && itsBack.name === 'Pikachu' && itsBack.from === 'after' && !!itsBack.est && itsBack.est.level < 5,
+    bare + ', then ' + byHand.name + ': ' + itsBack.name + ' ' + psa(itsBack));
+  s.check('and the card after that does not get it', nextOne.name === 'Cinderace V' && !nextOne.back && !nextOne.est, nextOne.name + ' ' + psa(nextOne));
 
   s.section('a back lying to one side');
   await fresh();

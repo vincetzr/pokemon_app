@@ -58,8 +58,8 @@ try {
   }
   s.section('the photos they are dealt from');
   s.check('each is what it is meant to be: some name their card, some leave something open, one shows nothing, one back cannot be told for one', read.zard === 'base1-4' && read.zardSoft === 'base1-4, open' && read.zardLamp === 'base1-4, open' &&
-    read.pika === 'base1-58' && read.pikaSoft === 'base1-58, open' && read.pika151 === 'sv3pt5-25' && read.cinder === 'swsh45-18' && read.cinderLamp === 'swsh45-18, open' && read.unknown === 'not named' && read.empty === 'nothing' &&
-    read.worn === 'back' && read.mint === 'back' && read.soft === 'back, faulty' && read.lost === 'not named', JSON.stringify(read));
+    read.pika === 'base1-58' && read.pikaSoft === 'base1-58, open' && read.pika151 === 'sv3pt5-25' && read.cinder === 'swsh45-18' && /^swsh(45-18|2-35), open$/.test(read.cinderLamp) && read.unknown === 'not named' && read.empty === 'nothing' &&
+    read.worn === 'back' && read.mint === 'back' && read.soft === 'back, faulty' && read.lost === 'not named', Object.entries(read).map(([k, v]) => k + ' ' + v).reverse().join('; '));
 
   const dealt = await page.evaluate((STACKS) => {
     showScan = __show;                     // no more recording

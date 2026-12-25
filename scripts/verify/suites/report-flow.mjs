@@ -450,6 +450,20 @@ try {
   s.check('and the frame that can be adjusted is on that photo', frame.tall, frame.tall ? 'the upright one' : 'the one before');
   same('with one step for Back', await backOut(page), 'report > scanner > left');
 
+  /* ---------- Forward while a pile is being read ------------------------------------- */
+  s.section('Forward while a pile is being read');
+  await mark(page);
+  await report(page, zard);
+  await step(page, -1);
+  await page.setInputFiles('#file-bulk', [pika, cinder]);
+  await until(page, () => !document.getElementById('sec-progress').hidden, null, 10000);
+  const brought = await step(page, 1);
+  await until(page, () => !document.getElementById('sec-bulk').hidden, null, 120000);
+  const both = [await isVisible(page, '#sec-bulk'), await isVisible(page, '#results')], tapped = await openRow(page, 'Pikachu');
+  s.check('brings the last report back, and the pile takes its place when it has been read: not both on one page', brought === 'report' && both[0] && !both[1], brought + ', then ' + (both[0] ? 'the pile' : 'no pile') + (both[1] ? ' over the report' : ''));
+  s.check('and its cards open as they should, with a way back to it', tapped.name === 'Pikachu' && await isVisible(page, '#btn-pile'), tapped.name);
+  same('with one step for the pile and one for its card', await backOut(page), 'report > pile > scanner > left');
+
   /* ---------- a detector failure is not a hang --------------------------------------- */
   s.section('a detector failure');
   await mark(page);
