@@ -4166,9 +4166,9 @@ function layWords(check, plainly) {
  *
  * Of 435 cards in five languages, a third of them of 1999 to 2010, laid over
  * their English pictures 385 are told by this or by their name; and none of the
- * 485 real English cards it was tried on, nor of 294 with something altered on
- * them. What is left has next to no text, or keeps nearly all of its print by
- * chance, and so do some cards with a signature across them.
+ * 483 real English cards it was tried on, nor of 294 with something altered on
+ * them. (Two more of those real ones had been graded as English, and are German.)
+ * What is left has next to no text, or keeps nearly all of its print by chance.
  */
 function otherWords(layer, check) {
   const tiles = check.tiles.filter((t) => partAt(t.down) === 'text' && t.shared.own > LAY_TILE * LAY_TILE * 100), poor = tiles.filter((t) => t.v < 0.6);
@@ -4181,7 +4181,7 @@ function otherWords(layer, check) {
     there += t.v >= 0.85 ? t.shared.own : t.shared.both / check.gain;
   }
   const loud = mine / (check.gain * check.gain * own), line = !!check.strip.digits && !layNumber(check), far = check.name.kept < LOOK.nameFar;
-  const rules = LOOK.other.filter((r) => poor.length >= r.off * tiles.length && loud <= r.loud && (!r.line || line) && (!r.title || (title > 0 && there / title < r.title)) && (check.text.kept < LOOK.textKept || (r.far && far)));
+  const rules = LOOK.other.filter((r) => poor.length >= r.off * tiles.length && loud <= r.loud && (!r.line || line) && (!r.title || (title > 0 && there / title < r.title)) && (r.far ? far : check.text.kept < LOOK.textKept));
   if (!rules.length) return false;
   const best = [];
   for (const t of poor) {
