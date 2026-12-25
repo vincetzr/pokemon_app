@@ -729,7 +729,7 @@ try {
   await nextVisit();
   await pick('arcanine 1/123', 'HeartGold', { wait: false });
   const limit = 2000 + await page.evaluate(() => LIVE_TIMEOUT_MS);
-  const came = await page.waitForFunction(() => document.getElementById('sec-price').dataset.state === 'live', null, { timeout: limit })
+  const came = await page.waitForFunction(() => (worthOffer() || {}).basis === 'live' && document.getElementById('price-now').getClientRects().length > 0, null, { timeout: limit })
     .then(() => true, () => false);
   p = await panel();
   s.check('an archive file that never comes does not hold today\'s price back',
@@ -776,11 +776,21 @@ try {
   there = true;
   await page.waitForFunction(() => /^1st Edition/.test((worthOffer() || {}).printing || ''), null, { timeout: 6000 }).catch(() => {});
   const cameLate = await panel();
+  // Of the two stamped prints only the dearer one's file came: $330 for red cheeks nobody had seen, without a word that the other was missing.
+  const plainFile = ARCHIVE.get('tcg-107055').file;
+  let lost = true;
+  archive = (file) => (lost && file === plainFile ? { status: 503, body: '' } : null);
+  const dearer = await reopen();
+  lost = false;
+  await page.waitForFunction(() => !WORTH.partial, null, { timeout: 6000 }).catch(() => {});
+  const complete = await panel(), whyNow = await page.evaluate(() => WORTH.why);
   await page.evaluate(() => { PRICE_AGAIN_MS.splice(0, 9, 3000, 10000); LAST_RESULT.look = window.__look; });
   s.check('while only half the printings are in, a card with the stamp is said to be shown at the price of one without', on(half.printings) === 'Shadowless' && !half.printings.some((c) => /1st/.test(c.name)) && /That is for one without the 1st Edition stamp yours has\./.test(half.worth), half.worth);
   s.check('and when the rest comes the printing is chosen again, unless the reader has tapped one', on(whole.printings) === '1st Edition' && /1st Edition/.test(whole.worth) && !/without/.test(whole.worth) && on(tapped.printings) === 'Unlimited', whole.worth + ' | tapped: ' + on(tapped.printings));
   s.check('nor is the one chosen when this card of a pile was open before forgotten because it was not in the first half, though the card is left by then', on(reopened.printings) === '1st Edition' && leaving === '1st Edition', on(reopened.printings) + ', left with ' + leaving);
   s.check('a file that did not come is asked for twice more, and the price put right when it does', /for one without the 1st Edition stamp/.test(without.worth) && askedFor === 3 && on(cameLate.printings) === '1st Edition' && !/without/.test(cameLate.worth), askedFor + ' times; ' + cameLate.worth);
+  s.check('and while one is missing the page says that what it shows may be another printing\'s', on(dearer.printings) === '1st Edition, red cheeks' && /Some of its prices did not arrive: this may be another printing's\./.test(dearer.worth) &&
+    on(complete.printings) === '1st Edition' && !/did not arrive/.test(complete.worth) && !/Not every price/.test(whyNow), dearer.worth + ' | ' + complete.worth);
   archive = () => null;
 
   /* ---------- the last sale months ago, and versions with names ---------------- */

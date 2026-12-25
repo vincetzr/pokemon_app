@@ -1432,13 +1432,23 @@ async function loadExtraCards() {
   }
   let added = 0;
 
-  // Sequentially, and each shard merged as it lands: a scan that happens
-  // mid-load matches against everything loaded so far rather than waiting.
-  for (const name of index.shards) {
+  // Fetched side by side, for one after the other they took over a minute from
+  // a host that had never handed them out; one that fails is asked for once more.
+  const coming = index.shards.map(async (name) => {
+    for (let go = 0; go < 2; go++) {
+      try {
+        const res = await fetch(shardUrl('corpus/' + name), { cache: 'force-cache' });
+        if (res.ok) return await res.json();
+      } catch { /* once more */ }
+    }
+    return null;
+  });
+  // And each merged as it lands: a scan that happens mid-load matches against
+  // everything loaded so far rather than waiting.
+  for (const shard of coming) {
     try {
-      const res = await fetch(shardUrl('corpus/' + name), { cache: 'force-cache' });
-      if (!res.ok) continue;
-      const chunk = await res.json();
+      const chunk = await shard;
+      if (!chunk) continue;
       for (const card of chunk.cards || []) {
         if (have.has(card.id)) continue;
         const pid = card.conditions && card.conditions.productId;
@@ -9289,6 +9299,8 @@ const LIVE_API = 'https://api.tcgdex.net/v2/en/cards/';
 const LIVE_TIMEOUT_MS = 8000;
 /** How long today's price waits for the archive before it is shown without its chart. */
 const ARCHIVE_GRACE_MS = 1200;
+/** Longer than for today's price: nothing waits for it, and the host this page is served from can take twenty seconds over a file it has never handed out. */
+const ARCHIVE_TIMEOUT_MS = 40000;
 /** And how long after a price that did not come it is asked for again, while its card is on the page. */
 const PRICE_AGAIN_MS = [3000, 10000];
 /** How long an answer is good for within one visit; the source itself moves once a day. */
@@ -9429,7 +9441,7 @@ function historyFile(name) {
   if (!HISTORY_CACHE.has(name)) {
     const file = (async () => {
       try {
-        const res = await fetchWithin(new URL('history/' + name + '?v=' + encodeURIComponent(HISTORY_VERSION + '.' + HISTORY_EDITION), location.href).href, { cache: 'force-cache' }, LIVE_TIMEOUT_MS);
+        const res = await fetchWithin(new URL('history/' + name + '?v=' + encodeURIComponent(HISTORY_VERSION + '.' + HISTORY_EDITION), location.href).href, { cache: 'force-cache' }, ARCHIVE_TIMEOUT_MS);
         return res.ok ? await res.json() : null;
       } catch { return null; }
     })();
@@ -9821,7 +9833,7 @@ function movedOver(o, days) {
 /* --- the panel ----------------------------------------------------------- */
 
 /** What the value panel is showing. One card at a time, so one of these. */
-const WORTH = { card: null, offers: [], europe: null, live: false, pending: false, unread: false, at: 0, wish: null, condition: 'NM', shaped: false, all: false, why: '' };
+const WORTH = { card: null, offers: [], europe: null, live: false, pending: false, unread: false, partial: false, at: 0, wish: null, condition: 'NM', shaped: false, all: false, why: '' };
 /**
  * The condition the price is for: the one the reader tapped, or else the one the
  * photos of both sides show, or what the reader found on the card if that is
@@ -9863,7 +9875,7 @@ function priceCaveat(result) {
 async function showWorth(card, result, kept) {
   // The shape the reader chose is the card's in the photo: another printing picked for it, or its frame adjusted, does not change that.
   const token = ++WORTH_TOKEN, mine = () => token === WORTH_TOKEN && LAST_RESULT === result, photo = (result && result.sourceImage) || null;
-  Object.assign(WORTH, { card, offers: [], europe: null, live: false, pending: true, unread: false, at: 0, wish: kept && kept.printing !== undefined ? kept : null,
+  Object.assign(WORTH, { card, offers: [], europe: null, live: false, pending: true, unread: false, partial: false, at: 0, wish: kept && kept.printing !== undefined ? kept : null,
     condition: kept ? kept.condition : photo && WORTH.photo === photo ? WORTH.condition : 'NM', shaped: kept ? !!kept.shaped : !!photo && WORTH.photo === photo && WORTH.shaped, all: false, photo });
   shapeWorth(result);
   renderWorth(result);
@@ -9878,6 +9890,8 @@ async function showWorth(card, result, kept) {
     WORTH.live = !!live;
     WORTH.pending = !(answered && filed);
     WORTH.unread = (answered && !live && hasLivePrice(card)) || archived.includes(null);
+    // Of a card with several versions, or with a stamp, some prices are only in those files: what is chosen without them may be another printing's.
+    WORTH.partial = archived.includes(null) && (versions.length > 1 || STAMPED_SETS.test(family(card)));
     // A printing picked while today's price was on its way stays picked, and so
     // does the one chosen when this card of a pile was looked at before. What the
     // page itself chose from the half that came first it chooses again from the
@@ -9886,7 +9900,7 @@ async function showWorth(card, result, kept) {
     const had = WORTH.wish, same = had && WORTH.offers.findIndex((o) => o.printing === had.printing && o.label === had.label);
     const look = result && result.look;
     WORTH.at = same != null && same >= 0 ? same : firstOffer(WORTH.offers, card, look);
-    WORTH.why = whyThisPrinting(WORTH.offers, card, look);
+    WORTH.why = (WORTH.partial ? 'Not every price of this card has arrived, so a printing may be missing here. ' : '') + whyThisPrinting(WORTH.offers, card, look);
     renderWorth(result);
     if (LAST_RESULT === result) renderSummary(result, chosenCard(result));
   };
@@ -11742,8 +11756,9 @@ function renderSummary(result, chosen) {
           : o.swing ? 'A rough figure: it has been anywhere from ' + swingSaid(o) + '. '
             : o.still ? 'A rough figure: it has not moved since ' + asOf(o.still).label + ', so hardly any sell. ' : '') +
         shapeSaid(result, o) +
-        (first ? ' With the 1st Edition stamp, about ' + worthSaid(first, 'NM').replace(/^≈ /, '') + '.'
-          : stamp === 'yes' && !/^1st Edition/.test(o.printing || '') ? ' That is for one without the 1st Edition stamp yours has.' : '') +
+        (first ? ' With the 1st Edition stamp, about ' + worthSaid(first, 'NM').replace(/^≈ /, '') + '.' : '') +
+        (!first && stamp === 'yes' && !/^1st Edition/.test(o.printing || '') ? ' That is for one without the 1st Edition stamp yours has.'
+          : WORTH.partial && !WORTH.wish ? ' Some of its prices did not arrive: this may be another printing\'s.' : '') +
         (caveat === 'foreign' ? ' That is the English card, for comparison: yours looks like another language\'s.' : '') +
         (caveat === 'slab' ? ' For the card out of its holder: a graded one sells as something else, often for far more.' : '') +
         (o.basis === 'live' || o.old ? '' : o.date ? ' As of ' + asOf(o.date).label + '.' : '')) + '</span>';
@@ -16426,7 +16441,7 @@ renderVisionState();
 renderSurfaceState();
 
 /** The number this page was built under. The one of the newest stands in version.json beside it (scripts/page-build.mjs). */
-const BUILD = '0ead9cbaae';
+const BUILD = '2d4989f2a8';
 let IN_USE = false;
 for (const hand of ['pointerdown', 'keydown']) window.addEventListener(hand, () => { IN_USE = true; }, { capture: true, once: true, passive: true });
 
