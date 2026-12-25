@@ -9618,8 +9618,11 @@ function firstOffer(offers, card, look) {
   if (i >= 0) return i;
   const version = mine && mine.print ? mine.print : particularVersion(card) ? card : null;
   if (!version) return 0;
-  const plain = offers.findIndex((o) => o.card === version && !isFirst(o));
-  return plain >= 0 ? plain : Math.max(0, offers.findIndex((o) => o.card === version));
+  // The frame tells the Shadowless print from the common one, and not red cheeks from yellow: of those the commoner comes first here as well, unless
+  // the reader has named one of them.
+  const its = version !== card && /^Shadowless/.test(versionLabel(version)) ? (o) => /^Shadowless/.test(o.label) : (o) => o.card === version;
+  const plain = offers.findIndex((o) => its(o) && !isFirst(o));
+  return plain >= 0 ? plain : Math.max(0, offers.findIndex(its));
 }
 
 /** What the photo said about which printing it is, for beside the choices; '' when it said nothing. */
@@ -9808,7 +9811,7 @@ function movedOver(o, days) {
 /* --- the panel ----------------------------------------------------------- */
 
 /** What the value panel is showing. One card at a time, so one of these. */
-const WORTH = { card: null, offers: [], europe: null, live: false, pending: false, unread: false, at: 0, tapped: false, condition: 'NM', shaped: false, all: false, why: '' };
+const WORTH = { card: null, offers: [], europe: null, live: false, pending: false, unread: false, at: 0, tapped: false, wish: null, condition: 'NM', shaped: false, all: false, why: '' };
 /**
  * The condition the price is for: the one the reader tapped, or else the one the
  * photos of both sides show, or what the reader found on the card if that is
@@ -9850,7 +9853,7 @@ function priceCaveat(result) {
 async function showWorth(card, result, kept) {
   // The shape the reader chose is the card's in the photo: another printing picked for it, or its frame adjusted, does not change that.
   const token = ++WORTH_TOKEN, mine = () => token === WORTH_TOKEN && LAST_RESULT === result, photo = (result && result.sourceImage) || null;
-  Object.assign(WORTH, { card, offers: [], europe: null, live: false, pending: true, unread: false, at: 0, tapped: !!kept && kept.printing !== undefined,
+  Object.assign(WORTH, { card, offers: [], europe: null, live: false, pending: true, unread: false, at: 0, tapped: !!kept && kept.printing !== undefined, wish: kept && kept.printing !== undefined ? kept : null,
     condition: kept ? kept.condition : photo && WORTH.photo === photo ? WORTH.condition : 'NM', shaped: kept ? !!kept.shaped : !!photo && WORTH.photo === photo && WORTH.shaped, all: false, photo });
   shapeWorth(result);
   renderWorth(result);
@@ -9860,15 +9863,17 @@ async function showWorth(card, result, kept) {
   const filing = Promise.all(versions.map(archivedPrices)).then((a) => { archived = a; filed = true; });
   const draw = () => {
     if (!mine()) return;
-    const had = worthOffer() || (kept && kept.printing !== undefined ? kept : null);
     WORTH.offers = buildOffers(card, versions, archived, live);
     WORTH.europe = live && live.europe;
     WORTH.live = !!live;
     WORTH.pending = !(answered && filed);
     WORTH.unread = (answered && !live && hasLivePrice(card)) || archived.includes(null);
     // A printing picked while today's price was on its way stays picked, and so
-    // does the one chosen when this card of a pile was looked at before.
-    const same = had && WORTH.offers.findIndex((o) => o.printing === had.printing && o.label === had.label);
+    // does the one chosen when this card of a pile was looked at before. What the
+    // page itself chose from the half that came first it chooses again from the
+    // whole: with the archive slow to come, a Pikachu with the 1st Edition stamp
+    // in plain sight stayed at the price of one without.
+    const had = WORTH.wish, same = had && WORTH.offers.findIndex((o) => o.printing === had.printing && o.label === had.label);
     const look = result && result.look;
     WORTH.at = same != null && same >= 0 ? same : firstOffer(WORTH.offers, card, look);
     WORTH.why = whyThisPrinting(WORTH.offers, card, look);
@@ -9956,7 +9961,7 @@ function renderWorth(result) {
   const SHOWN = 5, many = WORTH.offers.length > SHOWN + 1 && !WORTH.all;
   WORTH.offers.forEach((x, i) => {
     if (many && i >= SHOWN && i !== WORTH.at) return;
-    chips.appendChild(chip(x.said || 'This printing', worthSaid(x, 'NM'), i === WORTH.at, () => { Object.assign(WORTH, { at: i, tapped: true }); redrawWorth(result); }));
+    chips.appendChild(chip(x.said || 'This printing', worthSaid(x, 'NM'), i === WORTH.at, () => { Object.assign(WORTH, { at: i, tapped: true, wish: x }); redrawWorth(result); }));
   });
   if (many) chips.appendChild(chip((WORTH.offers.length - SHOWN) + ' more', '', false, () => { WORTH.all = true; redrawWorth(result); }));
   $('price-which').hidden = WORTH.offers.length < 2;
@@ -11714,7 +11719,8 @@ function renderSummary(result, chosen) {
           : o.swing ? 'A rough figure: it has been anywhere from ' + swingSaid(o) + '. '
             : o.still ? 'A rough figure: it has not moved since ' + asOf(o.still).label + ', so hardly any sell. ' : '') +
         shapeSaid(result, o) +
-        (first ? ' With the 1st Edition stamp, about ' + worthSaid(first, 'NM').replace(/^≈ /, '') + '.' : '') +
+        (first ? ' With the 1st Edition stamp, about ' + worthSaid(first, 'NM').replace(/^≈ /, '') + '.'
+          : stamp === 'yes' && !/^1st Edition/.test(o.printing || '') ? ' That is for one without the 1st Edition stamp yours has.' : '') +
         (caveat === 'foreign' ? ' That is the English card, for comparison: yours looks like another language\'s.' : '') +
         (caveat === 'slab' ? ' For the card out of its holder: a graded one sells as something else, often for far more.' : '') +
         (o.basis === 'live' || o.old ? '' : o.date ? ' As of ' + asOf(o.date).label + '.' : '')) + '</span>';
@@ -16397,7 +16403,7 @@ renderVisionState();
 renderSurfaceState();
 
 /** The number this page was built under. The one of the newest stands in version.json beside it (scripts/page-build.mjs). */
-const BUILD = 'dfb126fd3b';
+const BUILD = 'ea7a2a4872';
 let IN_USE = false;
 for (const hand of ['pointerdown', 'keydown']) window.addEventListener(hand, () => { IN_USE = true; }, { capture: true, once: true, passive: true });
 

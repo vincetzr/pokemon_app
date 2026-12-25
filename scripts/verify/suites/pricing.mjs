@@ -355,10 +355,14 @@ try {
   const cheeks = await page.evaluate(async () => {
     const card = CARDS.find((c) => c.id === 'base1-58'), offers = (await appraise(card)).offers, look = { confirmed: true, words: true, card, print: printsOf(card)[1], stamp: 'yes' };
     const o = offers[firstOffer(offers, card, look)], red = offers.find((x) => x.said === '1st Edition, red cheeks');
-    return { said: o.said, amount: o.amount, red: red && red.amount, why: whyThisPrinting(offers, card, look), other: whyThisPrinting(offers, card, { ...look, print: printsOf(card)[0], stamp: 'no' }) };
+    const named = CARDS.find((c) => c.id === 'tcg-147229'), less = { ...look, stamp: 'no' }, theirs = (await appraise(named)).offers;
+    return { said: o.said, amount: o.amount, red: red && red.amount, why: whyThisPrinting(offers, card, look), other: whyThisPrinting(offers, card, { ...look, print: printsOf(card)[0], stamp: 'no' }),
+      less: offers[firstOffer(offers, card, less)].said, named: theirs[firstOffer(theirs, named, less)].said };
   });
   s.check('of two printings alike but for a detail the commoner is shown, and the dearer one is mentioned', cheeks.said === '1st Edition' && cheeks.red > cheeks.amount && /red cheeks/.test(cheeks.why) && !/cheeks/.test(cheeks.other),
     cheeks.said + ' $' + cheeks.amount + ', with red cheeks $' + cheeks.red);
+  // The frame without a shadow was taken for red cheeks, at twice the price, beside the words "tap that one if it has them".
+  s.check('without the stamp as well, by the frame alone; but the one a reader has named is shown', cheeks.less === 'Shadowless' && cheeks.named === 'Shadowless, red cheeks', cheeks.less + ' | ' + cheeks.named);
 
   s.section('a printing the service has no price for today');
   const mirror = readings('base6-3', 'Reverse Holofoil');
@@ -731,6 +735,33 @@ try {
   s.check('an archive file that never comes does not hold today\'s price back',
     stuck.asked && came && reads(p.now, market('hgss1-1', 'holofoil')), 'after ' + limit / 1000 + 's: ' + p.state + ' ' + (p.now || p.empty));
   stuck.letGo();
+
+  // Only the archive knows what one with the 1st Edition stamp sells for, and on a first visit it can come last. What the page had chosen from the half
+  // that was there it kept when the rest came: a Pikachu with the stamp in plain sight stayed at $113, and not $209.
+  const pikaFile = ARCHIVE.get('base1-58').file;
+  const withStamp = async ({ tap, kept, stamp = 'yes' } = {}) => {
+    const late = hold();
+    archive = (file) => (file === pikaFile ? late.wait().then(() => null) : null);
+    await nextVisit(AS_FROZEN);
+    await pick('pikachu 58/102', 'Base Set', { wait: false });
+    await page.evaluate(([stamp, kept]) => {
+      const card = CARDS.find((c) => c.id === 'base1-58');
+      window.__look = window.__look || LAST_RESULT.look;
+      LAST_RESULT.look = { ...window.__look, card, print: printsOf(card)[1], stamp, words: true, confirmed: true, ties: [], rivals: [] };
+      showWorth(card, LAST_RESULT, kept || undefined);
+    }, [stamp, kept || null]);
+    await page.waitForFunction(() => WORTH.pending && WORTH.offers.length > 0, null, { timeout: 20000 });
+    const half = tap ? await choose('price-printings', tap) : await panel();
+    late.letGo();
+    await page.waitForFunction(() => !WORTH.pending, null, { timeout: 20000 });
+    return [half, await panel()];
+  };
+  const [half, whole] = await withStamp(), [, tapped] = await withStamp({ tap: 'Unlimited' });
+  const [, reopened] = await withStamp({ stamp: 'no', kept: { printing: '1st Edition', label: 'Shadowless', condition: 'NM' } });
+  await page.evaluate(() => { LAST_RESULT.look = window.__look; });
+  s.check('while only half the printings are in, a card with the stamp is said to be shown at the price of one without', on(half.printings) === 'Shadowless' && !half.printings.some((c) => /1st/.test(c.name)) && /That is for one without the 1st Edition stamp yours has\./.test(half.worth), half.worth);
+  s.check('and when the rest comes the printing is chosen again, unless the reader has tapped one', on(whole.printings) === '1st Edition' && /1st Edition/.test(whole.worth) && !/without/.test(whole.worth) && on(tapped.printings) === 'Unlimited', whole.worth + ' | tapped: ' + on(tapped.printings));
+  s.check('nor is the one chosen when this card of a pile was open before forgotten because it was not in the first half', on(reopened.printings) === '1st Edition', on(reopened.printings));
   archive = () => null;
 
   /* ---------- the last sale months ago, and versions with names ---------------- */
